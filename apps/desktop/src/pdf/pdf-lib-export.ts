@@ -48,6 +48,7 @@ function loadFontBytes(): Uint8Array | undefined {
   const here = dirname(fileURLToPath(import.meta.url));
   const candidates = [
     join(here, '../../../../resources/fonts/NotoSans-Regular.ttf'),
+    join(here, '../../../resources/fonts/NotoSans-Regular.ttf'),
     join(process.cwd(), 'resources/fonts/NotoSans-Regular.ttf'),
   ];
   for (const p of candidates) {
@@ -265,14 +266,14 @@ export async function documentToPdf(
           Math.max(0, li >= 0 ? (linePageIndex[li] ?? 0) : 0),
           pages.length - 1,
         );
-        const node: Record<string, unknown> = {
+        const node = {
           Title: pdf.context.obj(h.text),
           Parent: outlinesRef,
           Dest: [pages[pi]!.ref, 'XYZ', null, height - margin, null],
           Count: 0,
+          ...(i > 0 ? { Prev: refs[i - 1] } : {}),
+          ...(i < refs.length - 1 ? { Next: refs[i + 1] } : {}),
         };
-        if (i > 0) node.Prev = refs[i - 1];
-        if (i < refs.length - 1) node.Next = refs[i + 1];
         pdf.context.assign(refs[i]!, pdf.context.obj(node));
       }
       pdf.catalog.set(PDFName.of('Outlines'), outlinesRef);

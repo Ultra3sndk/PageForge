@@ -17,7 +17,7 @@ import { describe, expect, it } from 'vitest';
 import { documentPlainText } from '@pageforge/model';
 import { readDocument, writeDocument } from '@pageforge/docx-io';
 import { writeMarkdown, writeOdt, writeRtf } from '@pageforge/formats';
-import { documentToPdf, pdfBookmarkTitles } from '../../../apps/desktop/src/renderer/pdf.js';
+import { documentToPdf, pdfBookmarkTitles } from '../../../apps/desktop/src/pdf/pdf-lib-export.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const corpusDir = path.join(root, 'fixtures/corpus');

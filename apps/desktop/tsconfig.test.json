@@ -6,5 +6,5 @@
     "noEmit": true,
     "verbatimModuleSyntax": false
   },
-  "include": ["test/**/*.ts", "src/main/**/*.ts", "src/shared/**/*.cts"]
+  "include": ["test/**/*.ts", "src/main/**/*.ts", "src/pdf/**/*.ts", "src/shared/**/*.cts", "src/renderer/document-html.ts"]
 }

@@ -12,7 +12,7 @@ import {
 } from '@pageforge/model';
 
 import { documentToPrintHtml } from '../src/renderer/document-html.js';
-import { documentToPdf, pdfBookmarkTitles } from '../src/renderer/pdf.js';
+import { documentToPdf, pdfBookmarkTitles } from '../src/pdf/pdf-lib-export.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 
@@ -77,6 +77,45 @@ describe('PDF export with bookmarks and links', () => {
     const html = documentToPrintHtml(doc);
     expect(html).toContain('Révisions');
     expect(html).toContain('café');
+    expect(html).toContain('naïve');
     expect(html).toContain('charset="utf-8"');
+    // Accents must appear as real Unicode in the HTML body, not entities-only placeholders
+    expect(html).toMatch(/Révisions/);
+    expect(html.indexOf('Révisions')).toBeGreaterThan(html.indexOf('<body'));
+  });
+
+  it('print HTML renders chart SVG and equation MathML', () => {
+    const doc: DocumentModel = {
+      ...documentFromPlainText('x'),
+      body: [
+        {
+          type: 'equation',
+          linear: 'a/b',
+          omml: '<m:oMath/>',
+        },
+        {
+          type: 'chart',
+          chartType: 'bar',
+          title: 'Graphique 1',
+          categories: ['A', 'B'],
+          series: [{ name: 'S', values: [3, 5] }],
+        },
+        {
+          type: 'paragraph',
+          styleId: 'Normal',
+          runs: [
+            { text: 'Avant ' },
+            { text: '', break: 'page' },
+            { text: 'Après' },
+          ],
+        },
+      ],
+    };
+    const html = documentToPrintHtml(doc);
+    expect(html).toContain('<math');
+    expect(html).toContain('<mfrac');
+    expect(html).toContain('<svg');
+    expect(html).toContain('Graphique 1');
+    expect(html).toContain('pf-page-break');
   });
 });
