@@ -59,8 +59,10 @@ export interface Run {
   rPrChangeXml?: string;
   /** When set, this run carries a DrawingML object (text may be empty). */
   drawing?: ImageBlock | ShapeBlock | TextBoxBlock | ChartBlock;
-  /** Raw OOXML fragment for fidelity (fldSimple, complex field piece, etc.). */
+  /** Raw OOXML fragment for fidelity (fldSimple, complex field piece, SDT, etc.). */
   rawXml?: string;
+  /** When true, `rawXml` is emitted as a paragraph child (e.g. w:sdt), not wrapped in w:r. */
+  opaqueBlock?: boolean;
   /** Layout hint: w:lastRenderedPageBreak as first child of w:r. */
   lastRenderedPageBreak?: boolean;
 }

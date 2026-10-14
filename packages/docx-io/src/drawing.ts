@@ -123,9 +123,71 @@ export function chartDrawingXml(block: ChartBlock, chartRid: string): string {
   );
 }
 
-/** Minimal chart part when none was imported. */
-export function minimalChartPartXml(title?: string): string {
+/** Chart part with categories + series when created from the UI (no imported OOXML). */
+export function minimalChartPartXml(
+  title?: string,
+  categories: string[] = [],
+  series: Array<{ name: string; values: number[] }> = [],
+  chartType: ChartBlock['chartType'] = 'bar',
+): string {
   const t = escapeXml(title ?? 'Chart');
+  const cats =
+    categories.length > 0
+      ? categories
+      : series[0]?.values.map((_, i) => `C${String(i + 1)}`) ?? ['A', 'B'];
+  const seriesList =
+    series.length > 0 ? series : [{ name: 'Série 1', values: cats.map(() => 1) }];
+
+  const catCache =
+    `<c:numCache><c:ptCount val="${String(cats.length)}"/>` +
+    cats
+      .map((c, i) => `<c:pt idx="${String(i)}"><c:v>${escapeXml(c)}</c:v></c:pt>`)
+      .join('') +
+    `</c:numCache>`;
+  // Categories are strings — use strCache for axis labels.
+  const catStrCache =
+    `<c:strCache><c:ptCount val="${String(cats.length)}"/>` +
+    cats
+      .map((c, i) => `<c:pt idx="${String(i)}"><c:v>${escapeXml(c)}</c:v></c:pt>`)
+      .join('') +
+    `</c:strCache>`;
+
+  const seriesXml = seriesList
+    .map((s, si) => {
+      const vals = cats.map((_, i) => s.values[i] ?? 0);
+      const valCache =
+        `<c:numCache><c:ptCount val="${String(vals.length)}"/>` +
+        vals
+          .map((v, i) => `<c:pt idx="${String(i)}"><c:v>${String(v)}</c:v></c:pt>`)
+          .join('') +
+        `</c:numCache>`;
+      return (
+        `<c:ser>` +
+        `<c:idx val="${String(si)}"/><c:order val="${String(si)}"/>` +
+        `<c:tx><c:v>${escapeXml(s.name)}</c:v></c:tx>` +
+        `<c:cat><c:strRef><c:f>Sheet1!$A$1:$A$${String(cats.length)}</c:f>${catStrCache}</c:strRef></c:cat>` +
+        `<c:val><c:numRef><c:f>Sheet1!$${String.fromCharCode(66 + si)}$1:$${String.fromCharCode(66 + si)}$${String(vals.length)}</c:f>${valCache}</c:numRef></c:val>` +
+        `</c:ser>`
+      );
+    })
+    .join('');
+
+  const chartTag =
+    chartType === 'line'
+      ? 'lineChart'
+      : chartType === 'pie'
+        ? 'pieChart'
+        : chartType === 'area'
+          ? 'areaChart'
+          : 'barChart';
+  const grouping =
+    chartTag === 'barChart'
+      ? '<c:barDir val="col"/><c:grouping val="clustered"/>'
+      : chartTag === 'pieChart'
+        ? ''
+        : '<c:grouping val="standard"/>';
+
+  void catCache;
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ` +
@@ -133,7 +195,15 @@ export function minimalChartPartXml(title?: string): string {
     `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
     `<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>` +
     `<a:p><a:r><a:t>${t}</a:t></a:r></a:p></c:rich></c:tx></c:title>` +
-    `<c:plotArea><c:layout/></c:plotArea></c:chart></c:chartSpace>`
+    `<c:plotArea><c:layout/>` +
+    `<c:${chartTag}>${grouping}${seriesXml}<c:axId val="1"/><c:axId val="2"/></c:${chartTag}>` +
+    (chartTag === 'pieChart'
+      ? ''
+      : `<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
+        `<c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>` +
+        `<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
+        `<c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`) +
+    `</c:plotArea></c:chart></c:chartSpace>`
   );
 }
 

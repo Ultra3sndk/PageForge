@@ -391,7 +391,9 @@ function ensureChartPart(block: ChartBlock, ctx: WriteContext): string {
     if (block.chartPartBase64 !== undefined) {
       ctx.entries[partPath] = decodeBase64(block.chartPartBase64);
     } else {
-      ctx.entries[partPath] = new TextEncoder().encode(minimalChartPartXml(block.title));
+      ctx.entries[partPath] = new TextEncoder().encode(
+        minimalChartPartXml(block.title, block.categories, block.series, block.chartType),
+      );
     }
   }
   const relTarget = partPath.replace(/^word\//, '');
@@ -600,6 +602,91 @@ function isFieldResultContinuation(r: Run | undefined): boolean {
   return true;
 }
 
+function runFormatKey(run: Run): string {
+  return [
+    run.bold === true ? 'b' : '',
+    run.italic === true ? 'i' : '',
+    run.underline === true ? 'u' : '',
+    run.strike === true ? 's' : '',
+    run.caps === true ? 'c' : '',
+    run.smallCaps === true ? 'sc' : '',
+    run.vertAlign ?? '',
+    run.highlight ?? '',
+    run.font ?? '',
+    run.sizePt !== undefined ? String(run.sizePt) : '',
+    run.color ?? '',
+    run.rPrChangeXml ?? '',
+    run.link ?? '',
+    run.revisionId ?? '',
+  ].join('|');
+}
+
+function isMergeablePlainRun(run: Run | undefined): boolean {
+  if (run === undefined) return false;
+  if (run.drawing !== undefined || run.field !== undefined) return false;
+  if (run.noteRef !== undefined || run.commentRef !== undefined) return false;
+  if (run.opaqueBlock === true) return false;
+  if (run.rawXml !== undefined) return false;
+  if (run.bookmarkStart !== undefined || run.bookmarkEnd !== undefined) return false;
+  return true;
+}
+
+function runContentNodesXml(run: Run): string {
+  const contentNodes: string[] = [];
+  if (run.lastRenderedPageBreak === true) {
+    contentNodes.push('<w:lastRenderedPageBreak/>');
+  }
+  if (run.tab === true) {
+    contentNodes.push('<w:tab/>');
+  }
+  if (run.break !== undefined) {
+    const brType =
+      run.break === 'page' ? 'page' : run.break === 'column' ? 'column' : undefined;
+    contentNodes.push(
+      brType !== undefined ? `<w:br w:type="${brType}"/>` : '<w:br/>',
+    );
+  }
+  if (run.text.length > 0) {
+    const space =
+      run.text.startsWith(' ') || run.text.endsWith(' ') ? ' xml:space="preserve"' : '';
+    contentNodes.push(
+      run.revisionId !== undefined && run.revisionId.startsWith('del')
+        ? `<w:delText${space}>${escapeXml(run.text)}</w:delText>`
+        : `<w:t${space}>${escapeXml(run.text)}</w:t>`,
+    );
+  }
+  return contentNodes.join('');
+}
+
+/** Merge consecutive plain runs that share formatting into one w:r (avoids bold/rPrChange inflation). */
+function mergedPlainRunsXml(runs: Run[]): string {
+  if (runs.length === 0) return '';
+  const head = runs[0]!;
+  const rPrXml = rPrXmlFromRun(head);
+  const content = runs.map(runContentNodesXml).join('');
+  if (content.length === 0 && rPrXml.length === 0) {
+    return '<w:r/>';
+  }
+  return `<w:r>${rPrXml}${content}</w:r>`;
+}
+
+function takeMergeablePlainGroup(runs: Run[], start: number): { group: Run[]; next: number } {
+  const first = runs[start];
+  if (!isMergeablePlainRun(first) || first === undefined) {
+    return { group: [], next: start };
+  }
+  const key = runFormatKey(first);
+  const group: Run[] = [first];
+  let i = start + 1;
+  while (i < runs.length) {
+    const r = runs[i];
+    if (!isMergeablePlainRun(r) || r === undefined || runFormatKey(r) !== key) break;
+    group.push(r);
+    i++;
+  }
+  return { group, next: i };
+}
+
 /** Field + revision + plain runs — no hyperlink grouping (used inside w:hyperlink). */
 function runsXmlInner(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
   const parts: string[] = [];
@@ -630,6 +717,12 @@ function runsXmlInner(runs: Run[], ctx: WriteContext, doc: DocumentModel): strin
         i++;
       }
       parts.push(revisionRunsXml(revisionId, group, ctx, doc));
+      continue;
+    }
+    const merged = takeMergeablePlainGroup(runs, i);
+    if (merged.group.length > 0) {
+      parts.push(mergedPlainRunsXml(merged.group));
+      i = merged.next;
       continue;
     }
     const r = runs[i];
@@ -694,66 +787,17 @@ function paragraphRunsXml(runs: Run[], ctx: WriteContext, doc: DocumentModel): s
         i++;
       }
       parts.push(hyperlinkRunsXml(link, group, ctx, doc));
-    } else {
-      const r = runs[i];
-      if (r !== undefined) parts.push(runXml(r, ctx, doc));
-      i++;
-    }
-  }
-  return parts.join('');
-}
-
-function inlineRunsXml(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
-  const parts: string[] = [];
-  let i = 0;
-  while (i < runs.length) {
-    const revisionId = runs[i]?.revisionId;
-    if (revisionId !== undefined) {
-      const group: Run[] = [];
-      while (i < runs.length && runs[i]?.revisionId === revisionId) {
-        const r = runs[i];
-        if (r !== undefined) group.push(r);
-        i++;
-      }
-      parts.push(revisionRunsXml(revisionId, group, ctx, doc));
       continue;
     }
-    const link = runs[i]?.link;
-    if (link !== undefined) {
-      const group: Run[] = [];
-      while (i < runs.length && runs[i]?.link === link) {
-        const r = runs[i];
-        if (r !== undefined) group.push(r);
-        i++;
-      }
-      parts.push(hyperlinkRunsXml(link, group, ctx, doc));
-    } else {
-      const r = runs[i];
-      if (r !== undefined) parts.push(runXml(r, ctx, doc));
-      i++;
+    const merged = takeMergeablePlainGroup(runs, i);
+    if (merged.group.length > 0) {
+      parts.push(mergedPlainRunsXml(merged.group));
+      i = merged.next;
+      continue;
     }
-  }
-  return parts.join('');
-}
-
-function runsWithRevisionGroups(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
-  const parts: string[] = [];
-  let i = 0;
-  while (i < runs.length) {
-    const revisionId = runs[i]?.revisionId;
-    if (revisionId !== undefined) {
-      const group: Run[] = [];
-      while (i < runs.length && runs[i]?.revisionId === revisionId) {
-        const r = runs[i];
-        if (r !== undefined) group.push({ ...r, link: undefined });
-        i++;
-      }
-      parts.push(revisionRunsXml(revisionId, group, ctx, doc));
-    } else {
-      const r = runs[i];
-      if (r !== undefined) parts.push(runXml({ ...r, link: undefined }, ctx, doc));
-      i++;
-    }
+    const r = runs[i];
+    if (r !== undefined) parts.push(runXml(r, ctx, doc));
+    i++;
   }
   return parts.join('');
 }
@@ -839,10 +883,18 @@ function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
     return `<w:r><w:commentReference w:id="${id}"/></w:r>`;
   }
 
+  if (run.opaqueBlock === true && run.rawXml !== undefined) {
+    mark(ctx.report, 'preserved', 'fields');
+    return run.rawXml;
+  }
   if (run.rawXml !== undefined && run.rawXml.includes('oMath')) {
     return run.rawXml;
   }
   if (run.rawXml !== undefined && run.rawXml.includes('fldSimple')) {
+    return run.rawXml;
+  }
+  if (run.rawXml !== undefined && (run.rawXml.includes('<w:sdt') || run.rawXml.includes(':sdt'))) {
+    mark(ctx.report, 'preserved', 'fields');
     return run.rawXml;
   }
   if (run.rawXml !== undefined && run.rawXml.includes('AlternateContent')) {

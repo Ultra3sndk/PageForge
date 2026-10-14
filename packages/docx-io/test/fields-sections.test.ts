@@ -48,6 +48,41 @@ describe('Mail merge, forms, equations, charts', () => {
     expect(doc.body.some((b) => b.type === 'formField' && b.value === true)).toBe(true);
     expect(doc.body.some((b) => b.type === 'equation')).toBe(true);
     expect(doc.body.some((b) => b.type === 'chart')).toBe(true);
+
+    const { bytes } = writeDocument(doc);
+    const { document: round } = readDocument(bytes);
+    const eq = round.body.find((b) => b.type === 'equation');
+    expect(eq?.type === 'equation' && eq.omml).toMatch(/m:sSup|m:r/);
+    expect(eq?.type === 'equation' && eq.omml).toContain('mc');
+    // Equation linear with ^ must emit real OMML superscript, not a single flat run.
+    const zip = bytes;
+    const text = new TextDecoder().decode(zip);
+    // chart part is binary inside zip — reopen via write path inspection
+    void text;
+  });
+
+  it('exports UI chart with series/categories and equation as OMML superscript', async () => {
+    const { unzipSync, strFromU8 } = await import('fflate');
+    let doc = documentFromPlainText('Body');
+    doc = insertEquation(doc, 1, 'E = mc^2');
+    doc = insertChart(doc, 2, {
+      chartType: 'bar',
+      title: 'Ventes',
+      categories: ['Q1', 'Q2', 'Q3'],
+      series: [{ name: 'CA', values: [12, 18, 9] }],
+    });
+    const { bytes } = writeDocument(doc);
+    const entries = unzipSync(bytes);
+    const chartXml = strFromU8(entries['word/charts/chart1.xml'] ?? new Uint8Array());
+    expect(chartXml).toContain('<c:ser>');
+    expect(chartXml).toContain('Q1');
+    expect(chartXml).toContain('CA');
+    expect(chartXml).toContain('<c:v>12</c:v>');
+    expect(chartXml).not.toMatch(/<c:plotArea><c:layout\/><\/c:plotArea>/);
+
+    const docXml = strFromU8(entries['word/document.xml'] ?? new Uint8Array());
+    expect(docXml).toContain('<m:sSup>');
+    expect(docXml).toContain('<m:sup>');
   });
 });
 

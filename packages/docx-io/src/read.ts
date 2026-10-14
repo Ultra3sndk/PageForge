@@ -692,6 +692,21 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
     if (name === 'pPr') return;
     if (name === 'proofErr') return;
 
+    if (name === 'sdt') {
+      // Content controls (incl. modern w14:checkbox) — preserve full OOXML.
+      const content = child(el, 'sdtContent');
+      const text = content !== undefined ? collectText(content) : collectText(el);
+      runs.push({
+        text,
+        rawXml: serializeXml(el),
+        opaqueBlock: true,
+        link,
+        revisionId,
+      });
+      mark(ctx.report, 'preserved', 'fields');
+      return;
+    }
+
     if (name === 'bookmarkStart') {
       const bm = attr(el, 'name');
       if (bm !== undefined) {
@@ -919,8 +934,10 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
           top.field = field;
           for (let fi = 0; fi < fieldRuns.length; fi++) {
             const fr = fieldRuns[fi];
+            if (fr === undefined) continue;
             runs.push({
               ...fr,
+              text: fr.text ?? '',
               field: fi === 0 ? field : undefined,
             });
           }
@@ -943,45 +960,43 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
   );
 }
 
-function collectRunText(rEl: XmlElement): string {
-  let out = '';
-  for (const el of childElements(rEl)) {
-    const name = localName(el);
-    if (name === 't') out += el.textContent ?? '';
-    else if (name === 'delText') out += el.textContent ?? '';
-  }
-  return out;
-}
-
 function parseRunChildren(
   rEl: XmlElement,
   link?: string,
   revisionId?: string,
 ): Run[] {
+  // Split content nodes for the model, but keep identical formatting (incl. rPrChange)
+  // so write-time merge reconstitutes a single w:r — no bold/rPrChange inflation.
   const base = parseRunFormatting(rEl, '', link, revisionId);
   const out: Run[] = [];
   let pendingText = '';
+  const pushPart = (partial: Partial<Run>): void => {
+    out.push({ ...base, text: '', ...partial });
+  };
   const flushText = (): void => {
     if (pendingText.length > 0) {
-      out.push({ ...base, text: pendingText });
+      pushPart({ text: pendingText });
       pendingText = '';
     }
   };
   for (const el of childElements(rEl)) {
     const name = localName(el);
     if (name === 'rPr') continue;
+    if (name === 'drawing' || name === 'object' || name === 'pict') continue;
+    if (name === 'footnoteReference' || name === 'endnoteReference') continue;
+    if (name === 'commentReference' || name === 'fldChar' || name === 'instrText') continue;
     if (name === 't' || name === 'delText') {
       pendingText += el.textContent ?? '';
       continue;
     }
     if (name === 'lastRenderedPageBreak') {
       flushText();
-      out.push({ ...base, text: '', lastRenderedPageBreak: true });
+      pushPart({ lastRenderedPageBreak: true });
       continue;
     }
     if (name === 'tab') {
       flushText();
-      out.push({ ...base, text: '', tab: true });
+      pushPart({ tab: true });
       continue;
     }
     if (name === 'br') {
@@ -989,7 +1004,7 @@ function parseRunChildren(
       const brType = attr(el, 'type');
       const br: Run['break'] =
         brType === 'page' ? 'page' : brType === 'column' ? 'column' : 'line';
-      out.push({ ...base, text: '', break: br });
+      pushPart({ break: br });
       continue;
     }
   }
@@ -1051,6 +1066,51 @@ function onOff(el: XmlElement | undefined): boolean {
   return true;
 }
 
+function parseChartPartXml(xml: string): {
+  categories: string[];
+  series: Array<{ name: string; values: number[] }>;
+  chartType: ChartBlock['chartType'];
+} {
+  let chartType: ChartBlock['chartType'] = 'bar';
+  const categories: string[] = [];
+  const series: Array<{ name: string; values: number[] }> = [];
+  try {
+    const doc = parseXml(xml);
+    if (first(doc, 'lineChart') !== undefined) chartType = 'line';
+    else if (first(doc, 'pieChart') !== undefined) chartType = 'pie';
+    else if (first(doc, 'areaChart') !== undefined) chartType = 'area';
+
+    const firstSer = first(doc, 'ser');
+    const cat = firstSer !== undefined ? first(firstSer, 'cat') : first(doc, 'cat');
+    const strCache = cat !== undefined ? first(cat, 'strCache') : undefined;
+    if (strCache !== undefined) {
+      for (const pt of descendantsAll(strCache, 'pt')) {
+        categories.push(child(pt, 'v')?.textContent ?? '');
+      }
+    }
+
+    for (const ser of descendantsAll(doc, 'ser')) {
+      const tx = child(ser, 'tx');
+      const name =
+        (tx !== undefined ? first(tx, 'v')?.textContent : undefined) ??
+        (tx !== undefined ? first(tx, 't')?.textContent : undefined) ??
+        'Série';
+      const values: number[] = [];
+      const val = child(ser, 'val');
+      const numCache = val !== undefined ? first(val, 'numCache') : undefined;
+      if (numCache !== undefined) {
+        for (const pt of descendantsAll(numCache, 'pt')) {
+          values.push(Number.parseFloat(child(pt, 'v')?.textContent ?? '0') || 0);
+        }
+      }
+      series.push({ name, values });
+    }
+  } catch {
+    /* keep defaults */
+  }
+  return { categories, series, chartType };
+}
+
 function registerMediaFromPath(
   ctx: ReadCtx,
   path: string,
@@ -1090,16 +1150,25 @@ function parseDrawing(
     const target = rid !== undefined ? ctx.rels.get(rid) : undefined;
     let chartPartBase64: string | undefined;
     let chartPartPath: string | undefined;
+    let categories: string[] = [];
+    let series: Array<{ name: string; values: number[] }> = [];
+    let chartType: ChartBlock['chartType'] = 'bar';
     if (target !== undefined) {
       chartPartPath = resolveMediaPath(target);
       const data = ctx.entries[chartPartPath];
-      if (data !== undefined) chartPartBase64 = encodeBase64(data);
+      if (data !== undefined) {
+        chartPartBase64 = encodeBase64(data);
+        const parsed = parseChartPartXml(new TextDecoder().decode(data));
+        categories = parsed.categories;
+        series = parsed.series;
+        chartType = parsed.chartType;
+      }
     }
     const chartBlock: ChartBlock = {
       type: 'chart',
-      chartType: 'bar',
-      categories: [],
-      series: [],
+      chartType,
+      categories,
+      series,
       title: name,
       chartPartBase64,
       chartPartPath,
