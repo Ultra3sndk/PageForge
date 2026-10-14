@@ -1,0 +1,169 @@
+:root {
+  --pf-ink: #1a1f24;
+  --pf-muted: #5c6670;
+  --pf-paper: #f7f4ef;
+  --pf-page: #ffffff;
+  --pf-accent: #0b6e4f;
+  --pf-accent-soft: #d8efe6;
+  --pf-line: #d5d0c8;
+  --pf-toolbar: #efebe4;
+  --pf-danger: #9b2c2c;
+  --pf-font-ui: "Source Sans 3", "Segoe UI", sans-serif;
+  --pf-font-doc: "Source Serif 4", "Iowan Old Style", "Palatino Linotype", serif;
+}
+
+.pf-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  background:
+    radial-gradient(1200px 600px at 10% -10%, #e7f3ee 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, #f0e6d8 0%, transparent 50%),
+    var(--pf-paper);
+  color: var(--pf-ink);
+  font-family: var(--pf-font-ui);
+}
+
+.pf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.55rem 0.85rem;
+  background: color-mix(in srgb, var(--pf-toolbar) 92%, white);
+  border-bottom: 1px solid var(--pf-line);
+  backdrop-filter: blur(8px);
+}
+
+.pf-toolbar button,
+.pf-toolbar select,
+.pf-toolbar input[type='color'],
+.pf-toolbar input[type='number'] {
+  font: inherit;
+  font-size: 0.85rem;
+  border: 1px solid var(--pf-line);
+  background: var(--pf-page);
+  color: var(--pf-ink);
+  border-radius: 4px;
+  padding: 0.28rem 0.5rem;
+  cursor: pointer;
+}
+
+.pf-toolbar button:hover:not(:disabled) {
+  border-color: var(--pf-accent);
+  background: var(--pf-accent-soft);
+}
+
+.pf-toolbar button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.pf-toolbar button.active {
+  background: var(--pf-accent);
+  color: white;
+  border-color: var(--pf-accent);
+}
+
+.pf-toolbar .pf-sep {
+  width: 1px;
+  height: 1.4rem;
+  background: var(--pf-line);
+  margin: 0 0.2rem;
+}
+
+.pf-status {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.35rem 0.85rem;
+  font-size: 0.78rem;
+  color: var(--pf-muted);
+  border-bottom: 1px solid var(--pf-line);
+}
+
+.pf-canvas {
+  flex: 1;
+  overflow: auto;
+  padding: 1.5rem 1rem 3rem;
+}
+
+.pf-page {
+  width: min(816px, 100%);
+  min-height: 1056px;
+  margin: 0 auto;
+  background: var(--pf-page);
+  box-shadow:
+    0 1px 0 rgba(26, 31, 36, 0.06),
+    0 18px 40px rgba(26, 31, 36, 0.12);
+  padding: var(--pf-pad-top, 96px) var(--pf-pad-right, 96px) var(--pf-pad-bottom, 96px)
+    var(--pf-pad-left, 96px);
+  transform-origin: top center;
+  font-family: var(--pf-font-doc);
+  font-size: 11pt;
+  line-height: 1.5;
+  color: var(--pf-ink);
+}
+
+.pf-page [data-block] {
+  margin: 0 0 0.65em;
+  outline: none;
+}
+
+.pf-page h1,
+.pf-page [data-style='Heading1'] {
+  font-size: 16pt;
+  font-weight: 700;
+  margin: 0.9em 0 0.4em;
+}
+
+.pf-page h2,
+.pf-page [data-style='Heading2'] {
+  font-size: 13pt;
+  font-weight: 700;
+  margin: 0.75em 0 0.35em;
+}
+
+.pf-page h3,
+.pf-page [data-style='Heading3'] {
+  font-size: 12pt;
+  font-weight: 700;
+  margin: 0.6em 0 0.3em;
+}
+
+.pf-page table {
+  border-collapse: collapse;
+  width: 100%;
+  margin: 0.75em 0;
+}
+
+.pf-page td {
+  border: 1px solid var(--pf-line);
+  padding: 0.35em 0.5em;
+  vertical-align: top;
+}
+
+.pf-page .pf-pagebreak {
+  border: 0;
+  border-top: 1px dashed var(--pf-line);
+  margin: 1.5em 0;
+}
+
+.pf-find {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+}
+
+.pf-find input[type='text'] {
+  font: inherit;
+  font-size: 0.85rem;
+  border: 1px solid var(--pf-line);
+  border-radius: 4px;
+  padding: 0.28rem 0.5rem;
+  min-width: 10rem;
+}
+
+.pf-report {
+  color: var(--pf-danger);
+}

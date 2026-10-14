@@ -1,0 +1,54 @@
+/**
+ * Renderer bundler configuration.
+ */
+
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+
+import react from '@vitejs/plugin-react';
+import { defineConfig, type Plugin } from 'vite';
+
+function contentSecurityPolicy(command: 'build' | 'serve'): Plugin {
+  const connectExtras = command === 'serve' ? ' ws://localhost:* http://localhost:*' : '';
+  return {
+    name: 'pageforge-csp',
+    transformIndexHtml(html) {
+      return html.replaceAll('__PAGEFORGE_CSP_CONNECT__', connectExtras);
+    },
+  };
+}
+
+const { version } = JSON.parse(
+  readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8'),
+) as { version: string };
+
+const packageAliases = [
+  ['@pageforge/editor-ui/styles.css', '../../packages/editor-ui/src/styles.css'],
+  ['@pageforge/model', '../../packages/model/src/index.ts'],
+  ['@pageforge/docx-io', '../../packages/docx-io/src/index.ts'],
+  ['@pageforge/formats', '../../packages/formats/src/index.ts'],
+  ['@pageforge/editor-ui', '../../packages/editor-ui/src/index.ts'],
+] as const;
+
+export default defineConfig(({ command }) => ({
+  root: fileURLToPath(new URL('./src/renderer', import.meta.url)),
+  base: './',
+  plugins: [react(), contentSecurityPolicy(command)],
+  define: {
+    __PAGEFORGE_VERSION__: JSON.stringify(version),
+  },
+  resolve: {
+    alias: packageAliases.map(([name, relativePath]) => ({
+      find: name,
+      replacement: fileURLToPath(new URL(relativePath, import.meta.url)),
+    })),
+  },
+  build: {
+    outDir: fileURLToPath(new URL('./dist/renderer', import.meta.url)),
+    emptyOutDir: true,
+    sourcemap: true,
+  },
+  server: {
+    strictPort: false,
+  },
+}));

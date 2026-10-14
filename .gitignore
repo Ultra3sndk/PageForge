@@ -1,0 +1,16 @@
+node_modules/
+dist/
+lib/
+coverage/
+release/
+.cache/
+apps/desktop/build/icon.iconset/
+apps/desktop/.cache/
+*.tsbuildinfo
+.vite/
+.vitest/
+.DS_Store
+Thumbs.db
+
+# Real-world documents used as a private compatibility corpus; never committed.
+fixtures/private/

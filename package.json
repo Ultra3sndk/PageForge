@@ -1,0 +1,32 @@
+{
+  "name": "pageforge",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Traitement de texte desktop multi-OS (Windows 11, macOS, Linux) avec import/export .docx fidele",
+  "license": "UNLICENSED",
+  "type": "module",
+  "packageManager": "pnpm@11.7.0",
+  "engines": {
+    "node": ">=22.19"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @pageforge/desktop dev",
+    "build": "pnpm --filter @pageforge/desktop build",
+    "lint": "node scripts/lint.mjs",
+    "typecheck": "pnpm -r --no-bail typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "setup:verify": "python3 -m venv .cache/venv && .cache/venv/bin/pip install python-docx",
+    "verify:docx": "vitest run tools/docx-verify/test",
+    "verify:libreoffice": "PAGEFORGE_VERIFY_LIBREOFFICE=1 vitest run tools/libreoffice/test",
+    "verify:word": "PAGEFORGE_VERIFY_WORD=1 vitest run tools/word/test",
+    "package:win": "pnpm --filter @pageforge/desktop package:win",
+    "package:mac": "pnpm --filter @pageforge/desktop package:mac",
+    "package:linux": "pnpm --filter @pageforge/desktop package:linux"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "typescript": "^6.0.3",
+    "vitest": "^5.0.3"
+  }
+}

@@ -1,0 +1,17 @@
+{
+  "name": "@pageforge/formats",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Import/export txt, md, html, rtf, odt",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@pageforge/model": "workspace:*",
+    "fflate": "^0.8.2"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}

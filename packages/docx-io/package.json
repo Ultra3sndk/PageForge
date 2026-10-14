@@ -1,0 +1,17 @@
+{
+  "name": "@pageforge/docx-io",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Lecture, ecriture et rapport de compatibilite .docx (OOXML WordprocessingML)",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@pageforge/model": "workspace:*",
+    "fflate": "^0.8.2"
+  },
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json"
+  }
+}
