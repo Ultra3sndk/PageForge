@@ -50,6 +50,7 @@ import {
 } from 'react';
 
 import { ReviewsPanel } from './ReviewsPanel.js';
+import { ToolsPanel } from './ToolsPanel.js';
 
 export interface EditorProps {
   document: DocumentModel;
@@ -72,6 +73,8 @@ export function Editor(props: EditorProps): ReactElement {
   const [matchCount, setMatchCount] = useState(0);
   const [spellHint, setSpellHint] = useState('');
   const [showReviews, setShowReviews] = useState(false);
+  const [showTools, setShowTools] = useState(false);
+  const [compareBaseline, setCompareBaseline] = useState<DocumentModel | null>(null);
   const [spellLocale, setSpellLocale] = useState<SpellLocale>('fr');
   const [syncKey, setSyncKey] = useState(0);
   const pageRef = useRef<HTMLDivElement>(null);
@@ -398,6 +401,13 @@ export function Editor(props: EditorProps): ReactElement {
         >
           Révisions
         </button>
+        <button
+          type="button"
+          className={showTools ? 'active' : ''}
+          onClick={() => setShowTools((v) => !v)}
+        >
+          Outils
+        </button>
         <span className="pf-sep" />
         <div className="pf-find">
           <label htmlFor={findId}>Rechercher</label>
@@ -504,6 +514,15 @@ export function Editor(props: EditorProps): ReactElement {
         {showReviews ? (
           <ReviewsPanel document={present} onChange={commit} selectedBlock={selected} />
         ) : null}
+        {showTools ? (
+          <ToolsPanel
+            document={present}
+            onChange={commit}
+            selectedBlock={selected}
+            compareBaseline={compareBaseline}
+            onSetBaseline={setCompareBaseline}
+          />
+        ) : null}
       </div>
     </div>
   );
@@ -575,6 +594,41 @@ function renderBlocks(
             ))}
           </ul>
         </nav>
+      );
+    }
+    if (block.type === 'equation') {
+      return (
+        <div key={`b-${String(index)}`} data-index={index} data-kind="equation" className="pf-equation">
+          {block.linear}
+        </div>
+      );
+    }
+    if (block.type === 'chart') {
+      return (
+        <div key={`b-${String(index)}`} data-index={index} data-kind="chart" className="pf-chart">
+          <strong>{block.title ?? block.chartType}</strong>
+          <ul>
+            {block.categories.map((c, i) => (
+              <li key={i}>
+                {c}: {block.series.map((s) => `${s.name}=${String(s.values[i] ?? 0)}`).join(', ')}
+              </li>
+            ))}
+          </ul>
+        </div>
+      );
+    }
+    if (block.type === 'formField') {
+      return (
+        <div key={`b-${String(index)}`} data-index={index} data-kind="form" className="pf-form">
+          [{block.kind}:{block.name}={String(block.value ?? '')}]
+        </div>
+      );
+    }
+    if (block.type === 'crossRef') {
+      return (
+        <span key={`b-${String(index)}`} data-index={index} data-kind="xref">
+          {block.result ?? block.target}
+        </span>
       );
     }
     if (block.type === 'image') {
