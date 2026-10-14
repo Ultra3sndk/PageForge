@@ -13,7 +13,8 @@
     "react-dom": "^19.0.0"
   },
   "dependencies": {
-    "@pageforge/model": "workspace:*"
+    "@pageforge/model": "workspace:*",
+    "@pageforge/spell": "workspace:*"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",

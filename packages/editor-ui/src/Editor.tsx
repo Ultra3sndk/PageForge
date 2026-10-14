@@ -12,9 +12,14 @@ import {
   createEmptyDocument,
   createHistory,
   documentPlainText,
+  ensureHeaderFooter,
   findInDocument,
   formatParagraphRuns,
   insertBlock,
+  insertImage,
+  insertShape,
+  insertTextBox,
+  insertToc,
   pushHistory,
   redo,
   replaceAllInDocument,
@@ -22,6 +27,7 @@ import {
   setParagraphRuns,
   setParagraphStyle,
   undo,
+  updateTableOfContents,
   type Align,
   type Block,
   type DocumentModel,
@@ -30,6 +36,7 @@ import {
   type Run,
   type StyleId,
 } from '@pageforge/model';
+import { checkDocument, synonyms, type SpellLocale } from '@pageforge/spell';
 import {
   createElement,
   useCallback,
@@ -41,6 +48,8 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactElement,
 } from 'react';
+
+import { ReviewsPanel } from './ReviewsPanel.js';
 
 export interface EditorProps {
   document: DocumentModel;
@@ -62,6 +71,8 @@ export function Editor(props: EditorProps): ReactElement {
   const [replaceQuery, setReplaceQuery] = useState('');
   const [matchCount, setMatchCount] = useState(0);
   const [spellHint, setSpellHint] = useState('');
+  const [showReviews, setShowReviews] = useState(false);
+  const [spellLocale, setSpellLocale] = useState<SpellLocale>('fr');
   const [syncKey, setSyncKey] = useState(0);
   const pageRef = useRef<HTMLDivElement>(null);
   const findId = useId();
@@ -166,8 +177,8 @@ export function Editor(props: EditorProps): ReactElement {
     commit(insertBlock(present, selected + 1, { type: 'pageBreak' }));
   };
 
-  const insertToc = () => {
-    commit(insertBlock(present, selected + 1, { type: 'toc', maxLevel: 3 }));
+  const insertTocBlock = () => {
+    commit(updateTableOfContents(insertToc(present, selected + 1, 3)));
   };
 
   const insertLink = () => {
@@ -177,21 +188,22 @@ export function Editor(props: EditorProps): ReactElement {
   };
 
   const checkSpelling = () => {
-    const text = documentPlainText(present);
-    const words = text.split(/\s+/).filter(Boolean);
-    const seen = new Set<string>();
-    const suspects: string[] = [];
-    for (const word of words) {
-      const key = word.toLowerCase();
-      if (seen.has(key) && key.length > 3) suspects.push(word);
-      seen.add(key);
-      if (word.length > 28) suspects.push(word);
+    const result = checkDocument(present, spellLocale);
+    const parts: string[] = [];
+    if (result.spelling.length === 0 && result.grammar.length === 0) {
+      parts.push(`Correcteur (${spellLocale}) : OK`);
+    } else {
+      parts.push(
+        `Ortho ${String(result.spelling.length)} · Gram ${String(result.grammar.length)}`,
+      );
+      const first = result.spelling[0];
+      if (first !== undefined) {
+        parts.push(`${first.word} → ${first.suggestions.slice(0, 3).join(', ') || '—'}`);
+      }
+      const syn = synonyms(selectedParagraphWord(present, selected), spellLocale);
+      if (syn.length > 0) parts.push(`Syn: ${syn.slice(0, 4).join(', ')}`);
     }
-    setSpellHint(
-      suspects.length === 0
-        ? 'Correcteur : aucun suspect évident'
-        : `Correcteur : ${String(suspects.length)} suspect(s) — ${suspects.slice(0, 5).join(', ')}`,
-    );
+    setSpellHint(parts.join(' — '));
   };
 
   const selectedBlock = present.body[selected];
@@ -336,11 +348,55 @@ export function Editor(props: EditorProps): ReactElement {
         <button type="button" onClick={insertPageBreak}>
           Saut de page
         </button>
-        <button type="button" onClick={insertToc}>
+        <button type="button" onClick={insertTocBlock}>
           TdM
         </button>
+        <button
+          type="button"
+          onClick={() =>
+            commit(
+              insertImage(present, {
+                at: selected + 1,
+                alt: 'Image',
+              }),
+            )
+          }
+        >
+          Image
+        </button>
+        <button
+          type="button"
+          onClick={() => commit(insertShape(present, { at: selected + 1 }))}
+        >
+          Forme
+        </button>
+        <button
+          type="button"
+          onClick={() => commit(insertTextBox(present, { at: selected + 1, text: 'Zone' }))}
+        >
+          Zone
+        </button>
+        <button type="button" onClick={() => commit(ensureHeaderFooter(present))}>
+          En-tête
+        </button>
+        <select
+          aria-label="Langue correcteur"
+          value={spellLocale}
+          onChange={(e) => setSpellLocale(e.target.value as SpellLocale)}
+        >
+          <option value="fr">FR</option>
+          <option value="en">EN</option>
+          <option value="de">DE</option>
+        </select>
         <button type="button" onClick={checkSpelling}>
           Orthographe
+        </button>
+        <button
+          type="button"
+          className={showReviews ? 'active' : ''}
+          onClick={() => setShowReviews((v) => !v)}
+        >
+          Révisions
         </button>
         <span className="pf-sep" />
         <div className="pf-find">
@@ -377,59 +433,87 @@ export function Editor(props: EditorProps): ReactElement {
           {compatibilitySummary ?? `Zoom ${String(Math.round(zoom * 100))} %`}
         </span>
       </div>
-      <div className="pf-canvas">
-        <div
-          key={syncKey}
-          className="pf-page"
-          ref={pageRef}
-          style={padStyle}
-          contentEditable
-          suppressContentEditableWarning
-          spellCheck
-          role="textbox"
-          aria-multiline="true"
-          aria-label="Document"
-          onMouseUp={() => {
-            const sel = window.getSelection();
-            const node = sel?.anchorNode;
-            const el =
-              node instanceof Element
-                ? node
-                : node?.parentElement !== undefined
-                  ? node.parentElement
-                  : null;
-            const blockEl = el?.closest?.('[data-index]');
-            if (blockEl instanceof HTMLElement) {
-              const idx = Number.parseInt(blockEl.dataset.index ?? '0', 10);
-              if (Number.isFinite(idx) && idx >= 0) setSelected(idx);
-            }
-          }}
-          onBlur={() => {
-            const root = pageRef.current;
-            if (root === null) return;
-            let next = present;
-            root.querySelectorAll<HTMLElement>('[data-index][data-kind="paragraph"]').forEach((el) => {
-              const idx = Number.parseInt(el.dataset.index ?? '-1', 10);
-              const block = next.body[idx];
-              if (block === undefined || block.type !== 'paragraph') return;
-              const text = el.innerText.replace(/\n$/, '');
-              const base = block.runs[0] ?? { text: '' };
-              const { text: _t, ...fmt } = base;
-              next = setParagraphRuns(next, idx, [{ ...fmt, text }]);
-            });
-            if (documentPlainText(next) !== documentPlainText(present)) {
-              commit(next);
-            }
-          }}
-        >
-          {renderBlocks(present.body, setSelected, selected)}
-          <footer className="pf-footer" contentEditable={false}>
-            <div className="pf-pagenum">Page 1</div>
-          </footer>
+      <div className="pf-workspace">
+        <div className="pf-canvas">
+          <div
+            key={syncKey}
+            className="pf-page"
+            ref={pageRef}
+            style={padStyle}
+            contentEditable
+            suppressContentEditableWarning
+            spellCheck
+            role="textbox"
+            aria-multiline="true"
+            aria-label="Document"
+            onMouseUp={() => {
+              const sel = window.getSelection();
+              const node = sel?.anchorNode;
+              const el =
+                node instanceof Element
+                  ? node
+                  : node?.parentElement !== undefined
+                    ? node.parentElement
+                    : null;
+              const blockEl = el?.closest?.('[data-index]');
+              if (blockEl instanceof HTMLElement) {
+                const idx = Number.parseInt(blockEl.dataset.index ?? '0', 10);
+                if (Number.isFinite(idx) && idx >= 0) setSelected(idx);
+              }
+            }}
+            onBlur={() => {
+              const root = pageRef.current;
+              if (root === null) return;
+              let next = present;
+              root
+                .querySelectorAll<HTMLElement>('[data-index][data-kind="paragraph"]')
+                .forEach((el) => {
+                  const idx = Number.parseInt(el.dataset.index ?? '-1', 10);
+                  const block = next.body[idx];
+                  if (block === undefined || block.type !== 'paragraph') return;
+                  const text = el.innerText.replace(/\n$/, '');
+                  const base = block.runs[0] ?? { text: '' };
+                  const { text: _t, ...fmt } = base;
+                  next = setParagraphRuns(next, idx, [{ ...fmt, text }]);
+                });
+              if (documentPlainText(next) !== documentPlainText(present)) {
+                commit(next);
+              }
+            }}
+          >
+            {present.sections[0]?.header !== undefined ? (
+              <header className="pf-header" contentEditable={false}>
+                {present.sections[0].header.blocks
+                  .filter((b): b is Paragraph => b.type === 'paragraph')
+                  .map((p, i) => (
+                    <div key={i}>{p.runs.map((r) => r.field?.result ?? r.text).join('')}</div>
+                  ))}
+              </header>
+            ) : null}
+            {renderBlocks(present.body, setSelected, selected)}
+            <footer className="pf-footer" contentEditable={false}>
+              <div className="pf-pagenum">
+                {present.sections[0]?.footer?.blocks
+                  .filter((b): b is Paragraph => b.type === 'paragraph')
+                  .map((p) => p.runs.map((r) => r.field?.result ?? r.text).join(''))
+                  .join(' ') || 'Page 1'}
+              </div>
+            </footer>
+          </div>
         </div>
+        {showReviews ? (
+          <ReviewsPanel document={present} onChange={commit} selectedBlock={selected} />
+        ) : null}
       </div>
     </div>
   );
+}
+
+function selectedParagraphWord(doc: DocumentModel, index: number): string {
+  const block = doc.body[index];
+  if (block?.type !== 'paragraph') return '';
+  const text = block.runs.map((r) => r.text).join('');
+  return text.trim().split(/\s+/)[0] ?? '';
 }
 
 function renderBlocks(
@@ -482,15 +566,63 @@ function renderBlocks(
       return (
         <nav key={`b-${String(index)}`} data-index={index} data-kind="toc">
           <strong>Table des matières</strong>
-          <p>(générée à l&apos;export / impression)</p>
+          <ul>
+            {(block.entries ?? []).map((e, i) => (
+              <li key={i} style={{ marginLeft: `${String((e.level - 1) * 1.2)}rem` }}>
+                {e.text}
+                {e.page !== undefined ? ` …… ${String(e.page)}` : ''}
+              </li>
+            ))}
+          </ul>
         </nav>
       );
     }
     if (block.type === 'image') {
       return (
-        <figure key={`b-${String(index)}`} data-index={index} data-kind="image">
-          <figcaption>{block.alt ?? block.mediaId}</figcaption>
+        <figure
+          key={`b-${String(index)}`}
+          data-index={index}
+          data-kind="image"
+          className={`pf-wrap-${block.geometry?.wrap ?? 'inline'}`}
+        >
+          <figcaption>
+            Image · {block.alt ?? block.mediaId} · {block.geometry?.wrap ?? 'inline'}
+          </figcaption>
         </figure>
+      );
+    }
+    if (block.type === 'shape') {
+      return (
+        <div
+          key={`b-${String(index)}`}
+          data-index={index}
+          data-kind="shape"
+          className={`pf-shape pf-wrap-${block.geometry.wrap}`}
+          style={{
+            width: `${String((block.geometry.widthEmu / 9525) | 0)}px`,
+            height: `${String((block.geometry.heightEmu / 9525) | 0)}px`,
+            background: block.fill !== undefined ? `#${block.fill}` : undefined,
+            border:
+              block.stroke !== undefined ? `1px solid #${block.stroke}` : '1px solid #1a1f24',
+            borderRadius: block.shapeType === 'ellipse' ? '50%' : undefined,
+          }}
+        />
+      );
+    }
+    if (block.type === 'textBox') {
+      return (
+        <aside
+          key={`b-${String(index)}`}
+          data-index={index}
+          data-kind="textbox"
+          className={`pf-textbox pf-wrap-${block.geometry.wrap}`}
+        >
+          {block.blocks
+            .filter((b): b is Paragraph => b.type === 'paragraph')
+            .map((p, i) => (
+              <p key={i}>{p.runs.map((r) => r.text).join('')}</p>
+            ))}
+        </aside>
       );
     }
     return <div key={`b-${String(index)}`} />;
