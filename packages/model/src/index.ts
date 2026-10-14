@@ -1,31 +1,55 @@
 export type {
   Align,
   Block,
+  ChartBlock,
+  ColumnLayout,
   Comment,
+  CrossRefBlock,
   DocumentMeta,
   DocumentModel,
+  DrawingGeometry,
+  DrawingPosition,
+  EquationBlock,
+  FieldCode,
+  FormFieldBlock,
   HeaderFooter,
   ImageBlock,
   Indent,
+  IndexBlock,
+  IndexMark,
   ListMarker,
+  MailMerge,
   MediaItem,
   Note,
+  PageBorder,
   PageBreak,
+  PageNumbering,
   PageSetup,
   Paragraph,
   Revision,
   Run,
   Section,
+  SectionBreak,
+  ShapeBlock,
   Spacing,
   StyleDefinition,
   StyleId,
   Table,
   TableCell,
   TableRow,
+  TextBoxBlock,
   TocBlock,
+  Watermark,
+  WrapMode,
 } from './types.js';
 
-export { BUILTIN_STYLES, DEFAULT_PAGE_SETUP } from './types.js';
+export {
+  BUILTIN_STYLES,
+  DEFAULT_PAGE_SETUP,
+  defaultImageGeometry,
+  emuToPx,
+  pxToEmu,
+} from './types.js';
 
 export {
   cloneDocument,
@@ -40,6 +64,7 @@ export {
   setParagraphAlign,
   setParagraphRuns,
   setParagraphStyle,
+  upsertMedia,
 } from './document.js';
 
 export type { HistoryState } from './history.js';
@@ -48,4 +73,68 @@ export { canRedo, canUndo, createHistory, pushHistory, redo, undo } from './hist
 export type { TextMatch } from './search.js';
 export { findInDocument, replaceAllInDocument } from './search.js';
 
-export { addComment, addFootnote, addRevision, ensureHeaderFooter } from './annotations.js';
+export {
+  acceptAllRevisions,
+  acceptRevision,
+  addComment,
+  addEndnote,
+  addFootnote,
+  addRevision,
+  deleteComment,
+  ensureHeaderFooter,
+  rejectAllRevisions,
+  rejectRevision,
+  resolveComment,
+  setHeaderFooterModes,
+} from './annotations.js';
+
+export {
+  TINY_PNG_BASE64,
+  insertImage,
+  insertShape,
+  insertTextBox,
+  setDrawingWrap,
+} from './drawing.js';
+
+export {
+  addIndexMark,
+  collectHeadings,
+  insertCaption,
+  insertCrossRef,
+  insertIndex,
+  insertToc,
+  isParagraph,
+  outlineTree,
+  resolveCrossRef,
+  updateAllFields,
+  updateCrossRefs,
+  updateIndex,
+  updateTableOfContents,
+} from './outline.js';
+
+export type { CompareResult } from './compare.js';
+export { compareDocuments } from './compare.js';
+
+export {
+  evaluateSimpleField,
+  insertChart,
+  insertEquation,
+  insertFormField,
+  insertMergeField,
+  mergeActiveRecord,
+  mergeAllRecords,
+  refreshPageFields,
+  setFormFieldValue,
+  setMailMerge,
+} from './fields.js';
+
+export {
+  addSection,
+  setColumns,
+  setOrientation,
+  setPageBorders,
+  setPageNumbering,
+  setSectionPageSetup,
+  setUniformPageBorder,
+  setWatermark,
+} from './sections.js';

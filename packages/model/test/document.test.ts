@@ -69,6 +69,7 @@ describe('DocumentModel', () => {
     const fn = addFootnote(doc, 'A note');
     doc = fn.document;
     expect(doc.footnotes[0]?.id).toBe(fn.id);
+    expect(doc.endnotes).toEqual([]);
     const cm = addComment(doc, { author: 'Ada', text: 'Look', startBlock: 0, endBlock: 0 });
     doc = cm.document;
     expect(doc.comments).toHaveLength(1);
@@ -77,5 +78,23 @@ describe('DocumentModel', () => {
     doc = ensureHeaderFooter(doc);
     expect(doc.sections[0]?.header).toBeDefined();
     expect(doc.sections[0]?.footer).toBeDefined();
+  });
+});
+
+describe('Drawing helpers', () => {
+  it('inserts image, shape and text box', async () => {
+    const { insertImage, insertShape, insertTextBox, setDrawingWrap } = await import(
+      '../src/drawing.js'
+    );
+    let doc = documentFromPlainText('Host');
+    doc = insertImage(doc, { at: 1, alt: 'a' });
+    doc = insertShape(doc, { at: 2, shapeType: 'rect' });
+    doc = insertTextBox(doc, { at: 3, text: 'box' });
+    doc = setDrawingWrap(doc, 1, 'square');
+    expect(doc.body.filter((b) => b.type === 'image')).toHaveLength(1);
+    expect(doc.body.filter((b) => b.type === 'shape')).toHaveLength(1);
+    expect(doc.body.filter((b) => b.type === 'textBox')).toHaveLength(1);
+    const img = doc.body.find((b) => b.type === 'image');
+    expect(img?.type === 'image' && img.geometry?.wrap).toBe('square');
   });
 });

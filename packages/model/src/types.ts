@@ -24,6 +24,24 @@ export interface Run {
   color?: string;
   /** Hyperlink target when this run is a link. */
   link?: string;
+  /** Field code when this run is a field (PAGE, REF, MERGEFIELD…). */
+  field?: FieldCode;
+  /** Footnote / endnote reference id. */
+  noteRef?: { kind: 'footnote' | 'endnote'; id: string };
+  /** Comment range marker. */
+  commentRef?: { id: string; edge: 'start' | 'end' | 'ref' };
+  /** Revision marker overlay. */
+  revisionId?: string;
+}
+
+/** Word-like field codes carried on runs or as dedicated blocks. */
+export interface FieldCode {
+  /** Instruction text, e.g. `PAGE`, `TOC \\o "1-3"`, `MERGEFIELD Name`. */
+  instruction: string;
+  /** Cached display result. */
+  result?: string;
+  /** Dirty when result must be refreshed. */
+  dirty?: boolean;
 }
 
 /** List marker attached to a paragraph. */
@@ -50,6 +68,42 @@ export interface Spacing {
   lineRule?: 'auto' | 'exact' | 'atLeast';
 }
 
+/** Text wrapping around floating drawings (DrawingML / wp:wrap*). */
+export type WrapMode =
+  | 'inline'
+  | 'square'
+  | 'tight'
+  | 'through'
+  | 'topAndBottom'
+  | 'behind'
+  | 'inFront';
+
+/** Floating position relative to page / margin / paragraph. */
+export interface DrawingPosition {
+  /** Horizontal offset in EMUs (914400 EMU = 1 inch). */
+  xEmu?: number;
+  /** Vertical offset in EMUs. */
+  yEmu?: number;
+  relativeFromH?: 'page' | 'margin' | 'column' | 'character';
+  relativeFromV?: 'page' | 'margin' | 'paragraph' | 'line';
+}
+
+/** Shared geometry for images, shapes and text boxes. */
+export interface DrawingGeometry {
+  /** Width in EMUs. */
+  widthEmu: number;
+  /** Height in EMUs. */
+  heightEmu: number;
+  wrap: WrapMode;
+  position?: DrawingPosition;
+  /** Distance from text in EMUs when wrapped. */
+  distEmu?: { top?: number; right?: number; bottom?: number; left?: number };
+  /** Name shown in the Selection pane. */
+  name?: string;
+  /** Alt / decorative description. */
+  description?: string;
+}
+
 /** A paragraph block. */
 export interface Paragraph {
   type: 'paragraph';
@@ -59,6 +113,10 @@ export interface Paragraph {
   spacing?: Spacing;
   list?: ListMarker;
   runs: Run[];
+  /** Bookmark name starting at this paragraph. */
+  bookmark?: string;
+  /** Caption label (Figure, Table…) when this paragraph is a caption. */
+  caption?: { label: string; number?: number };
 }
 
 /** A table cell. */
@@ -79,6 +137,8 @@ export interface TableRow {
 export interface Table {
   type: 'table';
   rows: TableRow[];
+  /** Optional caption id for cross-refs. */
+  captionId?: string;
 }
 
 /** An inline or floating image reference (bytes live in `DocumentModel.media`). */
@@ -88,6 +148,30 @@ export interface ImageBlock {
   widthPx?: number;
   heightPx?: number;
   alt?: string;
+  geometry?: DrawingGeometry;
+  /** Caption paragraph index or id. */
+  captionId?: string;
+}
+
+/** DrawingML auto-shape (rectangle, ellipse, line…). */
+export interface ShapeBlock {
+  type: 'shape';
+  shapeType: 'rect' | 'ellipse' | 'line' | 'roundRect' | 'triangle';
+  geometry: DrawingGeometry;
+  fill?: string;
+  stroke?: string;
+  strokeWidthPt?: number;
+  /** Optional text inside the shape. */
+  text?: Paragraph[];
+}
+
+/** Floating text box (wps:wsp / txbxContent). */
+export interface TextBoxBlock {
+  type: 'textBox';
+  geometry: DrawingGeometry;
+  blocks: Block[];
+  fill?: string;
+  stroke?: string;
 }
 
 /** Explicit page break. */
@@ -95,18 +179,91 @@ export interface PageBreak {
   type: 'pageBreak';
 }
 
-/** Table of contents placeholder (fields resolved at render / export). */
+/** Section break inside the body (page setup follows on the next Section). */
+export interface SectionBreak {
+  type: 'sectionBreak';
+  /** Index into `DocumentModel.sections` for the section that ends here. */
+  sectionIndex: number;
+}
+
+/** Table of contents (field-backed). */
 export interface TocBlock {
   type: 'toc';
   /** Heading levels to include, inclusive. */
   maxLevel?: number;
+  /** Last generated entries (auto-updated). */
+  entries?: Array<{ text: string; level: number; page?: number; bookmark?: string }>;
+  field?: FieldCode;
 }
 
-export type Block = Paragraph | Table | ImageBlock | PageBreak | TocBlock;
+/** Index (XE fields + INDEX field). */
+export interface IndexBlock {
+  type: 'index';
+  entries?: Array<{ term: string; page?: number; subTerm?: string }>;
+  field?: FieldCode;
+}
+
+/** Cross-reference to a bookmark, heading, footnote or caption. */
+export interface CrossRefBlock {
+  type: 'crossRef';
+  target: string;
+  kind: 'bookmark' | 'heading' | 'footnote' | 'endnote' | 'caption';
+  display: 'text' | 'page' | 'number' | 'aboveBelow';
+  result?: string;
+}
+
+/** Form field (legacy FORMTEXT / checkbox / dropdown). */
+export interface FormFieldBlock {
+  type: 'formField';
+  name: string;
+  kind: 'text' | 'checkbox' | 'dropdown';
+  value?: string | boolean;
+  options?: string[];
+  enabled?: boolean;
+}
+
+/** Equation (OMML subset stored as linear MathML-ish / OMML XML). */
+export interface EquationBlock {
+  type: 'equation';
+  /** Linear form, e.g. `a^2+b^2=c^2`. */
+  linear: string;
+  /** Optional OMML fragment for round-trip. */
+  omml?: string;
+}
+
+/** Embedded chart (values only — rendered by UI / PDF). */
+export interface ChartBlock {
+  type: 'chart';
+  title?: string;
+  chartType: 'bar' | 'line' | 'pie' | 'area';
+  categories: string[];
+  series: Array<{ name: string; values: number[] }>;
+}
+
+export type Block =
+  | Paragraph
+  | Table
+  | ImageBlock
+  | ShapeBlock
+  | TextBoxBlock
+  | PageBreak
+  | SectionBreak
+  | TocBlock
+  | IndexBlock
+  | CrossRefBlock
+  | FormFieldBlock
+  | EquationBlock
+  | ChartBlock;
 
 /** Header or footer content for a section. */
 export interface HeaderFooter {
   blocks: Block[];
+}
+
+/** Page number format for a section. */
+export interface PageNumbering {
+  start?: number;
+  format?: 'decimal' | 'upperRoman' | 'lowerRoman' | 'upperLetter' | 'lowerLetter';
 }
 
 /** A footnote or endnote. */
@@ -125,16 +282,52 @@ export interface Comment {
   /** Inclusive start in document order (block index). */
   startBlock: number;
   endBlock: number;
+  /** Resolved / done. */
+  done?: boolean;
+  /** Parent comment id for replies. */
+  parentId?: string;
 }
 
-/** A tracked change (insert or delete). */
+/** A tracked change (insert, delete or format). */
 export interface Revision {
   id: string;
-  kind: 'insert' | 'delete';
+  kind: 'insert' | 'delete' | 'format';
   author: string;
   dateIso: string;
   blockIndex: number;
   text: string;
+  /** Accepted or rejected clears from active list. */
+  status?: 'pending' | 'accepted' | 'rejected';
+}
+
+/** Column layout for a section. */
+export interface ColumnLayout {
+  count: number;
+  spaceTwips?: number;
+  equalWidth?: boolean;
+  /** Per-column widths when unequal. */
+  widthsTwips?: number[];
+  separator?: boolean;
+}
+
+/** Page border. */
+export interface PageBorder {
+  style: 'single' | 'double' | 'dashed' | 'dotted' | 'none';
+  color?: string;
+  /** Width in eighths of a point. */
+  size?: number;
+  space?: number;
+}
+
+/** Watermark overlay. */
+export interface Watermark {
+  kind: 'text' | 'image';
+  text?: string;
+  mediaId?: string;
+  font?: string;
+  color?: string;
+  opacity?: number;
+  rotationDeg?: number;
 }
 
 /** Page setup for a section. */
@@ -150,6 +343,15 @@ export interface PageSetup {
     bottom: number;
     left: number;
   };
+  columns?: ColumnLayout;
+  pageBorders?: {
+    top?: PageBorder;
+    right?: PageBorder;
+    bottom?: PageBorder;
+    left?: PageBorder;
+  };
+  watermark?: Watermark;
+  pageNumbering?: PageNumbering;
 }
 
 /** One section of the document. */
@@ -157,8 +359,16 @@ export interface Section {
   pageSetup: PageSetup;
   header?: HeaderFooter;
   footer?: HeaderFooter;
+  /** First-page header/footer when titlePage is true. */
+  headerFirst?: HeaderFooter;
+  footerFirst?: HeaderFooter;
+  /** Even-page header/footer when differentOddEven is true. */
+  headerEven?: HeaderFooter;
+  footerEven?: HeaderFooter;
   /** Different first page header/footer when set. */
   titlePage?: boolean;
+  /** Different odd/even headers and footers. */
+  differentOddEven?: boolean;
 }
 
 /** Binary media stored beside the body. */
@@ -168,6 +378,8 @@ export interface MediaItem {
   contentType: string;
   /** Base64 payload — keeps the model JSON-serialisable without Node Buffers. */
   dataBase64: string;
+  /** Preferred file extension for OOXML packaging. */
+  extension?: string;
 }
 
 /** Named paragraph style definition. */
@@ -190,6 +402,27 @@ export interface DocumentMeta {
   author?: string;
   createdIso?: string;
   modifiedIso?: string;
+  subject?: string;
+  keywords?: string;
+  language?: string;
+}
+
+/** Mail-merge data source binding. */
+export interface MailMerge {
+  /** Field names used as MERGEFIELD targets. */
+  fields: string[];
+  /** Data rows. */
+  records: Array<Record<string, string>>;
+  /** Active record index (0-based). */
+  activeRecord?: number;
+}
+
+/** Index / XE mark stored for INDEX generation. */
+export interface IndexMark {
+  id: string;
+  term: string;
+  subTerm?: string;
+  blockIndex: number;
 }
 
 /**
@@ -205,11 +438,16 @@ export interface DocumentModel {
   body: Block[];
   sections: Section[];
   footnotes: Note[];
+  endnotes: Note[];
   comments: Comment[];
   revisions: Revision[];
   media: MediaItem[];
   /** When true, show tracked changes in the editor. */
   trackChanges?: boolean;
+  mailMerge?: MailMerge;
+  indexMarks?: IndexMark[];
+  /** Document protection / forms lock (informational). */
+  formsProtected?: boolean;
 }
 
 /** A4 portrait with 2.54 cm margins (1440 twips). */
@@ -247,4 +485,30 @@ export const BUILTIN_STYLES: StyleDefinition[] = [
     run: { font: 'Calibri', sizePt: 12, bold: true },
     spacing: { before: 160, after: 80 },
   },
+  {
+    id: 'Caption',
+    name: 'Caption',
+    basedOn: 'Normal',
+    outlineLevel: 0,
+    run: { font: 'Calibri', sizePt: 9, italic: true },
+  },
 ];
+
+/** Converts pixels (96 dpi) to EMUs. */
+export function pxToEmu(px: number): number {
+  return Math.round(px * 9525);
+}
+
+/** Converts EMUs to pixels (96 dpi). */
+export function emuToPx(emu: number): number {
+  return Math.round(emu / 9525);
+}
+
+/** Default geometry for a 320×240 image. */
+export function defaultImageGeometry(widthPx = 320, heightPx = 240): DrawingGeometry {
+  return {
+    widthEmu: pxToEmu(widthPx),
+    heightEmu: pxToEmu(heightPx),
+    wrap: 'inline',
+  };
+}

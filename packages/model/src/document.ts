@@ -2,8 +2,7 @@
  * Document factory and pure mutators.
  *
  * Every function returns a new model (or the same reference when nothing
- * changed). Undo/redo lives in `history.ts` and records whole snapshots for
- * phase 0; later phases can switch to operational patches.
+ * changed). Undo/redo lives in `history.ts` and records whole snapshots.
  */
 
 import { clone } from './clone.js';
@@ -26,9 +25,11 @@ export function createEmptyDocument(title = 'Untitled'): DocumentModel {
     body: [emptyParagraph()],
     sections: [{ pageSetup: clone(DEFAULT_PAGE_SETUP) }],
     footnotes: [],
+    endnotes: [],
     comments: [],
     revisions: [],
     media: [],
+    indexMarks: [],
   };
 }
 
@@ -41,15 +42,40 @@ export function emptyParagraph(styleId: StyleId = 'Normal'): Paragraph {
 export function documentPlainText(doc: DocumentModel): string {
   const lines: string[] = [];
   for (const block of doc.body) {
-    if (block.type === 'paragraph') {
-      lines.push(block.runs.map((run) => run.text).join(''));
-    } else if (block.type === 'pageBreak') {
-      lines.push('');
-    } else if (block.type === 'toc') {
-      lines.push('[TOC]');
-    } else if (block.type === 'image') {
-      lines.push(`[image:${block.alt ?? block.mediaId}]`);
-    } else if (block.type === 'table') {
+    lines.push(...blockPlainText(block));
+  }
+  return lines.join('\n');
+}
+
+function blockPlainText(block: Block): string[] {
+  switch (block.type) {
+    case 'paragraph':
+      return [block.runs.map((run) => run.text).join('')];
+    case 'pageBreak':
+    case 'sectionBreak':
+      return [''];
+    case 'toc':
+      return ['[TOC]'];
+    case 'index':
+      return ['[INDEX]'];
+    case 'crossRef':
+      return [block.result ?? `[REF:${block.target}]`];
+    case 'formField':
+      return [`[FORM:${block.name}=${String(block.value ?? '')}]`];
+    case 'equation':
+      return [`[EQ:${block.linear}]`];
+    case 'chart':
+      return [`[CHART:${block.title ?? block.chartType}]`];
+    case 'image':
+      return [`[image:${block.alt ?? block.mediaId}]`];
+    case 'shape':
+      return [`[shape:${block.shapeType}]`];
+    case 'textBox': {
+      const inner = block.blocks.flatMap(blockPlainText);
+      return [`[textbox:${inner.join(' ')}]`];
+    }
+    case 'table': {
+      const rows: string[] = [];
       for (const row of block.rows) {
         const cells = row.cells.map((cell) =>
           cell.blocks
@@ -57,11 +83,15 @@ export function documentPlainText(doc: DocumentModel): string {
             .map((p) => p.runs.map((r) => r.text).join(''))
             .join(' '),
         );
-        lines.push(cells.join('\t'));
+        rows.push(cells.join('\t'));
       }
+      return rows;
+    }
+    default: {
+      const _exhaustive: never = block;
+      return [_exhaustive];
     }
   }
-  return lines.join('\n');
 }
 
 /** Replaces the entire body. */
@@ -117,7 +147,7 @@ export function removeBlock(doc: DocumentModel, index: number): DocumentModel {
   return { ...doc, body: next.length > 0 ? next : [emptyParagraph()] };
 }
 
-/** Applies character formatting to every run of a paragraph (phase-0 helper). */
+/** Applies character formatting to every run of a paragraph. */
 export function formatParagraphRuns(
   doc: DocumentModel,
   index: number,
@@ -146,4 +176,13 @@ export function documentFromPlainText(text: string, title = 'Untitled'): Documen
           runs: [{ text: line }],
         }));
   return { ...createEmptyDocument(title), body };
+}
+
+/** Adds or replaces a media item. */
+export function upsertMedia(
+  doc: DocumentModel,
+  item: DocumentModel['media'][number],
+): DocumentModel {
+  const others = doc.media.filter((m) => m.id !== item.id);
+  return { ...doc, media: [...others, item] };
 }

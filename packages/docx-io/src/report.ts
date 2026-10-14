@@ -17,6 +17,7 @@ export type ReportFeature =
   | 'headersFooters'
   | 'pageSetup'
   | 'footnotes'
+  | 'endnotes'
   | 'comments'
   | 'trackedChanges'
   | 'fields'

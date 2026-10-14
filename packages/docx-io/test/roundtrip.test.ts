@@ -39,7 +39,7 @@ describe('docx round-trip', () => {
     expect(block.runs[0]?.underline).toBe(true);
   });
 
-  it('marks macros as dropped and does not claim lossless when images degrade', () => {
+  it('marks macros as dropped; missing media degrades images', () => {
     const source = documentFromPlainText('x');
     source.body.push({ type: 'image', mediaId: 'm1', alt: 'pic' });
     const { report } = writeDocument(source);
