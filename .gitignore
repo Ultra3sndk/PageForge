@@ -14,3 +14,7 @@ Thumbs.db
 
 # Real-world documents used as a private compatibility corpus; never committed.
 fixtures/private/
+
+# Word lock files
+**/~$*
+
