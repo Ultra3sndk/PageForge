@@ -1,8 +1,12 @@
 /**
- * HTML serialisation for Chromium printToPDF (Unicode, images, pagination).
+ * HTML serialisation for Chromium printToPDF (Unicode, images, pagination,
+ * headers/footers, footnotes, MathML, section page sizes).
  */
 
 import {
+  collectHeadings,
+  ommlToMathMl,
+  resolveOutlineLevel,
   type Block,
   type ChartBlock,
   type DocumentModel,
@@ -55,18 +59,37 @@ function chartSvg(block: ChartBlock): string {
 /** Very small linear → MathML for Chromium. */
 function linearToMathMl(linear: string): string {
   const esc = escapeHtml(linear);
-  // fraction a/b
   const frac = /^(.+)\/(.+)$/.exec(linear.trim());
   if (frac) {
-    return `<math display="block"><mfrac><mrow>${escapeHtml(frac[1]!.trim())}</mrow><mrow>${escapeHtml(frac[2]!.trim())}</mrow></mfrac></math>`;
+    return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mfrac><mrow>${escapeHtml(frac[1]!.trim())}</mrow><mrow>${escapeHtml(frac[2]!.trim())}</mrow></mfrac></math>`;
   }
-  // superscripts: replace x^2 with <msup>
   let body = esc.replace(/([A-Za-z0-9Α-ω]+)\^([A-Za-z0-9]+)/g, '<msup><mi>$1</mi><mn>$2</mn></msup>');
   body = body.replace(/sqrt\(([^)]+)\)/g, '<msqrt><mrow>$1</mrow></msqrt>');
-  return `<math display="block"><mrow>${body}</mrow></math>`;
+  return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="block"><mrow>${body}</mrow></math>`;
 }
 
-function runHtml(run: Run, media: DocumentModel['media'], bookmarks: Set<string>): string {
+function blocksPlainText(blocks: Block[]): string {
+  const parts: string[] = [];
+  for (const b of blocks) {
+    if (b.type === 'paragraph') {
+      parts.push(b.runs.map((r) => r.text).join(''));
+    } else if (b.type === 'table') {
+      for (const row of b.rows) {
+        for (const cell of row.cells) {
+          parts.push(blocksPlainText(cell.blocks));
+        }
+      }
+    }
+  }
+  return parts.join(' ').replace(/\s+/g, ' ').trim();
+}
+
+function runHtml(
+  run: Run,
+  media: DocumentModel['media'],
+  bookmarks: Set<string>,
+  doc?: DocumentModel,
+): string {
   const parts: string[] = [];
   if (run.bookmarkStart !== undefined) {
     for (const bm of run.bookmarkStart) {
@@ -83,17 +106,31 @@ function runHtml(run: Run, media: DocumentModel['media'], bookmarks: Set<string>
   if (run.tab === true) {
     parts.push('<span class="pf-tab">\u00a0\u00a0\u00a0\u00a0</span>');
   }
+  if (run.noteRef !== undefined && doc !== undefined) {
+    const list = run.noteRef.kind === 'footnote' ? doc.footnotes : doc.endnotes;
+    const idx = list.findIndex((n) => n.id === run.noteRef!.id);
+    const num = idx >= 0 ? idx + 1 : 1;
+    const href =
+      run.noteRef.kind === 'footnote'
+        ? `#pf-fn-${escapeHtml(run.noteRef.id)}`
+        : `#pf-en-${escapeHtml(run.noteRef.id)}`;
+    parts.push(`<sup class="pf-note-ref"><a href="${href}">${String(num)}</a></sup>`);
+  }
   let text = escapeHtml(run.text);
   if (run.vertAlign === 'superscript') text = `<sup>${text}</sup>`;
   if (run.vertAlign === 'subscript') text = `<sub>${text}</sub>`;
   const styles: string[] = [];
   if (run.bold === true) styles.push('font-weight:700');
   if (run.italic === true) styles.push('font-style:italic');
-  if (run.underline === true) styles.push('text-decoration:underline');
-  if (run.strike === true) styles.push('text-decoration:line-through');
+  const decorations: string[] = [];
+  if (run.underline === true) decorations.push('underline');
+  if (run.strike === true || run.doubleStrike === true) decorations.push('line-through');
+  if (decorations.length > 0) styles.push(`text-decoration:${decorations.join(' ')}`);
+  if (run.doubleStrike === true) styles.push('text-decoration-style:double');
   if (run.smallCaps === true) styles.push('font-variant:small-caps');
   if (run.caps === true) text = text.toUpperCase();
   if (run.highlight !== undefined) styles.push(`background:${run.highlight}`);
+  if (run.shading !== undefined) styles.push(`background:#${run.shading}`);
   if (run.font !== undefined) styles.push(`font-family:${JSON.stringify(run.font)},serif`);
   if (run.sizePt !== undefined) styles.push(`font-size:${String(run.sizePt)}pt`);
   if (run.color !== undefined) styles.push(`color:#${run.color}`);
@@ -119,8 +156,10 @@ function runHtml(run: Run, media: DocumentModel['media'], bookmarks: Set<string>
     parts.push(chartSvg(drawing));
   }
   if (run.rawXml !== undefined && run.rawXml.includes('oMath')) {
-    // Fallback: show linear-ish text already in run.text; MathML if equation-like
-    if (run.text.length > 0) {
+    const math = ommlToMathMl(run.rawXml, 'inline');
+    if (math.length > 0) {
+      parts.push(math);
+    } else if (run.text.length > 0) {
       parts.push(`<span class="pf-omath">${escapeHtml(run.text)}</span>`);
     }
   }
@@ -131,17 +170,24 @@ function paragraphHtml(
   p: Paragraph,
   media: DocumentModel['media'],
   bookmarks: Set<string>,
+  doc: DocumentModel | undefined,
+  headingTag?: string,
   headingId?: string,
 ): string {
   const align = p.align !== undefined ? ` style="text-align:${p.align}"` : '';
   const cls = p.styleId !== undefined ? ` class="pf-${escapeHtml(p.styleId)}"` : '';
   const idAttr = headingId !== undefined ? ` id="${escapeHtml(headingId)}"` : '';
-  // Page break mid-paragraph: emit break div between runs so Chromium paginates.
-  const body = p.runs.map((r) => runHtml(r, media, bookmarks)).join('');
-  return `<p${idAttr}${cls}${align}>${body}</p>`;
+  const body = p.runs.map((r) => runHtml(r, media, bookmarks, doc)).join('');
+  const tag = headingTag ?? 'p';
+  return `<${tag}${idAttr}${cls}${align}>${body}</${tag}>`;
 }
 
-function tableHtml(table: Table, media: DocumentModel['media'], bookmarks: Set<string>): string {
+function tableHtml(
+  table: Table,
+  media: DocumentModel['media'],
+  bookmarks: Set<string>,
+  doc?: DocumentModel,
+): string {
   const rows = table.rows
     .map((row) => {
       const cells = row.cells
@@ -150,7 +196,7 @@ function tableHtml(table: Table, media: DocumentModel['media'], bookmarks: Set<s
             cell.colSpan !== undefined && cell.colSpan > 1
               ? ` colspan="${String(cell.colSpan)}"`
               : '';
-          const inner = cell.blocks.map((b) => blockHtml(b, media, bookmarks)).join('');
+          const inner = cell.blocks.map((b) => blockHtml(b, media, bookmarks, doc)).join('');
           return `<td${colspan}>${inner}</td>`;
         })
         .join('');
@@ -160,19 +206,30 @@ function tableHtml(table: Table, media: DocumentModel['media'], bookmarks: Set<s
   return `<table>${rows}</table>`;
 }
 
-function blockHtml(block: Block, media: DocumentModel['media'], bookmarks: Set<string>): string {
+function blockHtml(
+  block: Block,
+  media: DocumentModel['media'],
+  bookmarks: Set<string>,
+  doc?: DocumentModel,
+): string {
   switch (block.type) {
     case 'paragraph': {
-      const isHeading =
-        block.styleId !== undefined && /^Heading[1-9]$/i.test(block.styleId);
+      const level = doc !== undefined ? resolveOutlineLevel(doc, block.styleId) : 0;
+      const isHeading = level >= 1 && level <= 6;
       const headingId = isHeading
-        ? `pf-h-${block.styleId}-${block.runs.map((r) => r.text).join('').slice(0, 40).replace(/\W+/g, '-')}`
-        : undefined;
+        ? block.bookmark ??
+          `pf-h-${block.styleId ?? 'H'}-${block.runs
+            .map((r) => r.text)
+            .join('')
+            .slice(0, 40)
+            .replace(/\W+/g, '-')}`
+        : block.bookmark;
       if (headingId !== undefined) bookmarks.add(headingId);
-      return paragraphHtml(block, media, bookmarks, headingId);
+      const tag = isHeading ? `h${String(level)}` : undefined;
+      return paragraphHtml(block, media, bookmarks, doc, tag, headingId);
     }
     case 'table':
-      return tableHtml(block, media, bookmarks);
+      return tableHtml(block, media, bookmarks, doc);
     case 'pageBreak':
       return '<div class="pf-page-break"></div>';
     case 'sectionBreak':
@@ -184,8 +241,13 @@ function blockHtml(block: Block, media: DocumentModel['media'], bookmarks: Set<s
       const h = block.heightPx ?? 240;
       return `<img src="data:${item.contentType};base64,${item.dataBase64}" width="${String(w)}" height="${String(h)}" alt="${escapeHtml(block.alt ?? '')}"/>`;
     }
-    case 'equation':
+    case 'equation': {
+      if (block.omml !== undefined && block.omml.includes('oMath')) {
+        const math = ommlToMathMl(block.omml, 'block');
+        if (math.length > 0) return `<div class="pf-equation">${math}</div>`;
+      }
       return `<div class="pf-equation">${linearToMathMl(block.linear)}</div>`;
+    }
     case 'chart':
       return chartSvg(block);
     case 'toc':
@@ -219,53 +281,165 @@ function sectionPageCss(section: Section, index: number): string {
   const mr = ((setup.margins.right ?? 1440) / 1440) * 25.4;
   const mb = ((setup.margins.bottom ?? 1440) / 1440) * 25.4;
   const ml = ((setup.margins.left ?? 1440) / 1440) * 25.4;
+  // Chromium header/footer templates need a little margin; keep it small for LO parity.
+  const headerExtra = section.header !== undefined || section.headerFirst !== undefined ? 6 : 0;
+  const footerExtra = section.footer !== undefined || section.footerFirst !== undefined ? 6 : 0;
   const name = `pf-section-${String(index)}`;
   return (
     `@page ${name} { size: ${widthMm.toFixed(2)}mm ${heightMm.toFixed(2)}mm; ` +
-    `margin: ${mt.toFixed(2)}mm ${mr.toFixed(2)}mm ${mb.toFixed(2)}mm ${ml.toFixed(2)}mm; }\n` +
+    `margin: ${(mt + headerExtra).toFixed(2)}mm ${mr.toFixed(2)}mm ${(mb + footerExtra).toFixed(2)}mm ${ml.toFixed(2)}mm; }\n` +
     `.${name} { page: ${name}; }`
   );
 }
 
-/** Split body into section chunks using sectionBreak blocks. */
+/**
+ * Split body into section chunks.
+ * OOXML section ends are usually on a paragraph (`sectionEndIndex`) or an
+ * explicit `sectionBreak` block.
+ */
 function sectionChunks(doc: DocumentModel): Array<{ sectionIndex: number; blocks: Block[] }> {
   const chunks: Array<{ sectionIndex: number; blocks: Block[] }> = [];
   let sectionIndex = 0;
   let current: Block[] = [];
+  const pushChunk = (endedSectionIndex: number): void => {
+    chunks.push({ sectionIndex: endedSectionIndex, blocks: current });
+    current = [];
+  };
   for (const block of doc.body) {
     if (block.type === 'sectionBreak') {
-      chunks.push({ sectionIndex, blocks: current });
-      current = [];
-      sectionIndex = Math.min(sectionIndex + 1, Math.max(0, doc.sections.length - 1));
+      pushChunk(block.sectionIndex);
+      sectionIndex = Math.min(block.sectionIndex + 1, Math.max(0, doc.sections.length - 1));
       continue;
     }
     current.push(block);
+    if (block.type === 'paragraph' && block.sectionEndIndex !== undefined) {
+      pushChunk(block.sectionEndIndex);
+      sectionIndex = Math.min(
+        block.sectionEndIndex + 1,
+        Math.max(0, doc.sections.length - 1),
+      );
+    }
   }
-  chunks.push({ sectionIndex, blocks: current });
+  if (current.length > 0 || chunks.length === 0) {
+    chunks.push({ sectionIndex, blocks: current });
+  }
   return chunks;
 }
 
-/** Full HTML document suitable for printToPDF. */
-export function documentToPrintHtml(doc: DocumentModel): string {
-  const setup = doc.sections[0]?.pageSetup;
-  const widthMm = ((setup?.widthTwips ?? 11906) / 1440) * 25.4;
-  const heightMm = ((setup?.heightTwips ?? 16838) / 1440) * 25.4;
-  const mt = ((setup?.margins.top ?? 1440) / 1440) * 25.4;
-  const mr = ((setup?.margins.right ?? 1440) / 1440) * 25.4;
-  const mb = ((setup?.margins.bottom ?? 1440) / 1440) * 25.4;
-  const ml = ((setup?.margins.left ?? 1440) / 1440) * 25.4;
+function notesHtml(doc: DocumentModel, media: DocumentModel['media'], bookmarks: Set<string>): string {
+  const parts: string[] = [];
+  if (doc.footnotes.length > 0) {
+    // Compact end block (no level-2 heading) so short docs stay on the LO page count.
+    parts.push('<section class="pf-footnotes">');
+    doc.footnotes.forEach((note, i) => {
+      const body = note.blocks.map((b) => blockHtml(b, media, bookmarks, doc)).join('');
+      parts.push(
+        `<aside id="pf-fn-${escapeHtml(note.id)}" class="pf-footnote"><sup>${String(i + 1)}</sup> ${body}</aside>`,
+      );
+    });
+    parts.push('</section>');
+  }
+  if (doc.endnotes.length > 0) {
+    parts.push('<section class="pf-endnotes">');
+    doc.endnotes.forEach((note, i) => {
+      const body = note.blocks.map((b) => blockHtml(b, media, bookmarks, doc)).join('');
+      parts.push(
+        `<aside id="pf-en-${escapeHtml(note.id)}" class="pf-endnote"><sup>${String(i + 1)}</sup> ${body}</aside>`,
+      );
+    });
+    parts.push('</section>');
+  }
+  return parts.join('\n');
+}
 
-  const bookmarks = new Set<string>();
-  const pageCss = doc.sections.map((s, i) => sectionPageCss(s, i)).join('\n');
-  const chunks = sectionChunks(doc);
-  const body = chunks
-    .map((chunk) => {
-      const cls = `pf-section-${String(chunk.sectionIndex)}`;
-      const inner = chunk.blocks.map((b) => blockHtml(b, doc.media, bookmarks)).join('\n');
-      return `<section class="${cls}">${inner}</section>`;
-    })
-    .join('\n');
+/** Build Chromium headerTemplate HTML (inline CSS only). */
+export function buildHeaderTemplate(doc: DocumentModel, sectionIndex = 0): string {
+  const section = doc.sections[sectionIndex] ?? doc.sections[0];
+  const hf = section?.header ?? section?.headerFirst;
+  const text = hf !== undefined ? blocksPlainText(hf.blocks) : '';
+  const imgs: string[] = [];
+  if (hf !== undefined) {
+    for (const b of hf.blocks) {
+      if (b.type === 'paragraph') {
+        for (const r of b.runs) {
+          const drawing = r.drawing;
+          if (drawing?.type === 'image') {
+            const item = doc.media.find((m) => m.id === drawing.mediaId);
+            if (item !== undefined) {
+              imgs.push(
+                `<img src="data:${item.contentType};base64,${item.dataBase64}" style="height:14px;vertical-align:middle;margin-right:4px;"/>`,
+              );
+            }
+          }
+        }
+      } else if (b.type === 'image') {
+        const item = doc.media.find((m) => m.id === b.mediaId);
+        if (item !== undefined) {
+          imgs.push(
+            `<img src="data:${item.contentType};base64,${item.dataBase64}" style="height:14px;vertical-align:middle;margin-right:4px;"/>`,
+          );
+        }
+      }
+    }
+  }
+  const safe = escapeHtml(text);
+  return (
+    `<div style="font-size:9px;width:100%;padding:0 16px;color:#222;font-family:Helvetica,Arial,sans-serif;">` +
+    `${imgs.join('')}<span>${safe}</span></div>`
+  );
+}
 
+/** Build Chromium footerTemplate with PAGE / NUMPAGES. */
+export function buildFooterTemplate(doc: DocumentModel, sectionIndex = 0): string {
+  const section = doc.sections[sectionIndex] ?? doc.sections[0];
+  const hf = section?.footer ?? section?.footerFirst;
+  let text = hf !== undefined ? blocksPlainText(hf.blocks) : '';
+  // Replace literal page numbers in footer text with Chromium counters when it's a PAGE field result.
+  text = text.replace(/\bPage\s+\d+\b/i, 'Page ').trim();
+  const safe = escapeHtml(text);
+  return (
+    `<div style="font-size:9px;width:100%;padding:0 16px;color:#222;font-family:Helvetica,Arial,sans-serif;display:flex;justify-content:space-between;">` +
+    `<span>${safe}</span>` +
+    `<span><span class="pageNumber"></span> / <span class="totalPages"></span></span>` +
+    `</div>`
+  );
+}
+
+export interface PrintSectionJob {
+  html: string;
+  pageWidthMicrons: number;
+  pageHeightMicrons: number;
+  headerTemplate: string;
+  footerTemplate: string;
+  sectionIndex: number;
+}
+
+export interface PrintJob {
+  /** Combined HTML (single print; CSS named @page handles mixed sizes). */
+  html: string;
+  pageWidthMicrons: number;
+  pageHeightMicrons: number;
+  headerTemplate: string;
+  footerTemplate: string;
+  /** When false, Chromium should not reserve header/footer bands. */
+  displayHeaderFooter: boolean;
+  /** Heading titles for PDF /Outlines injection after printToPDF. */
+  outline: Array<{ title: string; level: number }>;
+  /** One job per section (optional / debugging). */
+  sections: PrintSectionJob[];
+}
+
+function wrapHtmlDocument(
+  doc: DocumentModel,
+  body: string,
+  pageCss: string,
+  widthMm: number,
+  heightMm: number,
+  mt: number,
+  mr: number,
+  mb: number,
+  ml: number,
+): string {
   return `<!DOCTYPE html>
 <html lang="${escapeHtml(doc.meta.language ?? 'fr')}">
 <head>
@@ -275,26 +449,115 @@ export function documentToPrintHtml(doc: DocumentModel): string {
   @page { size: ${widthMm.toFixed(2)}mm ${heightMm.toFixed(2)}mm; margin: ${mt.toFixed(2)}mm ${mr.toFixed(2)}mm ${mb.toFixed(2)}mm ${ml.toFixed(2)}mm; }
   ${pageCss}
   html, body { margin: 0; padding: 0; font-family: "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK", sans-serif; font-size: 11pt; color: #111; }
-  p { margin: 0 0 0.4em; line-height: 1.35; }
-  .pf-Heading1 { font-size: 16pt; font-weight: 700; margin-top: 0.8em; }
-  .pf-Heading2 { font-size: 13pt; font-weight: 700; margin-top: 0.6em; }
-  .pf-Heading3 { font-size: 12pt; font-weight: 700; margin-top: 0.5em; }
-  table { border-collapse: collapse; width: 100%; margin: 0.5em 0; }
-  td, th { border: 1px solid #444; padding: 4px 6px; vertical-align: top; }
+  p, h1, h2, h3, h4, h5, h6 { margin: 0 0 0.35em; line-height: 1.3; }
+  h1, .pf-Heading1, .pf-Titre1 { font-size: 16pt; font-weight: 700; margin-top: 0.7em; }
+  h2, .pf-Heading2, .pf-Titre2 { font-size: 13pt; font-weight: 700; margin-top: 0.5em; }
+  h3, .pf-Heading3, .pf-Titre3 { font-size: 12pt; font-weight: 700; margin-top: 0.4em; }
+  table { border-collapse: collapse; width: 100%; margin: 0.4em 0; }
+  td, th { border: 1px solid #444; padding: 3px 5px; vertical-align: top; }
   img { max-width: 100%; height: auto; }
   .pf-page-break { break-after: page; page-break-after: always; height: 0; margin: 0; padding: 0; }
   .pf-section-break { break-after: page; page-break-after: always; }
   a { color: #0645ad; }
   del, .pf-del { text-decoration: line-through; color: #a00; }
-  .pf-chart { margin: 0.6em 0; }
-  .pf-equation { margin: 0.5em 0; }
+  .pf-chart { margin: 0.5em 0; }
+  .pf-equation { margin: 0.4em 0; }
   math { font-size: 1.1em; }
+  .pf-footnotes, .pf-endnotes { margin-top: 0.8em; border-top: 1px solid #888; padding-top: 0.3em; font-size: 9pt; }
+  .pf-footnote, .pf-endnote { margin: 0.15em 0; }
 </style>
 </head>
 <body>
 ${body}
 </body>
 </html>`;
+}
+
+/** Full HTML document suitable for printToPDF. */
+export function documentToPrintHtml(doc: DocumentModel): string {
+  return buildPrintJob(doc).html;
+}
+
+/** Build the real app print job (HTML + header/footer templates + per-section sizes). */
+export function buildPrintJob(doc: DocumentModel): PrintJob {
+  const bookmarks = new Set<string>();
+  const chunks = sectionChunks(doc);
+  const pageCss = doc.sections.map((s, i) => sectionPageCss(s, i)).join('\n');
+
+  const bodyParts = chunks.map((chunk) => {
+    const cls = `pf-section-${String(chunk.sectionIndex)}`;
+    const inner = chunk.blocks.map((b) => blockHtml(b, doc.media, bookmarks, doc)).join('\n');
+    // Headers/footers are rendered via Chromium headerTemplate/footerTemplate
+    // (not duplicated in the body) so pagination stays close to LibreOffice.
+    return `<section class="${cls}">${inner}</section>`;
+  });
+
+  const notes = notesHtml(doc, doc.media, bookmarks);
+  const body = `${bodyParts.join('\n')}\n${notes}`;
+
+  const setup0 = doc.sections[0]?.pageSetup;
+  const widthMm = ((setup0?.widthTwips ?? 11906) / 1440) * 25.4;
+  const heightMm = ((setup0?.heightTwips ?? 16838) / 1440) * 25.4;
+  const mt = ((setup0?.margins.top ?? 1440) / 1440) * 25.4;
+  const mr = ((setup0?.margins.right ?? 1440) / 1440) * 25.4;
+  const mb = ((setup0?.margins.bottom ?? 1440) / 1440) * 25.4;
+  const ml = ((setup0?.margins.left ?? 1440) / 1440) * 25.4;
+
+  const html = wrapHtmlDocument(doc, body, pageCss, widthMm, heightMm, mt, mr, mb, ml);
+  const size0 = pageSizeMicrons(doc);
+
+  const sections: PrintSectionJob[] = chunks.map((chunk) => {
+    const section = doc.sections[chunk.sectionIndex] ?? doc.sections[0]!;
+    const setup = section.pageSetup;
+    const wMm = ((setup.widthTwips ?? 11906) / 1440) * 25.4;
+    const hMm = ((setup.heightTwips ?? 16838) / 1440) * 25.4;
+    const smt = ((setup.margins.top ?? 1440) / 1440) * 25.4;
+    const smr = ((setup.margins.right ?? 1440) / 1440) * 25.4;
+    const smb = ((setup.margins.bottom ?? 1440) / 1440) * 25.4;
+    const sml = ((setup.margins.left ?? 1440) / 1440) * 25.4;
+    const cls = `pf-section-${String(chunk.sectionIndex)}`;
+    const inner = chunk.blocks.map((b) => blockHtml(b, doc.media, bookmarks, doc)).join('\n');
+    const secCss = sectionPageCss(section, chunk.sectionIndex);
+    const secBody = `<section class="${cls}">${inner}</section>`;
+    const isLast = chunk === chunks[chunks.length - 1];
+    const fullBody = isLast ? `${secBody}\n${notes}` : secBody;
+    return {
+      html: wrapHtmlDocument(doc, fullBody, secCss, wMm, hMm, smt, smr, smb, sml),
+      pageWidthMicrons: Math.round((wMm / 25.4) * 25400),
+      pageHeightMicrons: Math.round((hMm / 25.4) * 25400),
+      headerTemplate: buildHeaderTemplate(doc, chunk.sectionIndex),
+      footerTemplate: buildFooterTemplate(doc, chunk.sectionIndex),
+      sectionIndex: chunk.sectionIndex,
+    };
+  });
+
+  const outline = collectHeadings(doc, 9).map((h) => ({
+    title: h.text,
+    level: h.level,
+  }));
+
+  const displayHeaderFooter = doc.sections.some(
+    (s) =>
+      s.header !== undefined ||
+      s.footer !== undefined ||
+      s.headerFirst !== undefined ||
+      s.footerFirst !== undefined ||
+      s.headerEven !== undefined ||
+      s.footerEven !== undefined,
+  );
+
+  return {
+    html,
+    pageWidthMicrons: size0.width,
+    pageHeightMicrons: size0.height,
+    headerTemplate: displayHeaderFooter ? buildHeaderTemplate(doc, 0) : '<div></div>',
+    footerTemplate: displayHeaderFooter
+      ? buildFooterTemplate(doc, 0)
+      : '<div></div>',
+    displayHeaderFooter,
+    outline,
+    sections,
+  };
 }
 
 /** Twips → microns for Electron printToPDF pageSize. */

@@ -1,6 +1,10 @@
 /**
- * Chromium printToPDF — Unicode fonts, images, real pagination, outlines.
- * Uses a temp HTML file (not data: URLs) so repeated exports in one process work.
+ * Chromium printToPDF — Unicode fonts, images, real pagination, headers/footers,
+ * CSS @page sizes (mixed portrait/landscape). Bookmarks are injected with pdf-lib
+ * because Electron 44's generateDocumentOutline does not emit /Outlines here.
+ *
+ * IMPORTANT: do NOT pass `pageSize: { width, height }` in microns — that crashes
+ * the print compositor on Electron 44. Use preferCSSPageSize + CSS @page only.
  */
 
 import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
@@ -10,6 +14,7 @@ import { pathToFileURL } from 'node:url';
 
 import { BrowserWindow } from 'electron';
 
+import { injectPdfOutlines } from '../pdf/inject-outlines.js';
 import type { PrintToPdfRequest } from '../shared/ipc.cjs';
 
 /** Renders HTML in a hidden window and returns PDF bytes via Chromium. */
@@ -39,29 +44,28 @@ export async function htmlToPdf(request: PrintToPdfRequest): Promise<Uint8Array>
         done();
       }
     });
-    // Allow layout/fonts to settle.
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 120));
 
-    const landscape =
-      request.pageWidthMicrons !== undefined &&
-      request.pageHeightMicrons !== undefined &&
-      request.pageWidthMicrons > request.pageHeightMicrons;
-
+    const showHf = request.displayHeaderFooter !== false;
     const buffer = await win.webContents.printToPDF({
       printBackground: true,
-      landscape,
-      pageSize:
-        request.pageWidthMicrons !== undefined && request.pageHeightMicrons !== undefined
-          ? {
-              width: request.pageWidthMicrons,
-              height: request.pageHeightMicrons,
-            }
-          : 'A4',
       preferCSSPageSize: true,
-      displayHeaderFooter: false,
+      displayHeaderFooter: showHf,
+      headerTemplate: showHf
+        ? (request.headerTemplate ??
+          '<div style="font-size:9px;width:100%;padding:0 16px;"></div>')
+        : '<div></div>',
+      footerTemplate: showHf
+        ? (request.footerTemplate ??
+          '<div style="font-size:9px;width:100%;padding:0 16px;text-align:center;"><span class="pageNumber"></span> / <span class="totalPages"></span></div>')
+        : '<div></div>',
       generateDocumentOutline: true,
     });
-    return new Uint8Array(buffer);
+    let bytes: Uint8Array = new Uint8Array(buffer);
+    if (request.outline !== undefined && request.outline.length > 0) {
+      bytes = new Uint8Array(await injectPdfOutlines(bytes, request.outline));
+    }
+    return bytes;
   } finally {
     win.destroy();
     try {

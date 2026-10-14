@@ -19,7 +19,7 @@ import {
 import { createEmptyDocument, documentPlainText, type DocumentModel } from '@pageforge/model';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { documentToPrintHtml, pageSizeMicrons } from './document-html';
+import { buildPrintJob } from './document-html';
 
 type MenuCommand = PageForgeMenuCommand;
 
@@ -76,11 +76,13 @@ export function App(): ReactElement {
   );
 
   const exportPdf = useCallback(async (filePath: string, document: DocumentModel) => {
-    const size = pageSizeMicrons(document);
+    const job = buildPrintJob(document);
     const bytes = await window.pageforge.printToPdf({
-      html: documentToPrintHtml(document),
-      pageWidthMicrons: size.width,
-      pageHeightMicrons: size.height,
+      html: job.html,
+      headerTemplate: job.headerTemplate,
+      footerTemplate: job.footerTemplate,
+      displayHeaderFooter: job.displayHeaderFooter,
+      outline: job.outline,
     });
     await window.pageforge.saveFile({ path: filePath, bytes });
   }, []);

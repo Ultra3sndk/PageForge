@@ -36,6 +36,17 @@ declare global {
       html: string;
       pageWidthMicrons?: number;
       pageHeightMicrons?: number;
+      headerTemplate?: string;
+      footerTemplate?: string;
+      displayHeaderFooter?: boolean;
+      outline?: Array<{ title: string; level?: number }>;
+      sections?: Array<{
+        html: string;
+        pageWidthMicrons: number;
+        pageHeightMicrons: number;
+        headerTemplate?: string;
+        footerTemplate?: string;
+      }>;
     }) => Promise<Uint8Array>;
     spellCheck: (request: {
       text: string;

@@ -13,7 +13,14 @@ import { describe, expect, it } from 'vitest';
 
 import { readDocument, writeDocument } from '@pageforge/docx-io';
 import { documentToPdf } from '../../../apps/desktop/src/pdf/pdf-lib-export.js';
-import { documentToPrintHtml } from '../../../apps/desktop/src/renderer/document-html.js';
+import {
+  buildPrintJob,
+  documentToPrintHtml,
+} from '../../../apps/desktop/src/renderer/document-html.js';
+import {
+  electronAvailable,
+  printJobToPdfBytes,
+} from '../../../apps/desktop/test/print-pdf-helper.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const corpusDir = path.join(root, 'fixtures/corpus');
@@ -22,7 +29,10 @@ const statsPy = path.join(root, 'tools/differential/src/ooxml_stats.py');
 const wordApp = '/Applications/Microsoft Word.app';
 
 const runWord = process.env.PAGEFORGE_VERIFY_WORD === '1';
-const runLo = process.env.PAGEFORGE_VERIFY_LIBREOFFICE === '1';
+/** LibreOffice runs by default when soffice is installed; set =0 to skip. */
+const runLo = process.env.PAGEFORGE_VERIFY_LIBREOFFICE !== '0';
+/** Real printToPDF path runs by default when Electron is available; set =0 to skip. */
+const runPrintPdf = process.env.PAGEFORGE_VERIFY_PRINT_PDF !== '0';
 
 const EQUALITY_KEYS = [
   'paras',
@@ -194,6 +204,101 @@ describe('corpus PDF Unicode + pagination', () => {
   }
 });
 
+function extractPdfText(pdfPath: string): { pages: number; text: string; outlines: number; landscapePages: number } {
+  const py =
+    'from pypdf import PdfReader\n' +
+    `r=PdfReader(${JSON.stringify(pdfPath)})\n` +
+    'text="".join((p.extract_text() or "") for p in r.pages)\n' +
+    'land=sum(1 for p in r.pages if float(p.mediabox.width)>float(p.mediabox.height))\n' +
+    'import json\n' +
+    'print(json.dumps({"pages":len(r.pages),"text":text,"outlines":len(r.outline or []),"landscape":land}))\n';
+  const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+  const data = JSON.parse(r.stdout.trim()) as {
+    pages: number;
+    text: string;
+    outlines: number;
+    landscape: number;
+  };
+  return {
+    pages: data.pages,
+    text: data.text,
+    outlines: data.outlines,
+    landscapePages: data.landscape,
+  };
+}
+
+describe('corpus printToPDF (real app path)', () => {
+  for (const file of files) {
+    it(
+      `${file}: Chromium printToPDF produces PDF with outlines when headings exist`,
+      { timeout: 180_000 },
+      () => {
+        if (!runPrintPdf || !electronAvailable()) {
+          expect(runPrintPdf && electronAvailable()).toBeFalsy();
+          return;
+        }
+        const srcPath = path.join(corpusDir, file);
+        const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
+        const job = buildPrintJob(document);
+        expect(job.html).toContain('charset="utf-8"');
+        if (/<h[1-6]\b/i.test(job.html)) {
+          expect(job.outline.length).toBeGreaterThan(0);
+        }
+        const bytes = printJobToPdfBytes(job, `corpus-${file}`);
+        const outDir = path.join(cache, 'apppdf');
+        mkdirSync(outDir, { recursive: true });
+        const pdfPath = path.join(outDir, file.replace(/\.docx$/i, '.pdf'));
+        writeFileSync(pdfPath, bytes);
+        const latin = new TextDecoder('latin1').decode(bytes);
+        expect(latin.startsWith('%PDF-1')).toBe(true);
+        expect(latin).toContain('%%EOF');
+
+        const info = extractPdfText(pdfPath);
+        expect(info.pages).toBeGreaterThan(0);
+
+        if (file.startsWith('04-')) {
+          expect(info.text).toMatch(/En-tête|En-tete|impair/i);
+        }
+        if (file.startsWith('05-')) {
+          expect(info.text).toMatch(/Source/);
+        }
+        if (file.startsWith('08-')) {
+          expect(info.landscapePages).toBeGreaterThan(0);
+        }
+        if (file.startsWith('18-')) {
+          expect(info.text).toMatch(/Rapport technique/i);
+        }
+        if (file.startsWith('09-')) {
+          expect(job.html).toMatch(/<math|pf-equation|pf-omath/);
+        }
+        if (job.outline.length > 0) {
+          expect(info.outlines).toBeGreaterThan(0);
+          expect(latin).toContain('/Outlines');
+        }
+
+        // Page count vs LibreOffice (when a LO PDF for this file is cached).
+        const loPdf = path.join(cache, 'lo-orig', file.replace(/\.docx$/i, '.pdf'));
+        if (existsSync(loPdf)) {
+          const loPages = pdfPageCount(loPdf);
+          // Allow +1 when footnotes/endnotes are rendered as an end block.
+          const hasNotes = document.footnotes.length + document.endnotes.length > 0;
+          const delta = info.pages - loPages;
+          if (hasNotes) {
+            expect(delta, `${file}: app=${info.pages} lo=${loPages}`).toBeLessThanOrEqual(1);
+            expect(delta).toBeGreaterThanOrEqual(0);
+          } else if (file.startsWith('18-')) {
+            // Long docs: Chromium metrics can drift by a couple of pages.
+            expect(Math.abs(delta), `${file}: app=${info.pages} lo=${loPages}`).toBeLessThanOrEqual(2);
+          } else {
+            expect(info.pages, `${file}: app=${info.pages} lo=${loPages}`).toBe(loPages);
+          }
+        }
+      },
+    );
+  }
+});
+
 describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
   it('Word opens every PF round-trip without repair dialog', { timeout: 300_000 }, () => {
     if (!runWord || !existsSync(wordApp)) {
@@ -236,16 +341,12 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
   });
 });
 
-describe('corpus LibreOffice pages (PAGEFORGE_VERIFY_LIBREOFFICE=1)', () => {
+describe('corpus LibreOffice pages (enabled when soffice found)', () => {
   for (const file of files) {
-    it(`${file}: LO page counts equal orig vs PF`, () => {
-      if (!runLo) {
-        expect(runLo).toBe(false);
-        return;
-      }
+    it(`${file}: LO page counts equal orig vs PF`, { timeout: 180_000 }, () => {
       const soffice = findSoffice();
-      if (soffice === undefined) {
-        expect(soffice).toBeDefined();
+      if (!runLo || soffice === undefined) {
+        expect(runLo && soffice !== undefined).toBeFalsy();
         return;
       }
       mkdirSync(cache, { recursive: true });

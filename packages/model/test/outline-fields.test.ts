@@ -14,6 +14,7 @@ import {
   setMailMerge,
   setParagraphStyle,
   setWatermark,
+  ommlToMathMl,
   updateAllFields,
   updateTableOfContents,
 } from '../src/index.js';
@@ -60,5 +61,19 @@ describe('Mail merge and sections (model)', () => {
     doc = setWatermark(doc, 0, { kind: 'text', text: 'BROUILLON' });
     expect(doc.sections[1]?.pageSetup.columns?.count).toBe(3);
     expect(doc.sections[0]?.pageSetup.watermark?.text).toBe('BROUILLON');
+  });
+});
+
+describe('ommlToMathMl', () => {
+  it('converts OMML fraction and superscript to MathML', () => {
+    const omml =
+      '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
+      '<m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup>' +
+      '<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>' +
+      '</m:oMath>';
+    const math = ommlToMathMl(omml);
+    expect(math).toContain('<math');
+    expect(math).toContain('<msup');
+    expect(math).toContain('<mfrac');
   });
 });

@@ -45,10 +45,34 @@ export interface SpellCheckResponse {
   }>;
 }
 
+export interface PrintToPdfSection {
+  html: string;
+  pageWidthMicrons: number;
+  pageHeightMicrons: number;
+  headerTemplate?: string;
+  footerTemplate?: string;
+}
+
 export interface PrintToPdfRequest {
   html: string;
   pageWidthMicrons?: number;
   pageHeightMicrons?: number;
+  /** Chromium print header (supports pageNumber / totalPages classes). */
+  headerTemplate?: string;
+  /** Chromium print footer (supports pageNumber / totalPages classes). */
+  footerTemplate?: string;
+  /** When false, skip Chromium header/footer bands (saves vertical space). */
+  displayHeaderFooter?: boolean;
+  /**
+   * Heading titles for /Outlines (injected after printToPDF — Chromium outline
+   * generation is unreliable on Electron 44).
+   */
+  outline?: Array<{ title: string; level?: number }>;
+  /**
+   * Optional per-section jobs (kept for IPC compatibility; current printer uses
+   * a single HTML with CSS named @page rules).
+   */
+  sections?: PrintToPdfSection[];
 }
 
 export interface OpenedFile {

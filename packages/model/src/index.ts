@@ -119,7 +119,7 @@ export {
 export type { CompareResult } from './compare.js';
 export { compareDocuments } from './compare.js';
 
-export { linearToOmml } from './omml.js';
+export { linearToOmml, ommlToMathMl } from './omml.js';
 
 export {
   evaluateSimpleField,
