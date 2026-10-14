@@ -1,10 +1,11 @@
 /**
- * PDF 1.4 exporter with bookmarks (outlines) and link annotations.
+ * PDF 1.4 exporter with bookmarks (outlines), link annotations, tables and images.
  */
 
 import {
   collectHeadings,
   documentPlainText,
+  resolveOutlineLevel,
   type DocumentModel,
   type Paragraph,
 } from '@pageforge/model';
@@ -23,7 +24,15 @@ interface LinkAnno {
   uri: string;
 }
 
-/** Builds a multi-page PDF from the document (text + bookmarks + links). */
+type Line = {
+  text: string;
+  link?: string;
+  bookmark?: string;
+  level?: number;
+  blockIndex?: number;
+};
+
+/** Builds a multi-page PDF from the document (text + bookmarks + links + tables). */
 export function documentToPdf(doc: DocumentModel, options: PdfExportOptions = {}): Uint8Array {
   const withBookmarks = options.bookmarks !== false;
   const withLinks = options.links !== false;
@@ -34,37 +43,62 @@ export function documentToPdf(doc: DocumentModel, options: PdfExportOptions = {}
   const margin = 72;
   const fontSize = 11;
   const leading = 14;
-  const maxLines = Math.floor((height - margin * 2) / leading);
+  const maxLines = Math.max(1, Math.floor((height - margin * 2) / leading));
 
-  type Line = { text: string; link?: string; bookmark?: string; level?: number };
   const lines: Line[] = [];
-  for (const block of doc.body) {
+  doc.body.forEach((block, blockIndex) => {
     if (block.type === 'paragraph') {
       const text = block.runs.map((r) => r.text).join('');
       const link = block.runs.find((r) => r.link !== undefined)?.link;
-      const style = doc.styles.find((s) => s.id === block.styleId);
-      const level = style?.outlineLevel;
+      const level = resolveOutlineLevel(doc, block.styleId);
       lines.push({
         text,
         link,
         bookmark: block.bookmark,
-        level: level !== undefined && level > 0 ? level : undefined,
+        level: level > 0 ? level : undefined,
+        blockIndex,
       });
+      for (const run of block.runs) {
+        if (run.drawing?.type === 'image') {
+          lines.push({ text: `[Image: ${run.drawing.alt ?? run.drawing.mediaId}]`, blockIndex });
+        } else if (run.drawing?.type === 'textBox') {
+          const inner = run.drawing.blocks
+            .filter((b): b is Paragraph => b.type === 'paragraph')
+            .map((p) => p.runs.map((r) => r.text).join(''))
+            .join(' ');
+          lines.push({ text: `[Zone: ${inner}]`, blockIndex });
+        }
+      }
     } else if (block.type === 'pageBreak') {
-      // force page boundary by padding
       const rem = lines.length % maxLines;
       if (rem !== 0) {
         for (let i = rem; i < maxLines; i += 1) lines.push({ text: '' });
       }
     } else if (block.type === 'toc') {
       for (const e of block.entries ?? []) {
-        lines.push({ text: `${e.text} …… ${String(e.page ?? '')}`, bookmark: e.bookmark });
+        lines.push({ text: `${e.text} …… ${String(e.page ?? '')}`, bookmark: e.bookmark, blockIndex });
       }
+    } else if (block.type === 'table') {
+      for (const row of block.rows) {
+        const cells = row.cells.map((cell) =>
+          cell.blocks
+            .filter((b): b is Paragraph => b.type === 'paragraph')
+            .map((p) => p.runs.map((r) => r.text).join(''))
+            .join(' '),
+        );
+        lines.push({ text: cells.join(' | '), blockIndex });
+      }
+    } else if (block.type === 'image') {
+      lines.push({ text: `[Image: ${block.alt ?? block.mediaId}]`, blockIndex });
+    } else if (block.type === 'equation') {
+      lines.push({ text: block.linear, blockIndex });
+    } else if (block.type === 'chart') {
+      lines.push({ text: `[Graphique: ${block.title ?? block.chartType}]`, blockIndex });
     } else {
       const plain = documentPlainText({ ...doc, body: [block] });
-      for (const part of plain.split('\n')) lines.push({ text: part });
+      for (const part of plain.split('\n')) lines.push({ text: part, blockIndex });
     }
-  }
+  });
   if (lines.length === 0) lines.push({ text: '' });
 
   const pages: Line[][] = [];
@@ -123,7 +157,6 @@ export function documentToPdf(doc: DocumentModel, options: PdfExportOptions = {}
 
   const fontId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
 
-  // Link annotation objects
   for (const anno of linkAnnos) {
     const uri = anno.uri.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
     const x2 = margin + Math.min(anno.text.length * fontSize * 0.5, width - margin * 2);
@@ -162,37 +195,33 @@ export function documentToPdf(doc: DocumentModel, options: PdfExportOptions = {}
     objects[pageIndex - 1] = current.replace('/Parent 0 0 R', `/Parent ${String(pagesId)} 0 R`);
   }
 
-  // Outline (bookmarks)
+  // Outline — never emit placeholder 0 refs
   let outlinesId: number | undefined;
-  if (withBookmarks && headings.length > 0) {
-    const outlineItemIds: number[] = [];
-    for (let i = 0; i < headings.length; i += 1) {
-      outlineItemIds.push(0); // placeholder
-    }
-    // Reserve outline dict id after items — build items first with forward refs
-    const itemObjects: string[] = [];
+  if (withBookmarks && headings.length > 0 && kids.length > 0) {
+    const itemBodies: string[] = [];
     for (let i = 0; i < headings.length; i += 1) {
       const h = headings[i]!;
       const title = h.text.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
+      const lineIndex = lines.findIndex((l) => l.blockIndex === h.blockIndex);
       const pageIndex = Math.min(
-        Math.floor(h.blockIndex / Math.max(maxLines, 1)),
+        Math.max(0, Math.floor((lineIndex >= 0 ? lineIndex : h.blockIndex) / maxLines)),
         kids.length - 1,
       );
-      const pageRef = kids[pageIndex] ?? kids[0] ?? 1;
-      itemObjects.push(
-        `<< /Title (${title}) /Parent OUTLINES /Dest [${String(pageRef)} 0 R /XYZ null ${String(height - margin)} null] ` +
-          `/Prev PREV /Next NEXT /First null /Last null /Count 0 >>`,
+      const pageRef = kids[pageIndex] ?? kids[0]!;
+      itemBodies.push(
+        `<< /Title (${title}) /Parent OUTLINES_REF /Dest [${String(pageRef)} 0 R /XYZ null ${String(height - margin)} null] ` +
+          `/Prev PREV /Next NEXT /Count 0 >>`,
       );
     }
     const firstItemId = objects.length + 1;
-    for (let i = 0; i < itemObjects.length; i += 1) {
+    const outlineItemIds: number[] = [];
+    for (let i = 0; i < itemBodies.length; i += 1) {
       const prev = i > 0 ? `${String(firstItemId + i - 1)} 0 R` : 'null';
-      const next = i < itemObjects.length - 1 ? `${String(firstItemId + i + 1)} 0 R` : 'null';
-      const body = (itemObjects[i] ?? '')
+      const next = i < itemBodies.length - 1 ? `${String(firstItemId + i + 1)} 0 R` : 'null';
+      const body = (itemBodies[i] ?? '')
         .replace('/Prev PREV', `/Prev ${prev}`)
-        .replace('/Next NEXT', `/Next ${next}`)
-        .replace('/Parent OUTLINES', '/Parent OUTLINES_REF');
-      outlineItemIds[i] = add(body);
+        .replace('/Next NEXT', `/Next ${next}`);
+      outlineItemIds.push(add(body));
     }
     outlinesId = add(
       `<< /Type /Outlines /First ${String(outlineItemIds[0])} 0 R /Last ${String(outlineItemIds[outlineItemIds.length - 1])} 0 R /Count ${String(outlineItemIds.length)} >>`,

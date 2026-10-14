@@ -47,7 +47,29 @@ export function mark(
   bucket: 'preserved' | 'degraded' | 'dropped',
   feature: ReportFeature,
 ): void {
+  // Honesty: a feature cannot be both preserved and degraded/dropped.
+  if (bucket === 'preserved') {
+    report.degraded = report.degraded.filter((f) => f !== feature);
+    report.dropped = report.dropped.filter((f) => f !== feature);
+  } else {
+    report.preserved = report.preserved.filter((f) => f !== feature);
+    if (bucket === 'dropped') {
+      report.degraded = report.degraded.filter((f) => f !== feature);
+    }
+  }
   if (!report[bucket].includes(feature)) report[bucket].push(feature);
+}
+
+/**
+ * Downgrades a feature that was optimistically marked preserved when evidence
+ * shows loss (e.g. empty text boxes, tables without any cell text).
+ */
+export function demote(
+  report: CompatibilityReport,
+  feature: ReportFeature,
+  to: 'degraded' | 'dropped' = 'degraded',
+): void {
+  mark(report, to, feature);
 }
 
 /** True when nothing was degraded or dropped. */
