@@ -1,6 +1,13 @@
+import { strFromU8, unzipSync } from 'fflate';
 import { describe, expect, it } from 'vitest';
 
-import { documentFromPlainText, documentPlainText, setParagraphStyle } from '@pageforge/model';
+import {
+  createEmptyDocument,
+  documentFromPlainText,
+  documentPlainText,
+  setParagraphStyle,
+  type DocumentModel,
+} from '@pageforge/model';
 
 import {
   readHtml,
@@ -51,4 +58,70 @@ describe('formats', () => {
     const round = readOdt(bytes);
     expect(documentPlainText(round)).toContain('Hello ODT');
   });
+
+  it('exports 2x2 table cell text in odt, rtf, markdown, and html', () => {
+    const doc = documentWith2x2Table();
+
+    const odtXml = strFromU8(unzipSync(writeOdt(doc))['content.xml'] ?? new Uint8Array());
+    expect(odtXml).toContain('<table:table');
+    expect(odtXml).toContain('<table:table-row');
+    expect(odtXml).toContain('<table:table-cell');
+    for (const label of ['Alpha', 'Beta', 'Gamma', 'Delta']) {
+      expect(odtXml).toContain(label);
+    }
+
+    const rtf = writeRtf(doc);
+    expect(rtf).toContain('\\trowd');
+    expect(rtf).toContain('\\cellx');
+    expect(rtf).toContain('\\intbl');
+    expect(rtf).toContain('\\cell');
+    expect(rtf).toContain('\\row');
+    for (const label of ['Alpha', 'Beta', 'Gamma', 'Delta']) {
+      expect(rtf).toContain(label);
+    }
+
+    const md = writeMarkdown(doc);
+    expect(md).toContain('| Alpha | Beta |');
+    expect(md).toContain('Gamma');
+    expect(md).toContain('Delta');
+
+    const html = writeHtml(doc);
+    expect(html).toContain('<table>');
+    expect(html).toContain('<tr>');
+    expect(html).toContain('<td>');
+    for (const label of ['Alpha', 'Beta', 'Gamma', 'Delta']) {
+      expect(html).toContain(label);
+    }
+  });
 });
+
+function documentWith2x2Table(): DocumentModel {
+  const doc = createEmptyDocument('Table export');
+  return {
+    ...doc,
+    body: [
+      {
+        type: 'table',
+        rows: [
+          {
+            cells: [
+              { blocks: [{ type: 'paragraph', runs: [{ text: 'Alpha' }] }] },
+              { blocks: [{ type: 'paragraph', runs: [{ text: 'Beta' }] }] },
+            ],
+          },
+          {
+            cells: [
+              { blocks: [{ type: 'paragraph', runs: [{ text: 'Gamma' }] }] },
+              {
+                blocks: [
+                  { type: 'paragraph', runs: [{ text: 'Line one' }] },
+                  { type: 'paragraph', runs: [{ text: 'Delta' }] },
+                ],
+              },
+            ],
+          },
+        ],
+      },
+    ],
+  };
+}

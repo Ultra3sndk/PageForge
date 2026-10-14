@@ -8,6 +8,9 @@ import {
   type DocumentModel,
   type Paragraph,
   type Run,
+  type Table,
+  type TableCell,
+  type TableRow,
 } from '@pageforge/model';
 
 export function readMarkdown(text: string, title = 'Untitled'): DocumentModel {
@@ -55,6 +58,10 @@ export function readMarkdown(text: string, title = 'Untitled'): DocumentModel {
 export function writeMarkdown(doc: DocumentModel): string {
   const lines: string[] = [];
   for (const block of doc.body) {
+    if (block.type === 'table') {
+      lines.push(tableToMarkdown(block));
+      continue;
+    }
     if (block.type !== 'paragraph') {
       if (block.type === 'pageBreak') lines.push('');
       continue;
@@ -96,6 +103,38 @@ function parseInline(text: string): Run[] {
   }
   if (last < text.length) runs.push({ text: text.slice(last) });
   return runs.length > 0 ? runs : [{ text: '' }];
+}
+
+function tableToMarkdown(table: Table): string {
+  if (table.rows.length === 0) return '';
+  const lines: string[] = [];
+  const first = table.rows[0];
+  if (first !== undefined) {
+    lines.push(markdownTableRow(first));
+    const cols = Math.max(1, first.cells.length);
+    lines.push(`| ${Array.from({ length: cols }, () => '---').join(' | ')} |`);
+  }
+  for (let i = 1; i < table.rows.length; i++) {
+    const row = table.rows[i];
+    if (row !== undefined) lines.push(markdownTableRow(row));
+  }
+  return lines.join('\n');
+}
+
+function markdownTableRow(row: TableRow): string {
+  const cells = row.cells.map((cell) => escapeMarkdownTableCell(cellText(cell)));
+  return `| ${cells.join(' | ')} |`;
+}
+
+function cellText(cell: TableCell): string {
+  return cell.blocks
+    .filter((b): b is Paragraph => b.type === 'paragraph')
+    .map((p) => p.runs.map((r) => r.text).join(''))
+    .join(' ');
+}
+
+function escapeMarkdownTableCell(text: string): string {
+  return text.replace(/\|/g, '\\|').replace(/\n/g, ' ').trim();
 }
 
 function runsToMarkdown(runs: Run[]): string {

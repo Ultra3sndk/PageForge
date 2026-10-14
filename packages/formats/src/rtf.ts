@@ -6,7 +6,10 @@ import {
   createEmptyDocument,
   documentPlainText,
   type DocumentModel,
+  type Paragraph,
   type Run,
+  type Table,
+  type TableCell,
 } from '@pageforge/model';
 
 export function readRtf(rtf: string, title = 'Untitled'): DocumentModel {
@@ -42,23 +45,55 @@ export function writeRtf(doc: DocumentModel): string {
     '\\f0\\fs22 ',
   ];
   for (const block of doc.body) {
-    if (block.type !== 'paragraph') {
-      if (block.type === 'pageBreak') chunks.push('\\page ');
-      continue;
+    if (block.type === 'paragraph') {
+      chunks.push(paragraphToRtf(block));
+      chunks.push('\\par\n');
+    } else if (block.type === 'table') {
+      chunks.push(tableToRtf(block));
+    } else if (block.type === 'pageBreak') {
+      chunks.push('\\page ');
     }
-    for (const run of block.runs) {
-      if (run.bold === true) chunks.push('\\b ');
-      if (run.italic === true) chunks.push('\\i ');
-      if (run.underline === true) chunks.push('\\ul ');
-      chunks.push(escapeRtf(run.text));
-      if (run.underline === true) chunks.push('\\ul0 ');
-      if (run.italic === true) chunks.push('\\i0 ');
-      if (run.bold === true) chunks.push('\\b0 ');
-    }
-    chunks.push('\\par\n');
   }
   chunks.push('}');
   return chunks.join('');
+}
+
+function paragraphToRtf(p: Paragraph): string {
+  const chunks: string[] = [];
+  for (const run of p.runs) {
+    if (run.bold === true) chunks.push('\\b ');
+    if (run.italic === true) chunks.push('\\i ');
+    if (run.underline === true) chunks.push('\\ul ');
+    chunks.push(escapeRtf(run.text));
+    if (run.underline === true) chunks.push('\\ul0 ');
+    if (run.italic === true) chunks.push('\\i0 ');
+    if (run.bold === true) chunks.push('\\b0 ');
+  }
+  return chunks.join('');
+}
+
+function tableToRtf(table: Table): string {
+  const colCount = Math.max(1, ...table.rows.map((r) => r.cells.length));
+  const cellWidthTwips = 3000;
+  const cellxLine = Array.from({ length: colCount }, (_, i) => `\\cellx${(i + 1) * cellWidthTwips}`).join('');
+
+  const chunks: string[] = [];
+  for (const row of table.rows) {
+    chunks.push(`\\trowd\\trleft0${cellxLine}\n`);
+    for (const cell of row.cells) {
+      chunks.push(`\\intbl ${paragraphsToRtfPlain(cell)}\\cell `);
+    }
+    for (let i = row.cells.length; i < colCount; i++) chunks.push('\\cell ');
+    chunks.push('\\row\n');
+  }
+  return chunks.join('');
+}
+
+function paragraphsToRtfPlain(cell: TableCell): string {
+  return cell.blocks
+    .filter((b): b is Paragraph => b.type === 'paragraph')
+    .map((p) => paragraphToRtf(p))
+    .join(' ');
 }
 
 function escapeRtf(text: string): string {

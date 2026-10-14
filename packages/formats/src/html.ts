@@ -154,19 +154,23 @@ function runHtml(run: Run): string {
 function tableHtml(table: Table): string {
   const rows = table.rows
     .map((row) => {
-      const cells = row.cells
-        .map((cell) => {
-          const text = cell.blocks
-            .filter((b): b is Paragraph => b.type === 'paragraph')
-            .map((p) => p.runs.map((r) => escapeHtml(r.text)).join(''))
-            .join(' ');
-          return `<td>${text}</td>`;
-        })
-        .join('');
+      const cells = row.cells.map((cell) => tableCellHtml(cell)).join('');
       return `<tr>${cells}</tr>`;
     })
     .join('');
   return `<table>${rows}</table>`;
+}
+
+function tableCellHtml(cell: TableCell): string {
+  const paras = cell.blocks.filter((b): b is Paragraph => b.type === 'paragraph');
+  if (paras.length === 0) return '<td></td>';
+  const inner = paras
+    .map((p) => {
+      const content = p.runs.map(runHtml).join('');
+      return `<p>${content}</p>`;
+    })
+    .join('');
+  return `<td>${inner}</td>`;
 }
 
 function stripTags(value: string): string {
