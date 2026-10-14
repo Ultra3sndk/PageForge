@@ -7,21 +7,21 @@ et chaque écriture produit un `CompatibilityReport` (`preserved`, `degraded`,
 
 ## Préservé à l'aller-retour (prouvé par tests d'égalité)
 
-Corpus : `fixtures/corpus/*.docx` (**17** fichiers, dont `15-facture-graphique`
-et `16-memoire`). Les compteurs OOXML (orig vs PageForge) sont **égaux** —
-y compris `bold`, `strike`, `hl`, `shd`, `numPr`, `sdtchk`, `rprch` — dans
-`tools/differential/test/corpus-equality.test.ts`. Les textes de paragraphes
-(python-docx) sont comparés mot à mot.
+Corpus : `fixtures/corpus/*.docx` (**19** fichiers, dont `17-formulaire-sdt` et
+`18-long-100p`). Les compteurs OOXML (orig vs PageForge) sont **égaux** —
+y compris `bold`, `strike`, `dstrike`, `hl`, `shd`, `numPr`, `sdtchk`, `media`
+(images d'en-tête) — dans `tools/differential/test/corpus-equality.test.ts`.
+Les textes de paragraphes (python-docx) sont comparés mot à mot.
 
 | Élément | Vérification |
 | --- | --- |
-| Texte, gras/italique/souligné/barré/surlignage, polices, couleurs | Modèle + DOM OOXML |
+| Texte, gras/italique/souligné/barré/**barré double**/surlignage/**ombrage run**, polices, couleurs | Modèle + DOM OOXML |
 | Exposant / indice (`vertAlign`), petites capitales, tabulations, sauts de page | runs structurés + fusion à l'écriture |
 | Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` | `styles.xml` |
 | Alignement, retraits, interligne, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `spacing`, `numPr` |
 | Tableaux : `gridSpan`, `vMerge`, trames, largeurs, **tableaux imbriqués** | `tbl` / `tcPr` |
 | Sections multiples : colonnes, paysage, bordures, `pgNumType` | `sectPr` inline |
-| Images DrawingML + **déduplication média** par chemin | runs + `drawing` |
+| Images DrawingML (corps **et** en-têtes/pieds via `headerN.xml.rels`) | runs + `drawing` |
 | Formes / zones de texte (y compris `mc:AlternateContent`) | DrawingML |
 | Hyperliens (anchor + relations externes) | `w:hyperlink` |
 | En-têtes / pieds (défaut, première, pair) | `headerReference` / `footerReference` |
@@ -32,6 +32,21 @@ y compris `bold`, `strike`, `hl`, `shd`, `numPr`, `sdtchk`, `rprch` — dans
 | Équations OMML (import + `^` `/` `sqrt()` depuis l'UI) | `m:oMath` / `m:sSup` / `m:f` / `m:rad` |
 | Graphiques `c:chart` + séries/catégories (import **et** création UI) | `word/charts/*` |
 | Métadonnées titre / auteur | `docProps/core.xml` |
+
+## PDF (chemin applicatif `printToPDF`)
+
+Testé via Electron (`apps/desktop/scripts/print-pdf-cli.mjs`) — **pas** seulement
+l'exportateur pdf-lib de secours :
+
+| Critère | Statut |
+| --- | --- |
+| Accents / Unicode | oui (extrait PDF) |
+| En-têtes / pieds + PAGE | oui (`headerTemplate` / `footerTemplate`) |
+| Notes de bas de page | oui (bloc final + appels) |
+| Signets `/Outlines` | oui (injection pdf-lib après print) |
+| Paysage par section | oui (`@page` nommées, MediaBox) |
+| OMML → MathML | oui |
+| Pages ≈ LibreOffice | égalité stricte sur la plupart des fichiers ; ±1 si notes, ±2 sur `18-long` |
 
 ## Dégradé (annoncé)
 
@@ -58,7 +73,7 @@ y compris `bold`, `strike`, `hl`, `shd`, `numPr`, `sdtchk`, `rprch` — dans
 | `.html` | oui (sous-ensemble) | oui | Scripts retirés ; **tableaux** |
 | `.rtf` | première version | oui | Texte + b/i/u + **tableaux `\trowd`** |
 | `.odt` | première version | oui | Paragraphes + titres + **`text:table`** |
-| `.pdf` | — | export | App : Chromium `printToPDF` (`generateDocumentOutline`, `@page` nommées, MathML, SVG graphiques, sauts mid-paragraphe). Export Node (tests) : `apps/desktop/src/pdf/pdf-lib-export.ts` hors renderer. |
+| `.pdf` | — | export | App : Chromium `printToPDF` (voir ci-dessus). Export Node (tests annexes) : `pdf-lib-export.ts`. |
 
 ## Correcteur
 

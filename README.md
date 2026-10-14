@@ -4,11 +4,11 @@ Traitement de texte desktop pour **Windows 11, macOS et Linux**, alternative à
 Microsoft Word (sauf VBA), avec import/export `.docx` fidèle et un **rapport de
 compatibilité** honnête.
 
-> État : **audit n°3 (14 oct. 2026) corrigé** — lint ESLint + typecheck verts,
-> corpus **17** fichiers (égalité OOXML stricte : gras, barré, surlignage,
-> trames, listes, `w14:checkbox`, rPrChange), PDF Chromium (`printToPDF` +
-> outline, paysage par section, MathML/SVG), graphiques avec séries, OMML
-> structuré, Hunspell FR/EN/DE. Voir `docs/ROADMAP.md`.
+> État : **audit n°4 (14 oct. 2026) corrigé** — lint ESLint + typecheck verts,
+> corpus **19** fichiers (égalité OOXML : gras, barré, **barré double**,
+> surlignage, **trames de run**, listes, images d'**en-tête**, SDT), PDF via le
+> **vrai** chemin `printToPDF` (en-têtes/pieds PAGE, notes, signets, paysage,
+> MathML depuis OMML), Hunspell FR/EN/DE. Voir `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Word à 100 % »
 
@@ -29,18 +29,21 @@ pnpm typecheck
 pnpm lint                  # ESLint TypeScript + contrôles packaging
 ```
 
-Vérification externe (corpus d'audit, 17 fichiers) :
+Vérification corpus (19 fichiers) — LibreOffice est **activé par défaut** s'il
+est installé ; Word reste opt-in :
 
 ```bash
 pnpm verify:docx
-PAGEFORGE_VERIFY_LIBREOFFICE=1 pnpm verify:libreoffice
+pnpm verify:libreoffice          # ou inclus dans vitest si soffice trouvé
 PAGEFORGE_VERIFY_WORD=1 pnpm verify:word
-PAGEFORGE_VERIFY_LIBREOFFICE=1 PAGEFORGE_VERIFY_WORD=1 \
-  pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
+pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
 ```
 
+Variables utiles : `PAGEFORGE_VERIFY_LIBREOFFICE=0` et
+`PAGEFORGE_VERIFY_PRINT_PDF=0` pour désactiver LO / printToPDF.
+
 Le test Word ne ferme **que** les documents qu'il a ouverts (par nom exact) —
-jamais `close every document`.
+jamais `close every document`, jamais sans `saving no` sur les docs utilisateur.
 
 ## Architecture
 
@@ -48,7 +51,7 @@ Voir `docs/ARCHITECTURE.md`.
 
 | Paquet | Rôle |
 | --- | --- |
-| `@pageforge/model` | Document : blocs, drawings, notes, champs, sections, OMML |
+| `@pageforge/model` | Document : blocs, drawings, notes, champs, sections, OMML→MathML |
 | `@pageforge/docx-io` | DOM OOXML WordprocessingML + DrawingML + charts + rapport |
 | `@pageforge/spell` | Hunspell Node (`/node`) ; thésaurus navigateur (`/browser`) |
 | `@pageforge/formats` | txt, md, html, rtf, odt (tableaux imbriqués inclus) |
@@ -67,4 +70,4 @@ Voir `docs/ARCHITECTURE.md`.
 
 ## Compatibilité
 
-Voir `docs/COMPATIBILITY.md` et le corpus `fixtures/corpus/` (17 `.docx`).
+Voir `docs/COMPATIBILITY.md` et le corpus `fixtures/corpus/` (19 `.docx`).

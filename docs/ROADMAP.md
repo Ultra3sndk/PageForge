@@ -25,29 +25,27 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 - [x] **Lot 7 — PDF** : printToPDF (app) + pdf-lib/Noto (tests), images, pagination.
 - [x] **Lot 8 — Champs avancés** : publipostage, formulaires, OMML, `c:chart`.
 - [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation, bordures.
-- [x] **Lot 10 — Tests différentiels** : corpus **17** docx, comptes **égaux**,
-      textes paragraphes, pages LO, Word (fermeture ciblée), python-docx.
+- [x] **Lot 10 — Tests différentiels** : corpus **19** docx, comptes **égaux**,
+      textes paragraphes, pages LO, Word (fermeture ciblée), python-docx,
+      **printToPDF** (signets, paysage, en-têtes, notes).
 
-## Correctifs audit n°2 (14 oct. 2026, 20 h 40)
+## Correctifs audit n°4 (14 oct. 2026, ~22 h 40)
 
-- [x] Dictionnaires hors renderer (`createRequire` cassait l'UI) ; `pnpm smoke` dans `pnpm test`.
-- [x] PDF Unicode / images / pagination / signets sans `/Next` nul.
-- [x] Graphiques `c:chart` + OMML depuis l'UI.
-- [x] Révisions de format, marques de paragraphe ; plus de strike forcé sur `w:del`.
-- [x] Paragraphes mixtes (formulaires + texte) ; sauts de page inline.
-- [x] `vertAlign`, `smallCaps`, `w:tab`, `w:br` ; signets sans double écriture.
-- [x] Dédup média ; tableaux imbriqués ODT.
-- [x] Corpus audit + tests d'égalité des compteurs.
+- [x] PDF : en-têtes / pieds (PAGE, NUMPAGES) + notes dans le chemin `printToPDF`.
+- [x] PDF : titres en `<h1>`…`<h6>` + outline `/Outlines` (injection pdf-lib).
+- [x] PDF : paysage par section via `@page` CSS (sans `pageSize` microns).
+- [x] PDF : OMML importé → MathML.
+- [x] docx : images dans en-têtes/pieds (`headerN.xml.rels`).
+- [x] docx : `w:dstrike` et `w:shd` au niveau run.
+- [x] Tests : printToPDF réel ; LibreOffice activé si `soffice` présent ;
+      corpus `17` + `18`.
 
 ## Correctifs audit n°3 (14 oct. 2026, ~22 h)
 
 - [x] Lint ESLint + typecheck verts ; exportateur pdf-lib hors `renderer/`.
 - [x] Test Word : plus de `close every document` — fermeture par nom uniquement.
 - [x] Clés d'égalité : `bold`, `strike`, `hl`, `shd`, `numPr`, `sdtchk` + textes.
-- [x] SDT `w14:checkbox` ; fusion des runs (plus de gras/rPrChange fantômes).
-- [x] Graphique UI → `chartN.xml` avec séries/catégories ; OMML `sSup`/`f`/`rad`.
-- [x] `printToPDF` : outline, `@page` nommées (paysage), MathML, SVG, temp file
-      (exports PDF répétés), saut de page mid-paragraphe, liens internes.
+- [x] SDT `w14:checkbox` ; fusion des runs ; graphiques UI ; OMML UI.
 - [x] Corpus + `15-facture-graphique` + `16-memoire`.
 
 ## Documentation
