@@ -66,7 +66,7 @@ describe('audit corpus round-trip (always)', () => {
   mkdirSync(cache, { recursive: true });
 
   for (const file of files) {
-    it(`${file}: import/export/reimport + python-docx + formats + PDF`, () => {
+    it(`${file}: import/export/reimport + python-docx + formats + PDF`, async () => {
       const srcPath = path.join(corpusDir, file);
       const srcBytes = new Uint8Array(readFileSync(srcPath));
       const { document, report } = readDocument(srcBytes);
@@ -109,12 +109,13 @@ describe('audit corpus round-trip (always)', () => {
         expect(md.length + rtf.length + odt.byteLength).toBeGreaterThan(50);
       }
 
-      const pdf = documentToPdf(document);
-      const pdfText = new TextDecoder().decode(pdf);
-      expect(pdfText.startsWith('%PDF-1.4')).toBe(true);
+      const pdf = await documentToPdf(document);
+      const pdfText = new TextDecoder('latin1').decode(pdf);
+      expect(pdfText.startsWith('%PDF-1')).toBe(true);
       if (pdfBookmarkTitles(document).length > 0) {
         expect(pdfText).toContain('/Outlines');
         expect(pdfText).not.toContain('/First 0 0 R');
+        expect(pdfText).not.toContain('/Next 0 0 R');
       }
     });
   }

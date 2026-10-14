@@ -16,30 +16,28 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 
 ## Lots parité Word (sauf VBA)
 
-- [x] **Lot 1 — DrawingML** : images binaires, formes, zones de texte, habillage.
+- [x] **Lot 1 — DrawingML** : images, formes, zones de texte, habillage.
 - [x] **Lot 2 — En-têtes / pieds riches** : première page, pair/impair, PAGE.
 - [x] **Lot 3 — Références** : TdM, index, légendes, renvois.
 - [x] **Lot 4 — Notes et commentaires** : appels dans le corps + panneau UI.
-- [x] **Lot 5 — Suivi des modifications** : `w:ins`/`w:del` + comparaison UI.
-- [x] **Lot 6 — Correcteur** : **vrais** Hunspell FR/EN/DE (`nspell` + dicts npm)
-      + thésaurus embarqué.
-- [x] **Lot 7 — PDF** : signets via `outlineLvl` / TitreN, liens, tableaux.
-- [x] **Lot 8 — Champs avancés** : publipostage, formulaires, équations, graphiques
-      + **interfaces** (panneau Outils).
-- [x] **Lot 9 — Mise en page avancée** : colonnes, sections multiples à l'import,
-      orientation, filigrane, bordures.
-- [x] **Lot 10 — Tests différentiels** : corpus `fixtures/corpus` (11 docx Word)
-      + python-docx + Word (`open -a`) + LibreOffice pages PDF.
+- [x] **Lot 5 — Suivi des modifications** : ins/del/rPrChange + comparaison UI.
+- [x] **Lot 6 — Correcteur** : Hunspell FR/EN/DE dans le **main** + thésaurus.
+- [x] **Lot 7 — PDF** : printToPDF (app) + pdf-lib/Noto (tests), images, pagination.
+- [x] **Lot 8 — Champs avancés** : publipostage, formulaires, OMML, `c:chart`.
+- [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation, bordures.
+- [x] **Lot 10 — Tests différentiels** : corpus **15** docx, comptes **égaux**,
+      pages LO, Word, python-docx.
 
-## Correctifs audit 14 oct. 2026
+## Correctifs audit n°2 (14 oct. 2026, 20 h 40)
 
-- [x] Parseur regex → DOM `@xmldom/xmldom` (plus de plantage hyperlien).
-- [x] Sortie DrawingML valide (`wps:cNvSpPr`, plus de `cNvCnPr`).
-- [x] Révisions, notes/commentaires body refs, sections multiples.
-- [x] Styles complets + numbering.xml ; python-docx lit `paragraph.style`.
-- [x] Tableaux fusionnés/imbriqués ; ODT/RTF/MD conservent les cellules.
-- [x] ESLint TypeScript (`pnpm lint`).
-- [x] Rapport de compatibilité sans double marquage preserved/degraded.
+- [x] Dictionnaires hors renderer (`createRequire` cassait l'UI) ; `pnpm smoke` dans `pnpm test`.
+- [x] PDF Unicode / images / pagination / signets sans `/Next` nul.
+- [x] Graphiques `c:chart` + OMML depuis l'UI.
+- [x] Révisions de format, marques de paragraphe ; plus de strike forcé sur `w:del`.
+- [x] Paragraphes mixtes (formulaires + texte) ; sauts de page inline.
+- [x] `vertAlign`, `smallCaps`, `w:tab`, `w:br` ; signets sans double écriture.
+- [x] Dédup média ; tableaux imbriqués ODT.
+- [x] Corpus audit complet + tests d'égalité des compteurs.
 
 ## Documentation
 
@@ -51,4 +49,4 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 
 - Macros VBA (jamais exécutées ; `vbaProject` → `dropped`).
 - Collaboration temps réel.
-- Objets OLE / ActiveX complets (hors parties chart opaques).
+- Objets OLE / ActiveX complets (hors chart OOXML).

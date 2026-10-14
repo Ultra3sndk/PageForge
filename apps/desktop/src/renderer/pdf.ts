@@ -1,269 +1,290 @@
 /**
- * PDF 1.4 exporter with bookmarks (outlines), link annotations, tables and images.
+ * PDF exporter for Node/tests — Unicode via embedded Noto Sans (pdf-lib),
+ * images, page breaks, bookmarks (no trailing /Next null), link annotations.
+ *
+ * The desktop app exports via Chromium `printToPDF` (see document-html.ts +
+ * main/pdf-print.ts) for full pagination fidelity.
  */
+
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import fontkit from '@pdf-lib/fontkit';
+import {
+  PDFDocument,
+  PDFName,
+  PDFString,
+  StandardFonts,
+  rgb,
+  type PDFFont,
+  type PDFImage,
+} from 'pdf-lib';
 
 import {
   collectHeadings,
   documentPlainText,
-  resolveOutlineLevel,
   type DocumentModel,
   type Paragraph,
+  type Run,
 } from '@pageforge/model';
 
 export interface PdfExportOptions {
-  /** Include outline bookmarks from Heading styles. */
   bookmarks?: boolean;
-  /** Emit link annotations for hyperlink runs. */
   links?: boolean;
-}
-
-interface LinkAnno {
-  page: number;
-  y: number;
-  text: string;
-  uri: string;
 }
 
 type Line = {
   text: string;
   link?: string;
-  bookmark?: string;
-  level?: number;
   blockIndex?: number;
+  imageBytes?: Uint8Array;
+  imageMime?: string;
+  forceBreak?: boolean;
+  skip?: boolean;
 };
 
-/** Builds a multi-page PDF from the document (text + bookmarks + links + tables). */
-export function documentToPdf(doc: DocumentModel, options: PdfExportOptions = {}): Uint8Array {
-  const withBookmarks = options.bookmarks !== false;
-  const withLinks = options.links !== false;
+function loadFontBytes(): Uint8Array | undefined {
+  const here = dirname(fileURLToPath(import.meta.url));
+  const candidates = [
+    join(here, '../../../../resources/fonts/NotoSans-Regular.ttf'),
+    join(process.cwd(), 'resources/fonts/NotoSans-Regular.ttf'),
+  ];
+  for (const p of candidates) {
+    try {
+      return new Uint8Array(readFileSync(p));
+    } catch {
+      /* next */
+    }
+  }
+  return undefined;
+}
 
-  const pageSetup = doc.sections[0]?.pageSetup;
-  const width = Math.round((pageSetup?.widthTwips ?? 11906) / 20);
-  const height = Math.round((pageSetup?.heightTwips ?? 16838) / 20);
-  const margin = 72;
-  const fontSize = 11;
-  const leading = 14;
-  const maxLines = Math.max(1, Math.floor((height - margin * 2) / leading));
+function runText(run: Run): string {
+  let t = run.text;
+  if (run.tab === true) t = `\t${t}`;
+  if (run.caps === true) t = t.toUpperCase();
+  return t;
+}
 
+function decodeMedia(doc: DocumentModel, mediaId: string): { bytes: Uint8Array; mime: string } | undefined {
+  const item = doc.media.find((m) => m.id === mediaId);
+  if (item === undefined) return undefined;
+  const bin = Uint8Array.from(atob(item.dataBase64), (c) => c.charCodeAt(0));
+  return { bytes: bin, mime: item.contentType };
+}
+
+function buildLines(doc: DocumentModel): Line[] {
   const lines: Line[] = [];
   doc.body.forEach((block, blockIndex) => {
     if (block.type === 'paragraph') {
-      const text = block.runs.map((r) => r.text).join('');
-      const link = block.runs.find((r) => r.link !== undefined)?.link;
-      const level = resolveOutlineLevel(doc, block.styleId);
-      lines.push({
-        text,
-        link,
-        bookmark: block.bookmark,
-        level: level > 0 ? level : undefined,
-        blockIndex,
+      const visibleRuns = block.runs.filter((r) => {
+        if (r.revisionId === undefined) return true;
+        const rev = doc.revisions.find((x) => x.id === r.revisionId);
+        return rev?.kind !== 'delete' && !r.revisionId.startsWith('del');
       });
-      for (const run of block.runs) {
+      const text = visibleRuns.map(runText).join('');
+      const link = visibleRuns.find((r) => r.link !== undefined)?.link;
+      lines.push({ text, link, blockIndex });
+      for (const run of visibleRuns) {
+        if (run.break === 'page') lines.push({ text: '', forceBreak: true, blockIndex });
         if (run.drawing?.type === 'image') {
-          lines.push({ text: `[Image: ${run.drawing.alt ?? run.drawing.mediaId}]`, blockIndex });
-        } else if (run.drawing?.type === 'textBox') {
-          const inner = run.drawing.blocks
-            .filter((b): b is Paragraph => b.type === 'paragraph')
-            .map((p) => p.runs.map((r) => r.text).join(''))
-            .join(' ');
-          lines.push({ text: `[Zone: ${inner}]`, blockIndex });
+          const m = decodeMedia(doc, run.drawing.mediaId);
+          if (m !== undefined) {
+            lines.push({ text: '', imageBytes: m.bytes, imageMime: m.mime, blockIndex });
+          }
         }
       }
-    } else if (block.type === 'pageBreak') {
-      const rem = lines.length % maxLines;
-      if (rem !== 0) {
-        for (let i = rem; i < maxLines; i += 1) lines.push({ text: '' });
-      }
+    } else if (block.type === 'pageBreak' || block.type === 'sectionBreak') {
+      lines.push({ text: '', forceBreak: true, blockIndex });
     } else if (block.type === 'toc') {
       for (const e of block.entries ?? []) {
-        lines.push({ text: `${e.text} …… ${String(e.page ?? '')}`, bookmark: e.bookmark, blockIndex });
+        lines.push({ text: `${e.text} …… ${String(e.page ?? '')}`, blockIndex });
       }
     } else if (block.type === 'table') {
       for (const row of block.rows) {
         const cells = row.cells.map((cell) =>
           cell.blocks
             .filter((b): b is Paragraph => b.type === 'paragraph')
-            .map((p) => p.runs.map((r) => r.text).join(''))
+            .map((p) => p.runs.map(runText).join(''))
             .join(' '),
         );
         lines.push({ text: cells.join(' | '), blockIndex });
       }
     } else if (block.type === 'image') {
-      lines.push({ text: `[Image: ${block.alt ?? block.mediaId}]`, blockIndex });
+      const m = decodeMedia(doc, block.mediaId);
+      if (m !== undefined) {
+        lines.push({ text: '', imageBytes: m.bytes, imageMime: m.mime, blockIndex });
+      } else {
+        lines.push({ text: `[Image: ${block.alt ?? block.mediaId}]`, blockIndex });
+      }
     } else if (block.type === 'equation') {
       lines.push({ text: block.linear, blockIndex });
     } else if (block.type === 'chart') {
-      lines.push({ text: `[Graphique: ${block.title ?? block.chartType}]`, blockIndex });
+      lines.push({ text: `Graphique: ${block.title ?? block.chartType}`, blockIndex });
     } else {
-      const plain = documentPlainText({ ...doc, body: [block] });
-      for (const part of plain.split('\n')) lines.push({ text: part, blockIndex });
+      for (const part of documentPlainText({ ...doc, body: [block] }).split('\n')) {
+        lines.push({ text: part, blockIndex });
+      }
     }
   });
-  if (lines.length === 0) lines.push({ text: '' });
-
-  const pages: Line[][] = [];
-  for (let i = 0; i < lines.length || pages.length === 0; i += maxLines) {
-    pages.push(lines.slice(i, i + maxLines));
-    if (lines.length === 0) break;
-  }
-
-  const linkAnnos: LinkAnno[] = [];
-  if (withLinks) {
-    pages.forEach((pageLines, pageIndex) => {
-      pageLines.forEach((line, lineIndex) => {
-        if (line.link === undefined) return;
-        const y = height - margin - lineIndex * leading;
-        linkAnnos.push({ page: pageIndex, y, text: line.text, uri: line.link });
-      });
-    });
-  }
-
-  const headings = withBookmarks ? collectHeadings(doc, 9) : [];
-
-  const objects: string[] = [];
-  const offsets: number[] = [0];
-
-  const add = (body: string): number => {
-    objects.push(body);
-    return objects.length;
-  };
-
-  const kids: number[] = [];
-  const contentIds: number[] = [];
-  const pageAnnotIds: number[][] = pages.map(() => []);
-
-  for (const pageLines of pages) {
-    const streamLines = [
-      'BT',
-      `/F1 ${String(fontSize)} Tf`,
-      `${String(margin)} ${String(height - margin)} Td`,
-      `${String(leading)} TL`,
-    ];
-    pageLines.forEach((line, index) => {
-      const escaped = line.text
-        .replaceAll('\\', '\\\\')
-        .replaceAll('(', '\\(')
-        .replaceAll(')', '\\)');
-      if (index === 0) streamLines.push(`(${escaped}) Tj`);
-      else streamLines.push(`T* (${escaped}) Tj`);
-    });
-    streamLines.push('ET');
-    const stream = streamLines.join('\n');
-    const contentId = add(
-      `<< /Length ${String(stream.length)} >>\nstream\n${stream}\nendstream`,
-    );
-    contentIds.push(contentId);
-  }
-
-  const fontId = add('<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>');
-
-  for (const anno of linkAnnos) {
-    const uri = anno.uri.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
-    const x2 = margin + Math.min(anno.text.length * fontSize * 0.5, width - margin * 2);
-    const id = add(
-      `<< /Type /Annot /Subtype /Link /Rect [${String(margin)} ${String(anno.y - 2)} ${String(x2)} ${String(anno.y + fontSize)}] ` +
-        `/Border [0 0 0] /A << /S /URI /URI (${uri}) >> >>`,
-    );
-    pageAnnotIds[anno.page]?.push(id);
-  }
-
-  for (let i = 0; i < pages.length; i += 1) {
-    const contentId = contentIds[i];
-    if (contentId === undefined) continue;
-    const annots = pageAnnotIds[i] ?? [];
-    const annotsPart =
-      annots.length > 0
-        ? ` /Annots [${annots.map((id) => `${String(id)} 0 R`).join(' ')}]`
-        : '';
-    const pageId = add(
-      `<< /Type /Page /Parent 0 0 R /MediaBox [0 0 ${String(width)} ${String(height)}] ` +
-        `/Contents ${String(contentId)} 0 R /Resources << /Font << /F1 ${String(fontId)} 0 R >> >>` +
-        `${annotsPart} >>`,
-    );
-    kids.push(pageId);
-  }
-
-  const pagesId = add(
-    `<< /Type /Pages /Kids [${kids.map((id) => `${String(id)} 0 R`).join(' ')}] /Count ${String(kids.length)} >>`,
-  );
-
-  for (let i = 0; i < kids.length; i += 1) {
-    const pageIndex = kids[i];
-    if (pageIndex === undefined) continue;
-    const current = objects[pageIndex - 1];
-    if (current === undefined) continue;
-    objects[pageIndex - 1] = current.replace('/Parent 0 0 R', `/Parent ${String(pagesId)} 0 R`);
-  }
-
-  // Outline — never emit placeholder 0 refs
-  let outlinesId: number | undefined;
-  if (withBookmarks && headings.length > 0 && kids.length > 0) {
-    const itemBodies: string[] = [];
-    for (let i = 0; i < headings.length; i += 1) {
-      const h = headings[i]!;
-      const title = h.text.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
-      const lineIndex = lines.findIndex((l) => l.blockIndex === h.blockIndex);
-      const pageIndex = Math.min(
-        Math.max(0, Math.floor((lineIndex >= 0 ? lineIndex : h.blockIndex) / maxLines)),
-        kids.length - 1,
-      );
-      const pageRef = kids[pageIndex] ?? kids[0]!;
-      itemBodies.push(
-        `<< /Title (${title}) /Parent OUTLINES_REF /Dest [${String(pageRef)} 0 R /XYZ null ${String(height - margin)} null] ` +
-          `/Prev PREV /Next NEXT /Count 0 >>`,
-      );
-    }
-    const firstItemId = objects.length + 1;
-    const outlineItemIds: number[] = [];
-    for (let i = 0; i < itemBodies.length; i += 1) {
-      const prev = i > 0 ? `${String(firstItemId + i - 1)} 0 R` : 'null';
-      const next = i < itemBodies.length - 1 ? `${String(firstItemId + i + 1)} 0 R` : 'null';
-      const body = (itemBodies[i] ?? '')
-        .replace('/Prev PREV', `/Prev ${prev}`)
-        .replace('/Next NEXT', `/Next ${next}`);
-      outlineItemIds.push(add(body));
-    }
-    outlinesId = add(
-      `<< /Type /Outlines /First ${String(outlineItemIds[0])} 0 R /Last ${String(outlineItemIds[outlineItemIds.length - 1])} 0 R /Count ${String(outlineItemIds.length)} >>`,
-    );
-    for (const id of outlineItemIds) {
-      const current = objects[id - 1];
-      if (current === undefined) continue;
-      objects[id - 1] = current.replace('/Parent OUTLINES_REF', `/Parent ${String(outlinesId)} 0 R`);
-    }
-  }
-
-  const catalogParts = [`/Type /Catalog /Pages ${String(pagesId)} 0 R`];
-  if (outlinesId !== undefined) {
-    catalogParts.push(`/Outlines ${String(outlinesId)} 0 R /PageMode /UseOutlines`);
-  }
-  const catalogId = add(`<< ${catalogParts.join(' ')} >>`);
-
-  const encoder = new TextEncoder();
-  const byteLength = (value: string): number => encoder.encode(value).byteLength;
-
-  let pdf = '%PDF-1.4\n';
-  for (let i = 0; i < objects.length; i += 1) {
-    offsets.push(byteLength(pdf));
-    pdf += `${String(i + 1)} 0 obj\n${objects[i] ?? ''}\nendobj\n`;
-  }
-  const xrefOffset = byteLength(pdf);
-  pdf += `xref\n0 ${String(objects.length + 1)}\n`;
-  pdf += '0000000000 65535 f \n';
-  for (let i = 1; i <= objects.length; i += 1) {
-    const off = offsets[i] ?? 0;
-    pdf += `${off.toString().padStart(10, '0')} 00000 n \n`;
-  }
-  pdf += `trailer\n<< /Size ${String(objects.length + 1)} /Root ${String(catalogId)} 0 R >>\n`;
-  pdf += `startxref\n${String(xrefOffset)}\n%%EOF\n`;
-
-  return encoder.encode(pdf);
+  return lines.length > 0 ? lines : [{ text: '' }];
 }
 
-/** Exported for tests — counts heading bookmarks that would be emitted. */
+/** Builds a multi-page PDF from the document (async). */
+export async function documentToPdf(
+  doc: DocumentModel,
+  options: PdfExportOptions = {},
+): Promise<Uint8Array> {
+  const withBookmarks = options.bookmarks !== false;
+  const withLinks = options.links !== false;
+  const pageSetup = doc.sections[0]?.pageSetup;
+  const width = (pageSetup?.widthTwips ?? 11906) / 20;
+  const height = (pageSetup?.heightTwips ?? 16838) / 20;
+  const margin = 72;
+  const fontSize = 11;
+  const leading = 14;
+
+  const pdf = await PDFDocument.create();
+  pdf.registerFontkit(fontkit);
+  const fontBytes = loadFontBytes();
+  let font: PDFFont;
+  if (fontBytes !== undefined) {
+    font = await pdf.embedFont(fontBytes, { subset: true });
+  } else {
+    font = await pdf.embedFont(StandardFonts.Helvetica);
+  }
+
+  const lines = buildLines(doc);
+  const pages = [pdf.addPage([width, height])];
+  let page = pages[0]!;
+  let y = height - margin;
+  const linePageIndex: number[] = [];
+
+  const newPage = (): void => {
+    page = pdf.addPage([width, height]);
+    pages.push(page);
+    y = height - margin;
+  };
+
+  for (const line of lines) {
+    if (line.forceBreak === true) {
+      newPage();
+      linePageIndex.push(pages.length - 1);
+      continue;
+    }
+    if (line.imageBytes !== undefined) {
+      try {
+        let img: PDFImage;
+        if ((line.imageMime ?? '').includes('png') || line.imageBytes[0] === 0x89) {
+          img = await pdf.embedPng(line.imageBytes);
+        } else {
+          img = await pdf.embedJpg(line.imageBytes);
+        }
+        const maxW = width - margin * 2;
+        const scale = Math.min(1, maxW / Math.max(1, img.width));
+        const w = img.width * scale;
+        const h = img.height * scale;
+        if (y - h < margin) newPage();
+        page.drawImage(img, { x: margin, y: y - h, width: w, height: h });
+        y -= h + 8;
+      } catch {
+        if (y - leading < margin) newPage();
+        page.drawText('[image]', {
+          x: margin,
+          y: y - fontSize,
+          size: fontSize,
+          font,
+          color: rgb(0.3, 0.3, 0.3),
+        });
+        y -= leading;
+      }
+      linePageIndex.push(pages.length - 1);
+      continue;
+    }
+
+    if (y - leading < margin) newPage();
+    const text = (line.text.length > 0 ? line.text : ' ').slice(0, 800);
+    const color = line.link !== undefined ? rgb(0.05, 0.27, 0.68) : rgb(0.05, 0.05, 0.05);
+    try {
+      page.drawText(text, {
+        x: margin,
+        y: y - fontSize,
+        size: fontSize,
+        font,
+        color,
+        maxWidth: width - margin * 2,
+      });
+    } catch {
+      page.drawText(Array.from(text).map((ch) => (ch.codePointAt(0)! > 255 ? '?' : ch)).join(''), {
+        x: margin,
+        y: y - fontSize,
+        size: fontSize,
+        font,
+        color,
+      });
+    }
+    if (withLinks && line.link !== undefined) {
+      const tw = Math.min(font.widthOfTextAtSize(text.slice(0, 100), fontSize), width - margin * 2);
+      page.node.addAnnot(
+        pdf.context.register(
+          pdf.context.obj({
+            Type: 'Annot',
+            Subtype: 'Link',
+            Rect: [margin, y - fontSize - 2, margin + tw, y + 2],
+            Border: [0, 0, 0],
+            A: {
+              Type: 'Action',
+              S: 'URI',
+              URI: PDFString.of(line.link),
+            },
+          }),
+        ),
+      );
+    }
+    linePageIndex.push(pages.length - 1);
+    y -= leading;
+  }
+
+  if (withBookmarks) {
+    const headings = collectHeadings(doc, 9);
+    if (headings.length > 0 && pages.length > 0) {
+      const refs = headings.map(() => pdf.context.register(pdf.context.obj({})));
+      const outlinesRef = pdf.context.register(
+        pdf.context.obj({
+          Type: 'Outlines',
+          First: refs[0],
+          Last: refs[refs.length - 1],
+          Count: refs.length,
+        }),
+      );
+      for (let i = 0; i < headings.length; i += 1) {
+        const h = headings[i]!;
+        const li = lines.findIndex((l) => l.blockIndex === h.blockIndex);
+        const pi = Math.min(
+          Math.max(0, li >= 0 ? (linePageIndex[li] ?? 0) : 0),
+          pages.length - 1,
+        );
+        const node: Record<string, unknown> = {
+          Title: pdf.context.obj(h.text),
+          Parent: outlinesRef,
+          Dest: [pages[pi]!.ref, 'XYZ', null, height - margin, null],
+          Count: 0,
+        };
+        if (i > 0) node.Prev = refs[i - 1];
+        if (i < refs.length - 1) node.Next = refs[i + 1];
+        pdf.context.assign(refs[i]!, pdf.context.obj(node));
+      }
+      pdf.catalog.set(PDFName.of('Outlines'), outlinesRef);
+      pdf.catalog.set(PDFName.of('PageMode'), PDFName.of('UseOutlines'));
+    }
+  }
+
+  return await pdf.save({ useObjectStreams: false });
+}
+
 export function pdfBookmarkTitles(doc: DocumentModel): string[] {
   return collectHeadings(doc, 9).map((h) => h.text);
 }
 
-/** Type re-export helper for paragraph guards in consumers. */
 export type { Paragraph };

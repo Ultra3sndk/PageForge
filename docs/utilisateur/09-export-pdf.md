@@ -1,9 +1,10 @@
 # Exporter en PDF
 
-L’export PDF produit un fichier PDF 1.4 avec :
+Dans l’application desktop, l’export PDF utilise le moteur Chromium
+(`printToPDF`) : polices Unicode (accents, CJK selon le système), images,
+vraie pagination (sauts de page et sections), tableaux et liens.
 
-- Texte paginé, **tableaux** (lignes `cellule | cellule`) et placeholders images
-- **Signets** (outlines) issus des titres (`HeadingN` / `TitreN` / outlineLvl)
-- **Liens** cliquables pour les hyperliens du document
+Menu Fichier → Exporter PDF.
 
-Menu Fichier → Exporter PDF (coque desktop).
+Les signets (outlines) suivent les styles Titre / Heading. Le dernier signet
+n’a pas de `/Next` nul.

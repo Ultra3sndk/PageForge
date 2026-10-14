@@ -1,0 +1,28 @@
+#!/usr/bin/osascript -l JavaScript
+// Open two docx files, return "origPages,pfPages", close without saving.
+function run(argv) {
+  var origPath = argv[0];
+  var pfPath = argv[1];
+  var Word = Application('Microsoft Word');
+  Word.includeStandardAdditions = true;
+  Word.activate();
+
+  function pageCount(posixPath) {
+    Word.open({ fileName: posixPath });
+    delay(2);
+    var doc = Word.activeDocument;
+    var pages = doc.computeStatistics({ statistic: 'number of pages' });
+    try {
+      doc.close({ saving: 'no' });
+    } catch (e) {
+      try {
+        Word.documents[0].close({ saving: 'no' });
+      } catch (e2) {}
+    }
+    return pages;
+  }
+
+  var a = pageCount(origPath);
+  var b = pageCount(pfPath);
+  return String(a) + ',' + String(b);
+}
