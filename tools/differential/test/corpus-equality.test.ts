@@ -33,6 +33,7 @@ const EQUALITY_KEYS = [
   'sections',
   'bold',
   'strike',
+  'dstrike',
   'hl',
   'shd',
   'numPr',

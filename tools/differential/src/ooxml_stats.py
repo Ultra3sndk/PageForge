@@ -47,7 +47,8 @@ def stats(path: str) -> dict:
 
     s.update(
         bold=c(r'<w:b/>|<w:b w:val="1"'),
-        strike=c(r"<w:strike"),
+        strike=c(r"<w:strike[\s/>]"),
+        dstrike=c(r"<w:dstrike"),
         hl=c(r"<w:highlight"),
         numPr=c("<w:numPr>"),
         gridSpan=c("gridSpan"),

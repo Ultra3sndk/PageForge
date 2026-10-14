@@ -23,8 +23,12 @@ export interface Run {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
-  /** Strikethrough. */
+  /** Strikethrough (w:strike). */
   strike?: boolean;
+  /** Double strikethrough (w:dstrike). */
+  doubleStrike?: boolean;
+  /** Run shading fill (w:shd @w:fill), hex without `#`. */
+  shading?: string;
   /** All caps (w:caps). */
   caps?: boolean;
   /** Small caps (w:smallCaps). */

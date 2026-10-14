@@ -50,10 +50,17 @@ interface WriteContext {
   hyperlinkRels: Map<string, string>;
   /** media id → package path under word/ (dedup on write). */
   mediaPathById: Map<string, string>;
-  /** media id → relationship id for image blips. */
+  /** media id → relationship id for image blips (document part). */
   mediaRidById: Map<string, string>;
   chartIndex: number;
   doc: DocumentModel;
+  /**
+   * When writing a header/footer part, image relationships go here instead of
+   * document.xml.rels (and a word/_rels/headerN.xml.rels file is written).
+   */
+  partRels?: Array<{ id: string; type: string; target: string; targetMode?: string }>;
+  /** media id → rId within the current partRels (header/footer). */
+  partMediaRidById?: Map<string, string>;
 }
 
 /** Serialises `doc` to OOXML WordprocessingML bytes. */
@@ -499,14 +506,28 @@ function drawingForImage(
     ctx.mediaPathById.set(block.mediaId, mediaPath);
     ctx.entries[`word/${mediaPath}`] = decodeBase64(media.dataBase64);
   }
-  let rid = ctx.mediaRidById.get(block.mediaId);
-  if (rid === undefined) {
-    rid = addRel(
-      ctx,
-      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
-      mediaPath,
-    );
-    ctx.mediaRidById.set(block.mediaId, rid);
+  const imageType =
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image';
+  let rid: string;
+  if (ctx.partRels !== undefined) {
+    const partMap = ctx.partMediaRidById ?? new Map<string, string>();
+    ctx.partMediaRidById = partMap;
+    const existing = partMap.get(block.mediaId);
+    if (existing !== undefined) {
+      rid = existing;
+    } else {
+      rid = `rId${String(ctx.partRels.length + 1)}`;
+      ctx.partRels.push({ id: rid, type: imageType, target: mediaPath });
+      partMap.set(block.mediaId, rid);
+    }
+  } else {
+    const existing = ctx.mediaRidById.get(block.mediaId);
+    if (existing !== undefined) {
+      rid = existing;
+    } else {
+      rid = addRel(ctx, imageType, mediaPath);
+      ctx.mediaRidById.set(block.mediaId, rid);
+    }
   }
   mark(ctx.report, 'preserved', 'images');
   return imageDrawingXml(block, rid);
@@ -608,6 +629,8 @@ function runFormatKey(run: Run): string {
     run.italic === true ? 'i' : '',
     run.underline === true ? 'u' : '',
     run.strike === true ? 's' : '',
+    run.doubleStrike === true ? 'ds' : '',
+    run.shading ?? '',
     run.caps === true ? 'c' : '',
     run.smallCaps === true ? 'sc' : '',
     run.vertAlign ?? '',
@@ -978,6 +1001,7 @@ function rPrXmlFromRun(run: Run): string {
   if (run.underline === true) rPr.push('<w:u w:val="single"/>');
   const inDel = run.revisionId !== undefined && run.revisionId.startsWith('del');
   if (run.strike === true && !inDel) rPr.push('<w:strike/>');
+  if (run.doubleStrike === true && !inDel) rPr.push('<w:dstrike/>');
   if (run.caps === true) rPr.push('<w:caps/>');
   if (run.smallCaps === true) rPr.push('<w:smallCaps/>');
   if (run.vertAlign === 'superscript') {
@@ -990,6 +1014,11 @@ function rPrXmlFromRun(run: Run): string {
   }
   if (run.highlight !== undefined) {
     rPr.push(`<w:highlight w:val="${escapeXml(run.highlight)}"/>`);
+  }
+  if (run.shading !== undefined) {
+    rPr.push(
+      `<w:shd w:val="clear" w:color="auto" w:fill="${escapeXml(run.shading)}"/>`,
+    );
   }
   if (run.font !== undefined) {
     rPr.push(
@@ -1070,7 +1099,16 @@ function writeHeaderFooterPart(
   else ctx.footerIndex += 1;
   const index = kind === 'header' ? ctx.headerIndex : ctx.footerIndex;
   const path = `${kind}${String(index)}.xml`;
+  const savedPartRels = ctx.partRels;
+  const savedPartMedia = ctx.partMediaRidById;
+  ctx.partRels = [];
+  ctx.partMediaRidById = new Map();
   const inner = hf.blocks.map((b) => blockXml(b, ctx, doc)).join('') || '<w:p/>';
+  if (ctx.partRels.length > 0) {
+    writeText(ctx.entries, `word/_rels/${path}.rels`, relsXml(ctx.partRels));
+  }
+  ctx.partRels = savedPartRels;
+  ctx.partMediaRidById = savedPartMedia;
   const root = kind === 'header' ? 'hdr' : 'ftr';
   const xml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +

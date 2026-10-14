@@ -315,6 +315,15 @@ function loadHeaderFooter(rid: string, ctx: ReadCtx): HeaderFooter | undefined {
   const path = `word/${target.replace(/^\.\//, '')}`;
   const xml = readText(ctx.entries, path);
   if (xml === undefined) return undefined;
+  // Header/footer images live in word/_rels/headerN.xml.rels, not document.xml.rels.
+  const baseName = path.replace(/^word\//, '');
+  const partRels = parseRels(readText(ctx.entries, `word/_rels/${baseName}.rels`));
+  const savedRels = ctx.rels;
+  if (partRels.size > 0) {
+    const merged = new Map(savedRels);
+    for (const [id, t] of partRels) merged.set(id, t);
+    ctx.rels = merged;
+  }
   try {
     const dom = parseXml(xml);
     const root = first(dom, 'hdr') ?? first(dom, 'ftr');
@@ -332,6 +341,8 @@ function loadHeaderFooter(rid: string, ctx: ReadCtx): HeaderFooter | undefined {
     };
   } catch {
     return { blocks: [{ type: 'paragraph', runs: [{ text: '' }] }] };
+  } finally {
+    ctx.rels = savedRels;
   }
 }
 
@@ -1026,8 +1037,8 @@ function parseRunFormatting(
   const italic = onOff(child(rPr, 'i'));
   const underline = child(rPr, 'u') !== undefined && attr(child(rPr, 'u'), 'val') !== 'none';
   const inDel = revisionId !== undefined && revisionId.startsWith('del');
-  const strike =
-    !inDel && (onOff(child(rPr, 'strike')) || onOff(child(rPr, 'dstrike')));
+  const strike = !inDel && onOff(child(rPr, 'strike'));
+  const doubleStrike = !inDel && onOff(child(rPr, 'dstrike'));
   const caps = onOff(child(rPr, 'caps'));
   const smallCaps = onOff(child(rPr, 'smallCaps'));
   const vertVal = attr(child(rPr, 'vertAlign'), 'val');
@@ -1037,6 +1048,7 @@ function parseRunFormatting(
   const rPrChangeXml =
     rPrChange !== undefined ? serializeXml(rPrChange) : undefined;
   const highlight = attr(child(rPr, 'highlight'), 'val');
+  const shdFill = attr(child(rPr, 'shd'), 'fill');
   const font = attr(child(rPr, 'rFonts'), 'ascii') ?? attr(child(rPr, 'rFonts'), 'hAnsi');
   const sz = numAttr(child(rPr, 'sz'), 'val');
   const color = attr(child(rPr, 'color'), 'val');
@@ -1046,6 +1058,9 @@ function parseRunFormatting(
     italic: italic || undefined,
     underline: underline || undefined,
     strike: strike || undefined,
+    doubleStrike: doubleStrike || undefined,
+    shading:
+      shdFill !== undefined && shdFill !== 'auto' ? shdFill.replace(/^#/, '') : undefined,
     caps: caps || undefined,
     smallCaps: smallCaps || undefined,
     vertAlign,
