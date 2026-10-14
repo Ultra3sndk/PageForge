@@ -4,6 +4,7 @@
 
 import {
   defaultImageGeometry,
+  type ChartBlock,
   type DrawingGeometry,
   type ImageBlock,
   type Paragraph,
@@ -100,6 +101,39 @@ function anchorOrInline(
     `<wp:simplePos x="0" y="0"/>${positionH(geo)}${positionV(geo)}${extent(geo)}` +
     `<wp:effectExtent l="0" t="0" r="0" b="0"/>${wrapElement(geo.wrap, geo.distEmu)}` +
     `${docPr(geo, id)}<wp:cNvGraphicFramePr/>${graphic}</wp:anchor>`
+  );
+}
+
+/** DrawingML host for an embedded chart (c:chart relationship). */
+export function chartDrawingXml(block: ChartBlock, chartRid: string): string {
+  const geo = defaultImageGeometry(480, 320);
+  const id = nextId();
+  const title = escapeXml(block.title ?? block.chartType);
+  const graphic =
+    `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
+    `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/chart">` +
+    `<c:chart xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+    `r:id="${escapeXml(chartRid)}"/></a:graphicData></a:graphic>`;
+  return (
+    `<w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+    `xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart">` +
+    `${anchorOrInline({ ...geo, name: title }, id, graphic)}</w:drawing>`
+  );
+}
+
+/** Minimal chart part when none was imported. */
+export function minimalChartPartXml(title?: string): string {
+  const t = escapeXml(title ?? 'Chart');
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ` +
+    `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>` +
+    `<a:p><a:r><a:t>${t}</a:t></a:r></a:p></c:rich></c:tx></c:title>` +
+    `<c:plotArea><c:layout/></c:plotArea></c:chart></c:chartSpace>`
   );
 }
 

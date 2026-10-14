@@ -6,7 +6,10 @@ import {
   DEFAULT_PAGE_SETUP,
   type Align,
   type Block,
+  type ChartBlock,
   type DocumentModel,
+  type FieldCode,
+  type FormFieldBlock,
   type HeaderFooter,
   type Paragraph,
   type Run,
@@ -16,8 +19,12 @@ import {
 } from '@pageforge/model';
 
 import { decodeBase64 } from './base64.js';
+import { linearToOmml } from '@pageforge/model';
+
 import {
+  chartDrawingXml,
   imageDrawingXml,
+  minimalChartPartXml,
   resetDrawingIds,
   shapeDrawingXml,
   textBoxDrawingXml,
@@ -41,6 +48,11 @@ interface WriteContext {
   contentTypes: string[];
   bookmarkId: number;
   hyperlinkRels: Map<string, string>;
+  /** media id → package path under word/ (dedup on write). */
+  mediaPathById: Map<string, string>;
+  /** media id → relationship id for image blips. */
+  mediaRidById: Map<string, string>;
+  chartIndex: number;
   doc: DocumentModel;
 }
 
@@ -71,6 +83,9 @@ export function writeDocument(doc: DocumentModel): WriteResult {
     ],
     bookmarkId: 1,
     hyperlinkRels: new Map(),
+    mediaPathById: new Map(),
+    mediaRidById: new Map(),
+    chartIndex: 0,
     doc,
   };
 
@@ -80,8 +95,13 @@ export function writeDocument(doc: DocumentModel): WriteResult {
     mediaExt.add(ext);
   }
 
-  if (doc.numberingInstances !== undefined && doc.numberingInstances.length > 0) {
-    writeText(entries, 'word/numbering.xml', numberingXml(doc));
+  const opaqueByPath = new Map((doc.opaqueParts ?? []).map((p) => [p.path, p]));
+
+  const hasOpaqueNumbering = opaqueByPath.has('word/numbering.xml');
+  if (hasOpaqueNumbering || (doc.numberingInstances !== undefined && doc.numberingInstances.length > 0)) {
+    if (!hasOpaqueNumbering) {
+      writeText(entries, 'word/numbering.xml', numberingXml(doc));
+    }
     ctx.contentTypes.push(
       `<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>`,
     );
@@ -94,7 +114,9 @@ export function writeDocument(doc: DocumentModel): WriteResult {
   }
 
   writeText(entries, 'word/document.xml', documentXml(doc, ctx));
-  writeText(entries, 'word/styles.xml', stylesXml(doc));
+  if (!opaqueByPath.has('word/styles.xml')) {
+    writeText(entries, 'word/styles.xml', stylesXml(doc));
+  }
   writeText(entries, 'docProps/core.xml', coreXml(doc));
   writeText(entries, 'docProps/app.xml', appXml());
 
@@ -135,11 +157,51 @@ export function writeDocument(doc: DocumentModel): WriteResult {
     mark(report, 'preserved', 'comments');
   }
 
-  // Opaque parts (charts, themes…)
+  // Opaque parts (charts, themes, original styles/numbering/settings…)
   for (const part of doc.opaqueParts ?? []) {
     entries[part.path] = decodeBase64(part.dataBase64);
     if (part.path.startsWith('word/charts/')) {
       mark(report, 'preserved', 'embeddedObjects');
+    }
+    if (part.path === 'word/settings.xml') {
+      ctx.contentTypes.push(
+        `<Override PartName="/word/settings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.settings+xml"/>`,
+      );
+      addRel(
+        ctx,
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/settings',
+        'settings.xml',
+      );
+    }
+    if (part.path === 'word/fontTable.xml') {
+      ctx.contentTypes.push(
+        `<Override PartName="/word/fontTable.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.fontTable+xml"/>`,
+      );
+      addRel(
+        ctx,
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/fontTable',
+        'fontTable.xml',
+      );
+    }
+    if (part.path === 'word/webSettings.xml') {
+      ctx.contentTypes.push(
+        `<Override PartName="/word/webSettings.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.webSettings+xml"/>`,
+      );
+      addRel(
+        ctx,
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/webSettings',
+        'webSettings.xml',
+      );
+    }
+    if (part.path === 'word/theme/theme1.xml') {
+      ctx.contentTypes.push(
+        `<Override PartName="/word/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>`,
+      );
+      addRel(
+        ctx,
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/theme',
+        'theme/theme1.xml',
+      );
     }
   }
 
@@ -194,9 +256,13 @@ function documentXml(doc: DocumentModel, ctx: WriteContext): string {
     if (block.type === 'sectionBreak') {
       const section = doc.sections[block.sectionIndex] ?? doc.sections[sectionCursor];
       if (section !== undefined) {
-        bodyParts.push(
-          `<w:p><w:pPr>${sectPrXml(section, ctx, doc)}</w:pPr></w:p>`,
-        );
+        const sect = sectPrXml(section, ctx, doc);
+        const prev = bodyParts.length > 0 ? bodyParts[bodyParts.length - 1] : undefined;
+        if (prev !== undefined && prev.startsWith('<w:p>') && prev.endsWith('</w:p>')) {
+          bodyParts[bodyParts.length - 1] = mergeSectPrIntoParagraph(prev, sect);
+        } else {
+          bodyParts.push(`<w:p><w:pPr>${sect}</w:pPr></w:p>`);
+        }
         sectionCursor = block.sectionIndex + 1;
       }
       continue;
@@ -218,6 +284,7 @@ function documentXml(doc: DocumentModel, ctx: WriteContext): string {
     `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
     `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" ` +
     `xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" ` +
+    `xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006" ` +
     `xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">` +
     `<w:body>${bodyParts.join('')}</w:body></w:document>`
   );
@@ -240,7 +307,9 @@ function blockXml(block: Block, ctx: WriteContext, doc: DocumentModel): string {
         block.field?.result ??
         block.entries?.map((e) => `${e.text}\t${String(e.page ?? '')}`).join('\n') ??
         '[Table of contents]';
-      return fieldParagraph(`TOC \\o "1-${String(block.maxLevel ?? 3)}" \\h \\z \\u`, result);
+      const tocField: FieldCode =
+        block.field ?? { instruction: `TOC \\o "1-${String(block.maxLevel ?? 3)}" \\h \\z \\u` };
+      return fieldParagraph(tocField, result);
     }
     case 'index': {
       mark(ctx.report, 'preserved', 'fields');
@@ -248,11 +317,14 @@ function blockXml(block: Block, ctx: WriteContext, doc: DocumentModel): string {
         block.field?.result ??
         block.entries?.map((e) => `${e.term}\t${String(e.page ?? '')}`).join('\n') ??
         '[Index]';
-      return fieldParagraph('INDEX \\c "2"', result);
+      const indexField: FieldCode = block.field ?? { instruction: 'INDEX \\c "2"' };
+      return fieldParagraph(indexField, result);
     }
     case 'crossRef': {
       mark(ctx.report, 'preserved', 'fields');
-      return fieldParagraph(`REF ${block.target} \\h`, block.result ?? block.target);
+      const field: FieldCode =
+        block.field ?? { instruction: `REF ${block.target} \\h` };
+      return fieldParagraph(field, block.result ?? block.target);
     }
     case 'formField': {
       mark(ctx.report, 'preserved', 'fields');
@@ -260,18 +332,15 @@ function blockXml(block: Block, ctx: WriteContext, doc: DocumentModel): string {
     }
     case 'equation': {
       mark(ctx.report, 'preserved', 'fields');
-      if (block.omml !== undefined && block.omml.includes('oMath')) {
-        return `<w:p>${block.omml}</w:p>`;
-      }
-      return `<w:p><w:r><w:t>${escapeXml(block.linear)}</w:t></w:r></w:p>`;
+      const omml =
+        block.omml !== undefined && block.omml.includes('oMath')
+          ? block.omml
+          : linearToOmml(block.linear);
+      return `<w:p>${omml}</w:p>`;
     }
     case 'chart': {
       mark(ctx.report, 'preserved', 'embeddedObjects');
-      if (block.chartPartBase64 !== undefined && block.chartPartPath !== undefined) {
-        ctx.entries[block.chartPartPath] = decodeBase64(block.chartPartBase64);
-      }
-      // Fallback textual representation when no DrawingML chart host is available
-      return `<w:p><w:r><w:t>${escapeXml(`[CHART:${block.title ?? block.chartType}]`)}</w:t></w:r></w:p>`;
+      return chartParagraph(block, ctx);
     }
     case 'image':
       return imageParagraph(block, ctx, doc);
@@ -286,39 +355,120 @@ function blockXml(block: Block, ctx: WriteContext, doc: DocumentModel): string {
   }
 }
 
-function formFieldXml(block: Extract<Block, { type: 'formField' }>): string {
-  if (block.kind === 'checkbox') {
-    const checked = block.value === true ? '<w:checked w:val="1"/>' : '<w:checked w:val="0"/>';
+function formFieldRunsXml(field: FormFieldBlock): string {
+  if (field.kind === 'checkbox') {
+    const checked = field.value === true ? '<w:checked w:val="1"/>' : '<w:checked w:val="0"/>';
     return (
-      `<w:p><w:r><w:fldChar w:fldCharType="begin">` +
-      `<w:ffData><w:name w:val="${escapeXml(block.name)}"/><w:enabled/><w:calcOnExit w:val="0"/>` +
+      `<w:r><w:fldChar w:fldCharType="begin">` +
+      `<w:ffData><w:name w:val="${escapeXml(field.name)}"/><w:enabled/><w:calcOnExit w:val="0"/>` +
       `<w:checkBox>${checked}<w:sizeAuto/></w:checkBox></w:ffData></w:fldChar></w:r>` +
       `<w:r><w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r>` +
-      `<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+      `<w:r><w:fldChar w:fldCharType="end"/></w:r>`
     );
   }
-  const val = String(block.value ?? '');
+  const val = String(field.value ?? '');
+  const instr = field.kind === 'dropdown' ? 'FORMDROPDOWN' : 'FORMTEXT';
   return (
-    `<w:p>` +
     `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
-    `<w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r>` +
+    `<w:r><w:instrText xml:space="preserve"> ${instr} </w:instrText></w:r>` +
     `<w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
     `<w:r><w:t>${escapeXml(val)}</w:t></w:r>` +
-    `<w:r><w:fldChar w:fldCharType="end"/></w:r>` +
+    `<w:r><w:fldChar w:fldCharType="end"/></w:r>`
+  );
+}
+
+function formFieldXml(block: Extract<Block, { type: 'formField' }>): string {
+  return `<w:p>${formFieldRunsXml(block)}</w:p>`;
+}
+
+function ensureChartPart(block: ChartBlock, ctx: WriteContext): string {
+  ctx.chartIndex += 1;
+  const partPath =
+    block.chartPartPath !== undefined && block.chartPartPath.startsWith('word/')
+      ? block.chartPartPath
+      : `word/charts/chart${String(ctx.chartIndex)}.xml`;
+  if (ctx.entries[partPath] === undefined) {
+    if (block.chartPartBase64 !== undefined) {
+      ctx.entries[partPath] = decodeBase64(block.chartPartBase64);
+    } else {
+      ctx.entries[partPath] = new TextEncoder().encode(minimalChartPartXml(block.title));
+    }
+  }
+  const relTarget = partPath.replace(/^word\//, '');
+  if (!ctx.contentTypes.some((c) => c.includes(partPath))) {
+    ctx.contentTypes.push(
+      `<Override PartName="/${partPath}" ContentType="application/vnd.openxmlformats-officedocument.drawingml.chart+xml"/>`,
+    );
+  }
+  return addRel(
+    ctx,
+    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/chart',
+    relTarget,
+  );
+}
+
+function chartRunInner(block: ChartBlock, ctx: WriteContext): string {
+  const chartRid = ensureChartPart(block, ctx);
+  return `<w:r>${chartDrawingXml(block, chartRid)}</w:r>`;
+}
+
+function chartParagraph(block: ChartBlock, ctx: WriteContext): string {
+  return `<w:p>${chartRunInner(block, ctx)}</w:p>`;
+}
+
+function fieldResultContentXml(result: string): string {
+  const parts = result.split('\t');
+  if (parts.length <= 1) {
+    const space =
+      result.startsWith(' ') || result.endsWith(' ') ? ' xml:space="preserve"' : '';
+    return `<w:t${space}>${escapeXml(result)}</w:t>`;
+  }
+  const nodes: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    if (i > 0) nodes.push('<w:tab/>');
+    const chunk = parts[i] ?? '';
+    if (chunk.length === 0) continue;
+    const space = chunk.startsWith(' ') || chunk.endsWith(' ') ? ' xml:space="preserve"' : '';
+    nodes.push(`<w:t${space}>${escapeXml(chunk)}</w:t>`);
+  }
+  return nodes.join('');
+}
+
+function fieldOpenXml(field: FieldCode, rPr: string): string {
+  if (field.prefixXml !== undefined && field.prefixXml.length > 0) {
+    return field.prefixXml;
+  }
+  return (
+    `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
+    `<w:r>${rPr}<w:instrText xml:space="preserve"> ${escapeXml(field.instruction)} </w:instrText></w:r>` +
+    `<w:r><w:fldChar w:fldCharType="separate"/></w:r>`
+  );
+}
+
+function fieldEndXml(field: FieldCode): string {
+  if (field.suffixXml !== undefined && field.suffixXml.length > 0) {
+    return field.suffixXml;
+  }
+  return `<w:r><w:fldChar w:fldCharType="end"/></w:r>`;
+}
+
+function fieldParagraph(fieldOrInstr: FieldCode | string, result: string): string {
+  const field: FieldCode =
+    typeof fieldOrInstr === 'string' ? { instruction: fieldOrInstr } : fieldOrInstr;
+  return (
+    `<w:p>` +
+    fieldOpenXml(field, '') +
+    `<w:r>${fieldResultContentXml(result)}</w:r>` +
+    fieldEndXml(field) +
     `</w:p>`
   );
 }
 
-function fieldParagraph(instruction: string, result: string): string {
-  return (
-    `<w:p>` +
-    `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
-    `<w:r><w:instrText xml:space="preserve"> ${escapeXml(instruction)} </w:instrText></w:r>` +
-    `<w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
-    `<w:r><w:t>${escapeXml(result)}</w:t></w:r>` +
-    `<w:r><w:fldChar w:fldCharType="end"/></w:r>` +
-    `</w:p>`
-  );
+function mergeSectPrIntoParagraph(paragraphXmlStr: string, sectPrInner: string): string {
+  if (paragraphXmlStr.includes('<w:pPr>')) {
+    return paragraphXmlStr.replace('<w:pPr>', `<w:pPr>${sectPrInner}`);
+  }
+  return paragraphXmlStr.replace('<w:p>', `<w:p><w:pPr>${sectPrInner}</w:pPr>`);
 }
 
 function imageParagraph(
@@ -339,15 +489,23 @@ function drawingForImage(
     mark(ctx.report, 'degraded', 'images');
     return `<w:t>${escapeXml(`[image:${block.alt ?? block.mediaId}]`)}</w:t>`;
   }
-  ctx.mediaIndex += 1;
   const ext = media.extension ?? extensionFor(media.contentType);
-  const mediaPath = `media/image${String(ctx.mediaIndex)}.${ext}`;
-  ctx.entries[`word/${mediaPath}`] = decodeBase64(media.dataBase64);
-  const rid = addRel(
-    ctx,
-    'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
-    mediaPath,
-  );
+  let mediaPath = ctx.mediaPathById.get(block.mediaId);
+  if (mediaPath === undefined) {
+    ctx.mediaIndex += 1;
+    mediaPath = `media/image${String(ctx.mediaIndex)}.${ext}`;
+    ctx.mediaPathById.set(block.mediaId, mediaPath);
+    ctx.entries[`word/${mediaPath}`] = decodeBase64(media.dataBase64);
+  }
+  let rid = ctx.mediaRidById.get(block.mediaId);
+  if (rid === undefined) {
+    rid = addRel(
+      ctx,
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/image',
+      mediaPath,
+    );
+    ctx.mediaRidById.set(block.mediaId, rid);
+  }
   mark(ctx.report, 'preserved', 'images');
   return imageDrawingXml(block, rid);
 }
@@ -392,22 +550,284 @@ function paragraphXml(p: Paragraph, ctx: WriteContext, doc: DocumentModel): stri
     if (p.spacing.lineRule !== undefined) attrs.push(`w:lineRule="${p.spacing.lineRule}"`);
     if (attrs.length > 0) pPr.push(`<w:spacing ${attrs.join(' ')}/>`);
   }
+  if (p.pPrRPrXml !== undefined) {
+    pPr.push(p.pPrRPrXml);
+  } else if (p.paragraphMarkRevision?.rawXml !== undefined) {
+    pPr.push(p.paragraphMarkRevision.rawXml);
+    mark(ctx.report, 'preserved', 'trackedChanges');
+  }
+  if (p.pPrChangeXml !== undefined) {
+    pPr.push(
+      p.pPrChangeXml.startsWith('<w:pPrChange')
+        ? p.pPrChangeXml
+        : `<w:pPrChange>${p.pPrChangeXml}</w:pPrChange>`,
+    );
+  }
+  if (p.sectionEndIndex !== undefined) {
+    const section = doc.sections[p.sectionEndIndex];
+    if (section !== undefined) {
+      pPr.push(sectPrXml(section, ctx, doc));
+    }
+  }
   const pPrXml = pPr.length > 0 ? `<w:pPr>${pPr.join('')}</w:pPr>` : '';
 
-  let bookmarkStart = '';
-  let bookmarkEnd = '';
-  if (p.bookmark !== undefined) {
-    const id = String(ctx.bookmarkId);
-    ctx.bookmarkId += 1;
-    bookmarkStart = `<w:bookmarkStart w:id="${id}" w:name="${escapeXml(p.bookmark)}"/>`;
-    bookmarkEnd = `<w:bookmarkEnd w:id="${id}"/>`;
+  if (p.bodyXml !== undefined) {
+    mark(ctx.report, 'preserved', 'fields');
+    let pPrOut = pPrXml;
+    if (p.pPrRawXml !== undefined) {
+      pPrOut = p.pPrRawXml;
+      if (p.sectionEndIndex !== undefined && !pPrOut.includes('<w:sectPr')) {
+        const section = doc.sections[p.sectionEndIndex];
+        if (section !== undefined) {
+          pPrOut = pPrOut.replace('</w:pPr>', `${sectPrXml(section, ctx, doc)}</w:pPr>`);
+        }
+      }
+    }
+    return `<w:p>${pPrOut}${p.bodyXml}</w:p>`;
   }
 
-  const runs = p.runs.map((run) => runXml(run, ctx, doc)).join('');
-  return `<w:p>${pPrXml}${bookmarkStart}${runs}${bookmarkEnd}</w:p>`;
+  const runs = paragraphRunsXml(p.runs, ctx, doc);
+  const formField =
+    p.formField !== undefined && p.runs.length > 0 ? formFieldRunsXml(p.formField) : '';
+  return `<w:p>${pPrXml}${formField}${runs}</w:p>`;
+}
+
+function isFieldResultContinuation(r: Run | undefined): boolean {
+  if (r === undefined) return false;
+  if (r.field !== undefined) return false;
+  if (r.bookmarkStart !== undefined || r.bookmarkEnd !== undefined) return false;
+  if (r.commentRef !== undefined) return false;
+  return true;
+}
+
+/** Field + revision + plain runs — no hyperlink grouping (used inside w:hyperlink). */
+function runsXmlInner(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < runs.length) {
+    const fieldRun = runs[i];
+    if (fieldRun?.field !== undefined) {
+      const field = fieldRun.field;
+      const rPr = rPrXmlFromRun(fieldRun);
+      parts.push(fieldOpenXml(field, rPr));
+      parts.push(runXml({ ...fieldRun, field: undefined }, ctx, doc));
+      i++;
+      while (i < runs.length && isFieldResultContinuation(runs[i])) {
+        const r = runs[i];
+        if (r !== undefined) parts.push(runXml(r, ctx, doc));
+        i++;
+      }
+      parts.push(fieldEndXml(field));
+      mark(ctx.report, 'preserved', 'fields');
+      continue;
+    }
+    const revisionId = runs[i]?.revisionId;
+    if (revisionId !== undefined) {
+      const group: Run[] = [];
+      while (i < runs.length && runs[i]?.revisionId === revisionId) {
+        const r = runs[i];
+        if (r !== undefined) group.push(r);
+        i++;
+      }
+      parts.push(revisionRunsXml(revisionId, group, ctx, doc));
+      continue;
+    }
+    const r = runs[i];
+    if (r !== undefined) parts.push(runXml(r, ctx, doc));
+    i++;
+  }
+  return parts.join('');
+}
+
+function paragraphRunsXml(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < runs.length) {
+    const fieldRun = runs[i];
+    if (fieldRun?.field !== undefined) {
+      const field = fieldRun.field;
+      const rPr = rPrXmlFromRun(fieldRun);
+      parts.push(fieldOpenXml(field, rPr));
+      parts.push(runXml({ ...fieldRun, field: undefined }, ctx, doc));
+      i++;
+      while (i < runs.length && isFieldResultContinuation(runs[i])) {
+        const link = runs[i]?.link;
+        if (link !== undefined) {
+          const group: Run[] = [];
+          while (
+            i < runs.length &&
+            isFieldResultContinuation(runs[i]) &&
+            runs[i]?.link === link
+          ) {
+            const r = runs[i];
+            if (r !== undefined) group.push(r);
+            i++;
+          }
+          parts.push(hyperlinkRunsXml(link, group, ctx, doc));
+        } else {
+          const r = runs[i];
+          if (r !== undefined) parts.push(runXml(r, ctx, doc));
+          i++;
+        }
+      }
+      parts.push(fieldEndXml(field));
+      mark(ctx.report, 'preserved', 'fields');
+      continue;
+    }
+    const revisionId = runs[i]?.revisionId;
+    if (revisionId !== undefined) {
+      const group: Run[] = [];
+      while (i < runs.length && runs[i]?.revisionId === revisionId) {
+        const r = runs[i];
+        if (r !== undefined) group.push(r);
+        i++;
+      }
+      parts.push(revisionRunsXml(revisionId, group, ctx, doc));
+      continue;
+    }
+    const link = runs[i]?.link;
+    if (link !== undefined) {
+      const group: Run[] = [];
+      while (i < runs.length && runs[i]?.link === link) {
+        const r = runs[i];
+        if (r !== undefined) group.push(r);
+        i++;
+      }
+      parts.push(hyperlinkRunsXml(link, group, ctx, doc));
+    } else {
+      const r = runs[i];
+      if (r !== undefined) parts.push(runXml(r, ctx, doc));
+      i++;
+    }
+  }
+  return parts.join('');
+}
+
+function inlineRunsXml(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < runs.length) {
+    const revisionId = runs[i]?.revisionId;
+    if (revisionId !== undefined) {
+      const group: Run[] = [];
+      while (i < runs.length && runs[i]?.revisionId === revisionId) {
+        const r = runs[i];
+        if (r !== undefined) group.push(r);
+        i++;
+      }
+      parts.push(revisionRunsXml(revisionId, group, ctx, doc));
+      continue;
+    }
+    const link = runs[i]?.link;
+    if (link !== undefined) {
+      const group: Run[] = [];
+      while (i < runs.length && runs[i]?.link === link) {
+        const r = runs[i];
+        if (r !== undefined) group.push(r);
+        i++;
+      }
+      parts.push(hyperlinkRunsXml(link, group, ctx, doc));
+    } else {
+      const r = runs[i];
+      if (r !== undefined) parts.push(runXml(r, ctx, doc));
+      i++;
+    }
+  }
+  return parts.join('');
+}
+
+function runsWithRevisionGroups(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
+  const parts: string[] = [];
+  let i = 0;
+  while (i < runs.length) {
+    const revisionId = runs[i]?.revisionId;
+    if (revisionId !== undefined) {
+      const group: Run[] = [];
+      while (i < runs.length && runs[i]?.revisionId === revisionId) {
+        const r = runs[i];
+        if (r !== undefined) group.push({ ...r, link: undefined });
+        i++;
+      }
+      parts.push(revisionRunsXml(revisionId, group, ctx, doc));
+    } else {
+      const r = runs[i];
+      if (r !== undefined) parts.push(runXml({ ...r, link: undefined }, ctx, doc));
+      i++;
+    }
+  }
+  return parts.join('');
+}
+
+function revisionRunsXml(
+  revisionId: string,
+  runs: Run[],
+  ctx: WriteContext,
+  doc: DocumentModel,
+): string {
+  const inner = runsXmlInner(
+    runs.map((r) => ({ ...r, revisionId: undefined })),
+    ctx,
+    doc,
+  );
+  const rev = doc.revisions.find((r) => r.id === revisionId);
+  const author = escapeXml(rev?.author ?? 'PageForge');
+  const date = escapeXml(rev?.dateIso ?? new Date().toISOString());
+  const id = escapeXml(revisionId.replace(/\D/g, '') || '1');
+  mark(ctx.report, 'preserved', 'trackedChanges');
+  if (revisionId.startsWith('del') || rev?.kind === 'delete') {
+    return `<w:del w:id="${id}" w:author="${author}" w:date="${date}">${inner}</w:del>`;
+  }
+  return `<w:ins w:id="${id}" w:author="${author}" w:date="${date}">${inner}</w:ins>`;
+}
+
+function hyperlinkRunsXml(
+  link: string,
+  runs: Run[],
+  ctx: WriteContext,
+  doc: DocumentModel,
+): string {
+  const inner = runsXmlInner(
+    runs.map((r) => ({ ...r, link: undefined })),
+    ctx,
+    doc,
+  );
+  mark(ctx.report, 'preserved', 'hyperlinks');
+  if (link.startsWith('#')) {
+    return `<w:hyperlink w:anchor="${escapeXml(link.slice(1))}">${inner}</w:hyperlink>`;
+  }
+  let rid = ctx.hyperlinkRels.get(link);
+  if (rid === undefined) {
+    rid = addRel(
+      ctx,
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+      link,
+      'External',
+    );
+    ctx.hyperlinkRels.set(link, rid);
+  }
+  return `<w:hyperlink r:id="${rid}">${inner}</w:hyperlink>`;
 }
 
 function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
+  const bookmarkBits: string[] = [];
+  if (run.bookmarkStart !== undefined) {
+    for (const name of run.bookmarkStart) {
+      const id = String(ctx.bookmarkId);
+      ctx.bookmarkId += 1;
+      bookmarkBits.push(`<w:bookmarkStart w:id="${id}" w:name="${escapeXml(name)}"/>`);
+    }
+  }
+  if (run.bookmarkEnd !== undefined) {
+    for (const _name of run.bookmarkEnd) {
+      const id = String(ctx.bookmarkId);
+      ctx.bookmarkId += 1;
+      bookmarkBits.push(`<w:bookmarkEnd w:id="${id}"/>`);
+    }
+  }
+  if (bookmarkBits.length > 0 && run.text === '' && run.drawing === undefined && run.field === undefined) {
+    return bookmarkBits.join('');
+  }
+
   if (run.commentRef !== undefined) {
     const id = run.commentRef.id.replace(/\D/g, '') || '0';
     if (run.commentRef.edge === 'start') {
@@ -425,6 +845,10 @@ function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
   if (run.rawXml !== undefined && run.rawXml.includes('fldSimple')) {
     return run.rawXml;
   }
+  if (run.rawXml !== undefined && run.rawXml.includes('AlternateContent')) {
+    mark(ctx.report, 'preserved', 'images');
+    return `<w:r>${run.rawXml}</w:r>`;
+  }
 
   if (run.drawing !== undefined) {
     const d = run.drawing;
@@ -438,19 +862,23 @@ function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
       const inner = d.blocks.map((b) => blockXml(b, ctx, doc)).join('') || '<w:p/>';
       return `<w:r>${textBoxDrawingXml(d, inner)}</w:r>`;
     }
+    if (d.type === 'chart') {
+      mark(ctx.report, 'preserved', 'embeddedObjects');
+      return chartRunInner(d, ctx);
+    }
   }
 
   const rPrXml = rPrXmlFromRun(run);
 
   if (run.field !== undefined) {
     if (run.field.instruction === 'OMATH' && run.rawXml !== undefined) return run.rawXml;
-    return (
-      `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
-      `<w:r>${rPrXml}<w:instrText xml:space="preserve"> ${escapeXml(run.field.instruction)} </w:instrText></w:r>` +
-      `<w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
-      `<w:r>${rPrXml}<w:t>${escapeXml(run.field.result ?? run.text)}</w:t></w:r>` +
-      `<w:r><w:fldChar w:fldCharType="end"/></w:r>`
-    );
+    if (run.field.result !== undefined && run.text.length === 0 && run.tab !== true) {
+      return (
+        fieldOpenXml(run.field, rPrXml) +
+        `<w:r>${rPrXml}${fieldResultContentXml(run.field.result)}</w:r>` +
+        fieldEndXml(run.field)
+      );
+    }
   }
 
   if (run.noteRef !== undefined) {
@@ -459,42 +887,33 @@ function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
     return `<w:r>${rPrXml}<w:${tag} w:id="${escapeXml(id)}"/></w:r>`;
   }
 
-  const space = run.text.startsWith(' ') || run.text.endsWith(' ') ? ' xml:space="preserve"' : '';
-  const textNode =
-    run.revisionId !== undefined && run.revisionId.startsWith('del')
-      ? `<w:delText${space}>${escapeXml(run.text)}</w:delText>`
-      : `<w:t${space}>${escapeXml(run.text)}</w:t>`;
-
-  let inner = `<w:r>${rPrXml}${textNode}</w:r>`;
-
-  if (run.revisionId !== undefined) {
-    const rev = doc.revisions.find((r) => r.id === run.revisionId);
-    const author = escapeXml(rev?.author ?? 'PageForge');
-    const date = escapeXml(rev?.dateIso ?? new Date().toISOString());
-    if (run.revisionId.startsWith('del') || rev?.kind === 'delete') {
-      inner = `<w:del w:id="${escapeXml(run.revisionId.replace(/\D/g, '') || '1')}" w:author="${author}" w:date="${date}">${inner}</w:del>`;
-    } else {
-      inner = `<w:ins w:id="${escapeXml(run.revisionId.replace(/\D/g, '') || '1')}" w:author="${author}" w:date="${date}">${inner}</w:ins>`;
-    }
-    mark(ctx.report, 'preserved', 'trackedChanges');
+  const contentNodes: string[] = [];
+  if (run.lastRenderedPageBreak === true) {
+    contentNodes.push('<w:lastRenderedPageBreak/>');
+  }
+  if (run.tab === true) {
+    contentNodes.push('<w:tab/>');
+  }
+  if (run.break !== undefined) {
+    const brType =
+      run.break === 'page' ? 'page' : run.break === 'column' ? 'column' : undefined;
+    contentNodes.push(
+      brType !== undefined ? `<w:br w:type="${brType}"/>` : '<w:br/>',
+    );
+  }
+  if (run.text.length > 0) {
+    const space =
+      run.text.startsWith(' ') || run.text.endsWith(' ') ? ' xml:space="preserve"' : '';
+    contentNodes.push(
+      run.revisionId !== undefined && run.revisionId.startsWith('del')
+        ? `<w:delText${space}>${escapeXml(run.text)}</w:delText>`
+        : `<w:t${space}>${escapeXml(run.text)}</w:t>`,
+    );
   }
 
-  if (run.link !== undefined) {
-    mark(ctx.report, 'preserved', 'hyperlinks');
-    if (run.link.startsWith('#')) {
-      return `<w:hyperlink w:anchor="${escapeXml(run.link.slice(1))}">${inner}</w:hyperlink>`;
-    }
-    let rid = ctx.hyperlinkRels.get(run.link);
-    if (rid === undefined) {
-      rid = addRel(
-        ctx,
-        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
-        run.link,
-        'External',
-      );
-      ctx.hyperlinkRels.set(run.link, rid);
-    }
-    return `<w:hyperlink r:id="${rid}">${inner}</w:hyperlink>`;
+  let inner = `<w:r>${rPrXml}${contentNodes.join('')}</w:r>`;
+  if (bookmarkBits.length > 0) {
+    inner = `${bookmarkBits.join('')}${inner}`;
   }
 
   return inner;
@@ -505,7 +924,18 @@ function rPrXmlFromRun(run: Run): string {
   if (run.bold === true) rPr.push('<w:b/>');
   if (run.italic === true) rPr.push('<w:i/>');
   if (run.underline === true) rPr.push('<w:u w:val="single"/>');
-  if (run.strike === true) rPr.push('<w:strike/>');
+  const inDel = run.revisionId !== undefined && run.revisionId.startsWith('del');
+  if (run.strike === true && !inDel) rPr.push('<w:strike/>');
+  if (run.caps === true) rPr.push('<w:caps/>');
+  if (run.smallCaps === true) rPr.push('<w:smallCaps/>');
+  if (run.vertAlign === 'superscript') {
+    rPr.push('<w:vertAlign w:val="superscript"/>');
+  } else if (run.vertAlign === 'subscript') {
+    rPr.push('<w:vertAlign w:val="subscript"/>');
+  }
+  if (run.rPrChangeXml !== undefined) {
+    rPr.push(run.rPrChangeXml);
+  }
   if (run.highlight !== undefined) {
     rPr.push(`<w:highlight w:val="${escapeXml(run.highlight)}"/>`);
   }
@@ -645,11 +1075,25 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
   }
   if (section.titlePage === true) bits.push('<w:titlePg/>');
 
-  if (setup.columns !== undefined && setup.columns.count > 1) {
+  if (
+    setup.columns !== undefined &&
+    (setup.columns.count > 1 ||
+      setup.columns.spaceTwips !== undefined ||
+      setup.columns.separator === true)
+  ) {
+    const numAttr =
+      setup.columns.count > 1 ? ` w:num="${String(setup.columns.count)}"` : '';
+    const eq =
+      setup.columns.count > 1
+        ? ` w:equalWidth="${setup.columns.equalWidth === false ? '0' : '1'}"`
+        : '';
     bits.push(
-      `<w:cols w:num="${String(setup.columns.count)}" w:space="${String(setup.columns.spaceTwips ?? 720)}" ` +
-        `w:equalWidth="${setup.columns.equalWidth === false ? '0' : '1'}"/>`,
+      `<w:cols${numAttr} w:space="${String(setup.columns.spaceTwips ?? 720)}"${eq}/>`,
     );
+  }
+
+  if (setup.docGridLinePitch !== undefined) {
+    bits.push(`<w:docGrid w:linePitch="${String(setup.docGridLinePitch)}"/>`);
   }
 
   if (setup.pageBorders !== undefined) {
@@ -686,7 +1130,8 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
   bits.push(
     `<w:pgMar w:top="${String(setup.margins.top)}" w:right="${String(setup.margins.right)}" ` +
       `w:bottom="${String(setup.margins.bottom)}" w:left="${String(setup.margins.left)}" ` +
-      `w:header="708" w:footer="708" w:gutter="0"/>`,
+      `w:header="${String(setup.margins.header ?? 708)}" w:footer="${String(setup.margins.footer ?? 708)}" ` +
+      `w:gutter="${String(setup.margins.gutter ?? 0)}"/>`,
   );
   return `<w:sectPr>${bits.join('')}</w:sectPr>`;
 }

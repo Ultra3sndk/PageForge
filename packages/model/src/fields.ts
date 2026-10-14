@@ -3,6 +3,7 @@
  */
 
 import { insertBlock } from './document.js';
+import { linearToOmml } from './omml.js';
 import type {
   ChartBlock,
   DocumentModel,
@@ -91,7 +92,7 @@ export function setFormFieldValue(
 
 /** Inserts an equation. */
 export function insertEquation(doc: DocumentModel, at: number, linear: string): DocumentModel {
-  const block: EquationBlock = { type: 'equation', linear };
+  const block: EquationBlock = { type: 'equation', linear, omml: linearToOmml(linear) };
   return insertBlock(doc, at, block);
 }
 

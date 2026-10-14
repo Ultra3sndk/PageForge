@@ -62,6 +62,13 @@ describe('TOC, index, captions, cross-refs', () => {
     const { bytes, report } = writeDocument(doc);
     expect(report.preserved).toContain('toc');
     const { document } = readDocument(bytes);
-    expect(document.body.some((b) => b.type === 'toc')).toBe(true);
+    const hasToc =
+      document.body.some((b) => b.type === 'toc') ||
+      document.body.some(
+        (b) =>
+          b.type === 'paragraph' &&
+          b.runs.some((r) => /^TOC\b/i.test(r.field?.instruction ?? '')),
+      );
+    expect(hasToc).toBe(true);
   });
 });

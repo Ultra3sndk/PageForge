@@ -98,9 +98,8 @@ function tableToOdt(table: Table): string {
 }
 
 function cellBlocksToOdt(cell: TableCell): string {
-  const paras = cell.blocks.filter((b): b is Paragraph => b.type === 'paragraph');
-  if (paras.length === 0) return '<text:p></text:p>';
-  return paras.map((p) => paragraphToOdt(p)).join('');
+  if (cell.blocks.length === 0) return '<text:p></text:p>';
+  return cell.blocks.map((b) => blockToOdt(b)).join('');
 }
 
 function fallbackBlockText(block: Block): string {

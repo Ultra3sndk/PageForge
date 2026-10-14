@@ -9,7 +9,9 @@ import {
   type Align,
   type Block,
   type DocumentModel,
+  type ChartBlock,
   type EquationBlock,
+  type FieldCode,
   type FormFieldBlock,
   type HeaderFooter,
   type ImageBlock,
@@ -64,6 +66,8 @@ interface ReadCtx {
   hyperlinkTargets: Map<string, string>;
   revisionSeq: number;
   chartSeq: number;
+  /** package path → media id (dedup repeated blips). */
+  mediaByPath: Map<string, string>;
 }
 
 /** Parses OOXML bytes into a document model. */
@@ -120,6 +124,7 @@ export function readDocument(bytes: Uint8Array): ReadResult {
     hyperlinkTargets,
     revisionSeq: 0,
     chartSeq: 0,
+    mediaByPath: new Map(),
   };
 
   parseNumbering(readText(entries, 'word/numbering.xml'), ctx);
@@ -138,18 +143,30 @@ export function readDocument(bytes: Uint8Array): ReadResult {
   const endnotes = parseNotes(readText(entries, 'word/endnotes.xml'), 'endnote', ctx);
   const comments = parseComments(readText(entries, 'word/comments.xml'), ctx);
 
-  // Preserve chart / theme parts as opaque bags
+  // Preserve package parts needed for faithful pagination / Word open.
+  const preserveExact = new Set([
+    'word/styles.xml',
+    'word/numbering.xml',
+    'word/settings.xml',
+    'word/fontTable.xml',
+    'word/webSettings.xml',
+    'word/commentsExtended.xml',
+    'word/commentsIds.xml',
+    'word/people.xml',
+    'word/theme/theme1.xml',
+  ]);
   for (const path of Object.keys(entries)) {
     if (
       path.startsWith('word/charts/') ||
       path.startsWith('word/embeddings/') ||
-      path === 'word/theme/theme1.xml'
+      preserveExact.has(path)
     ) {
       const data = entries[path];
       if (data !== undefined) {
         ctx.opaqueParts.push({ path, dataBase64: encodeBase64(data) });
         if (path.startsWith('word/charts/')) mark(report, 'preserved', 'embeddedObjects');
-        else mark(report, 'preserved', 'themes');
+        else if (path.includes('theme')) mark(report, 'preserved', 'themes');
+        else mark(report, 'preserved', 'styles');
       }
     }
   }
@@ -236,12 +253,14 @@ function parseBodyWithSections(
       const pPr = child(el, 'pPr');
       const sectPr = pPr !== undefined ? child(pPr, 'sectPr') : undefined;
       const parsed = parseParagraphElement(el, ctx);
-      for (const b of parsed) blocks.push(b);
-      if (sectPr !== undefined) {
-        const sectionIndex = sections.length;
-        blocks.push({ type: 'sectionBreak', sectionIndex });
-        sections.push(buildSection(sectPr, ctx, pendingSectionExtras));
-        pendingSectionExtras = {};
+      for (const b of parsed) {
+        if (sectPr !== undefined && b.type === 'paragraph') {
+          const sectionIndex = sections.length;
+          b.sectionEndIndex = sectionIndex;
+          sections.push(buildSection(sectPr, ctx, pendingSectionExtras));
+          pendingSectionExtras = {};
+        }
+        blocks.push(b);
       }
     }
   }
@@ -346,24 +365,35 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
   const fieldInstr = extractComplexFieldInstruction(pEl);
   if (fieldInstr !== undefined) {
     const result = collectText(pEl);
-    if (/^TOC\b/i.test(fieldInstr)) {
+    const hasComplexFieldResult =
+      childElements(pEl).some((c) => localName(c) === 'hyperlink') ||
+      descendantsAll(pEl, 'ins').length > 0 ||
+      descendantsAll(pEl, 'del').length > 0 ||
+      descendantsAll(pEl, 'tab').length > 0;
+    if (/^TOC\b/i.test(fieldInstr) && !hasComplexFieldResult) {
       mark(ctx.report, 'preserved', 'toc');
       mark(ctx.report, 'preserved', 'fields');
+      const markup = extractFieldMarkup(pEl);
       return [
         {
           type: 'toc',
           maxLevel: 3,
-          field: { instruction: fieldInstr, result },
+          field: markup ?? { instruction: fieldInstr, result },
         },
       ];
     }
-    if (/^INDEX\b/i.test(fieldInstr)) {
-      mark(ctx.report, 'preserved', 'fields');
-      return [{ type: 'index', field: { instruction: fieldInstr, result } }];
+    if (/^TOC\b/i.test(fieldInstr)) {
+      mark(ctx.report, 'preserved', 'toc');
     }
-    if (/^REF\b/i.test(fieldInstr)) {
+    if (/^INDEX\b/i.test(fieldInstr) && !hasComplexFieldResult) {
+      mark(ctx.report, 'preserved', 'fields');
+      const markup = extractFieldMarkup(pEl);
+      return [{ type: 'index', field: markup ?? { instruction: fieldInstr, result } }];
+    }
+    if (/^REF\b/i.test(fieldInstr) && !hasComplexFieldResult) {
       mark(ctx.report, 'preserved', 'fields');
       const target = fieldInstr.replace(/^REF\s+/i, '').split(/\s+/)[0] ?? '';
+      const markup = extractFieldMarkup(pEl);
       return [
         {
           type: 'crossRef',
@@ -371,6 +401,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
           kind: 'bookmark',
           display: 'text',
           result,
+          field: markup,
         },
       ];
     }
@@ -430,34 +461,106 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
           lineRule: attr(spEl, 'lineRule') as 'auto' | 'exact' | 'atLeast' | undefined,
         };
 
-  const bookmark = attr(child(pEl, 'bookmarkStart'), 'name');
+  let pPrChangeXml: string | undefined;
+  let pPrRPrXml: string | undefined;
+  let paragraphMarkRevision: Paragraph['paragraphMarkRevision'];
+  if (pPr !== undefined) {
+    const pPrChange = child(pPr, 'pPrChange');
+    if (pPrChange !== undefined) {
+      pPrChangeXml = serializeXml(pPrChange);
+    }
+    const pPrRPr = child(pPr, 'rPr');
+    if (pPrRPr !== undefined) {
+      pPrRPrXml = serializeXml(pPrRPr);
+    }
+    const markIns = child(pPr, 'ins') ?? child(pPr, 'del');
+    if (markIns !== undefined) {
+      const kind = localName(markIns) === 'del' ? 'delete' : 'insert';
+      paragraphMarkRevision = {
+        kind,
+        author: attr(markIns, 'author'),
+        dateIso: attr(markIns, 'date'),
+        rawXml: serializeXml(markIns),
+      };
+      ctx.revisionSeq += 1;
+      const id = `${kind === 'delete' ? 'del' : 'ins'}${String(ctx.revisionSeq)}`;
+      ctx.revisions.push({
+        id,
+        kind: kind === 'delete' ? 'delete' : 'insert',
+        author: attr(markIns, 'author') ?? 'Unknown',
+        dateIso: attr(markIns, 'date') ?? new Date().toISOString(),
+        blockIndex: 0,
+        text: '',
+        status: 'pending',
+        rawXml: serializeXml(markIns),
+      });
+      mark(ctx.report, 'preserved', 'trackedChanges');
+    }
+  }
+
   const runs = parseParagraphContent(pEl, ctx);
+
+  if (paragraphHasFieldMarkup(pEl)) {
+    mark(ctx.report, 'preserved', 'fields');
+    const pPrEl = child(pEl, 'pPr');
+    const para: Paragraph = {
+      type: 'paragraph',
+      styleId,
+      align,
+      indent,
+      spacing,
+      list,
+      pPrChangeXml,
+      pPrRPrXml,
+      paragraphMarkRevision,
+      pPrRawXml: pPrEl !== undefined ? serializeXml(pPrEl) : undefined,
+      bodyXml: serializeParagraphBody(pEl),
+      runs: runs.length > 0 ? runs : [{ text: collectText(pEl) }],
+    };
+    return [para];
+  }
+
+  const runHasBody = (r: Run | undefined): boolean => {
+    if (r === undefined) return false;
+    return (
+      r.text.length > 0 ||
+      r.drawing !== undefined ||
+      r.noteRef !== undefined ||
+      r.commentRef !== undefined ||
+      r.field !== undefined ||
+      r.tab === true ||
+      r.break !== undefined ||
+      r.bookmarkStart !== undefined ||
+      r.bookmarkEnd !== undefined ||
+      r.rawXml !== undefined
+    );
+  };
 
   // Detect page-break-only paragraph
   const onlyBreak =
-    runs.every((r) => r.text === '' && r.drawing === undefined && r.noteRef === undefined) &&
-    descendantsAll(pEl, 'br').some((br) => attr(br, 'type') === 'page');
+    runs.every((r) => !runHasBody(r)) &&
+    runs.some((r) => r !== undefined && r.break === 'page');
   if (onlyBreak) return [{ type: 'pageBreak' }];
 
-  // Form field paragraph?
+  // Form field paragraph — promote only when no other body content.
   const form = detectFormField(pEl, fieldInstr);
   if (form !== undefined) {
     mark(ctx.report, 'preserved', 'fields');
-    return [form];
+    const otherRuns = runs.filter(runHasBody);
+    if (otherRuns.length === 0) {
+      return [form];
+    }
   }
 
   // Promote drawing-only paragraphs to body-level blocks (editor insertImage API).
   const drawingRuns = runs.filter((r) => r.drawing !== undefined);
-  const textish = runs.filter(
-    (r) =>
-      r.drawing === undefined &&
-      (r.text.length > 0 ||
-        r.noteRef !== undefined ||
-        r.commentRef !== undefined ||
-        r.field !== undefined),
-  );
+  const textish = runs.filter((r) => r.drawing === undefined && runHasBody(r));
   if (drawingRuns.length === 1 && textish.length === 0 && drawingRuns[0]?.drawing !== undefined) {
-    return [drawingRuns[0].drawing];
+    const d = drawingRuns[0].drawing;
+    if (d.type === 'chart') {
+      return [d];
+    }
+    return [d];
   }
 
   const para: Paragraph = {
@@ -467,7 +570,10 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     indent,
     spacing,
     list,
-    bookmark,
+    pPrChangeXml,
+    pPrRPrXml,
+    paragraphMarkRevision,
+    formField: form,
     runs: runs.length > 0 ? runs : [{ text: '' }],
   };
   return [para];
@@ -507,15 +613,97 @@ function extractComplexFieldInstruction(pEl: XmlElement): string | undefined {
   return joined.length > 0 ? joined : undefined;
 }
 
+type FieldFrame = {
+  instruction: string;
+  collecting: boolean;
+  prefixXml: string;
+  field?: FieldCode;
+};
+
+function serializeParagraphBody(pEl: XmlElement): string {
+  const parts: string[] = [];
+  for (const el of childElements(pEl)) {
+    if (localName(el) !== 'pPr') parts.push(serializeXml(el));
+  }
+  return parts.join('');
+}
+
+function paragraphHasFieldMarkup(pEl: XmlElement): boolean {
+  if (descendantsAll(pEl, 'fldSimple').length > 0) return true;
+  if (descendantsAll(pEl, 'fldChar').length > 0) return true;
+  if (descendantsAll(pEl, 'instrText').length > 0) return true;
+  return false;
+}
+
+function extractFieldMarkup(pEl: XmlElement): Pick<FieldCode, 'instruction' | 'prefixXml' | 'suffixXml'> | undefined {
+  let prefixXml = '';
+  let suffixXml = '';
+  let instruction = '';
+  let inField = false;
+  let collecting = false;
+  let pastSeparate = false;
+
+  const visit = (el: XmlElement): void => {
+    const name = localName(el);
+    if (name === 'r') {
+      const fldChar = child(el, 'fldChar');
+      if (fldChar !== undefined) {
+        const typ = attr(fldChar, 'type') ?? attr(fldChar, 'fldCharType');
+        if (typ === 'begin') {
+          inField = true;
+          collecting = true;
+          pastSeparate = false;
+          prefixXml += serializeXml(el);
+        } else if (typ === 'separate' && inField) {
+          prefixXml += serializeXml(el);
+          collecting = false;
+          pastSeparate = true;
+        } else if (typ === 'end' && inField) {
+          suffixXml += serializeXml(el);
+          inField = false;
+          collecting = false;
+          pastSeparate = false;
+        }
+        return;
+      }
+      const instrText = child(el, 'instrText');
+      if (instrText !== undefined && inField && collecting) {
+        instruction += instrText.textContent ?? '';
+        prefixXml += serializeXml(el);
+        return;
+      }
+      if (inField && pastSeparate) return;
+    }
+    for (const childEl of childElements(el)) visit(childEl);
+  };
+
+  for (const el of childElements(pEl)) visit(el);
+  const trimmed = instruction.trim();
+  if (prefixXml.length === 0 || trimmed.length === 0) return undefined;
+  return { instruction: trimmed, prefixXml, suffixXml: suffixXml.length > 0 ? suffixXml : undefined };
+}
+
 function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
   const runs: Run[] = [];
-  let fieldBuffer: { instruction: string; collecting: boolean } | undefined;
+  const fieldStack: FieldFrame[] = [];
 
   const visit = (el: XmlElement, link?: string, revisionId?: string): void => {
     const name = localName(el);
     if (name === 'pPr') return;
-    if (name === 'bookmarkStart' || name === 'bookmarkEnd') return;
     if (name === 'proofErr') return;
+
+    if (name === 'bookmarkStart') {
+      const bm = attr(el, 'name');
+      if (bm !== undefined) {
+        runs.push({ text: '', bookmarkStart: [bm] });
+      }
+      return;
+    }
+    if (name === 'bookmarkEnd') {
+      const bm = attr(el, 'name');
+      runs.push({ text: '', bookmarkEnd: bm !== undefined ? [bm] : [] });
+      return;
+    }
 
     if (name === 'hyperlink') {
       mark(ctx.report, 'preserved', 'hyperlinks');
@@ -542,6 +730,7 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
         blockIndex: 0,
         text,
         status: 'pending',
+        rawXml: serializeXml(el),
       });
       mark(ctx.report, 'preserved', 'trackedChanges');
       for (const childEl of childElements(el)) visit(childEl, link, id);
@@ -553,7 +742,6 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
       const id = `del${String(ctx.revisionSeq)}`;
       const author = attr(el, 'author') ?? 'Unknown';
       const dateIso = attr(el, 'date') ?? new Date().toISOString();
-      // delText nodes
       let text = '';
       for (const dt of descendantsAll(el, 'delText')) text += dt.textContent ?? '';
       if (text === '') text = collectText(el);
@@ -565,9 +753,10 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
         blockIndex: 0,
         text,
         status: 'pending',
+        rawXml: serializeXml(el),
       });
       mark(ctx.report, 'preserved', 'trackedChanges');
-      runs.push({ text, revisionId: id, strike: true });
+      for (const childEl of childElements(el)) visit(childEl, link, id);
       return;
     }
 
@@ -601,27 +790,61 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
       mark(ctx.report, 'preserved', 'fields');
       runs.push({
         text: collectText(el) || '[EQ]',
-        field: { instruction: 'OMATH', result: collectText(el) },
         rawXml: serializeXml(el),
       });
       return;
     }
 
     if (name === 'r') {
-      // Field char state machine
+      // Field char state machine (stack supports nested fields in TOC / PAGEREF)
       const fldChar = child(el, 'fldChar');
       if (fldChar !== undefined) {
         const typ = attr(fldChar, 'type') ?? attr(fldChar, 'fldCharType');
-        if (typ === 'begin') fieldBuffer = { instruction: '', collecting: true };
-        else if (typ === 'separate' && fieldBuffer !== undefined) fieldBuffer.collecting = false;
-        else if (typ === 'end') fieldBuffer = undefined;
+        if (typ === 'begin') {
+          fieldStack.push({ instruction: '', collecting: true, prefixXml: serializeXml(el) });
+        } else if (typ === 'separate') {
+          const top = fieldStack[fieldStack.length - 1];
+          if (top !== undefined) {
+            top.prefixXml += serializeXml(el);
+            top.collecting = false;
+          }
+        } else if (typ === 'end') {
+          const top = fieldStack.pop();
+          if (top !== undefined) {
+            const suffix = serializeXml(el);
+            if (top.field !== undefined) {
+              top.field.suffixXml = (top.field.suffixXml ?? '') + suffix;
+            } else if (top.prefixXml.length > 0 && top.instruction.trim().length > 0) {
+              runs.push({
+                text: '',
+                field: {
+                  instruction: top.instruction.trim(),
+                  prefixXml: top.prefixXml,
+                  suffixXml: suffix,
+                },
+                link,
+                revisionId,
+              });
+              mark(ctx.report, 'preserved', 'fields');
+            }
+          }
+        }
         return;
       }
       const instrText = child(el, 'instrText');
       if (instrText !== undefined) {
-        if (fieldBuffer !== undefined) {
-          fieldBuffer.instruction += instrText.textContent ?? '';
+        const top = fieldStack[fieldStack.length - 1];
+        if (top?.collecting === true) {
+          top.instruction += instrText.textContent ?? '';
+          top.prefixXml += serializeXml(el);
         }
+        return;
+      }
+
+      const altContent = childElements(el).find((c) => localName(c) === 'AlternateContent');
+      if (altContent !== undefined) {
+        mark(ctx.report, 'preserved', 'images');
+        runs.push({ text: '', rawXml: serializeXml(altContent), link, revisionId });
         return;
       }
 
@@ -644,8 +867,7 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
       }
       if (hadDrawing) {
         // Sibling text only — never harvest w:t from inside DrawingML/txbxContent.
-        const text = collectRunText(el);
-        if (text.length > 0) runs.push(parseRunFormatting(el, text, link, revisionId));
+        runs.push(...parseRunChildren(el, link, revisionId));
         return;
       }
 
@@ -683,21 +905,31 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
       const object = child(el, 'object') ?? child(el, 'drawing');
       void object;
 
-      const text = collectRunText(el);
-      if (fieldBuffer !== undefined && !fieldBuffer.collecting && text.length > 0) {
-        runs.push({
-          ...parseRunFormatting(el, text, link, revisionId),
-          field: {
-            instruction: fieldBuffer.instruction.trim(),
-            result: text,
-          },
-        });
-        mark(ctx.report, 'preserved', 'fields');
-        return;
+      const top = fieldStack[fieldStack.length - 1];
+      if (top !== undefined && !top.collecting) {
+        const fieldRuns = parseRunChildren(el, link, revisionId);
+        const resultText = fieldRuns.map((r) => r.text).join('');
+        if (resultText.length > 0 || fieldRuns.some((r) => r.tab || r.break)) {
+          const instruction = top.instruction.trim();
+          const field: FieldCode = {
+            instruction,
+            result: resultText,
+            prefixXml: top.prefixXml,
+          };
+          top.field = field;
+          for (let fi = 0; fi < fieldRuns.length; fi++) {
+            const fr = fieldRuns[fi];
+            runs.push({
+              ...fr,
+              field: fi === 0 ? field : undefined,
+            });
+          }
+          mark(ctx.report, 'preserved', 'fields');
+          return;
+        }
       }
-      if (text.length > 0 || child(el, 'tab') !== undefined || child(el, 'br') !== undefined) {
-        runs.push(parseRunFormatting(el, text, link, revisionId));
-      }
+
+      runs.push(...parseRunChildren(el, link, revisionId));
       return;
     }
 
@@ -706,7 +938,9 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
   };
 
   for (const el of childElements(pEl)) visit(el);
-  return runs;
+  return runs.filter(
+    (r): r is Run => r !== undefined && typeof r.text === 'string',
+  );
 }
 
 function collectRunText(rEl: XmlElement): string {
@@ -714,9 +948,54 @@ function collectRunText(rEl: XmlElement): string {
   for (const el of childElements(rEl)) {
     const name = localName(el);
     if (name === 't') out += el.textContent ?? '';
-    else if (name === 'tab') out += '\t';
-    else if (name === 'br') out += '\n';
     else if (name === 'delText') out += el.textContent ?? '';
+  }
+  return out;
+}
+
+function parseRunChildren(
+  rEl: XmlElement,
+  link?: string,
+  revisionId?: string,
+): Run[] {
+  const base = parseRunFormatting(rEl, '', link, revisionId);
+  const out: Run[] = [];
+  let pendingText = '';
+  const flushText = (): void => {
+    if (pendingText.length > 0) {
+      out.push({ ...base, text: pendingText });
+      pendingText = '';
+    }
+  };
+  for (const el of childElements(rEl)) {
+    const name = localName(el);
+    if (name === 'rPr') continue;
+    if (name === 't' || name === 'delText') {
+      pendingText += el.textContent ?? '';
+      continue;
+    }
+    if (name === 'lastRenderedPageBreak') {
+      flushText();
+      out.push({ ...base, text: '', lastRenderedPageBreak: true });
+      continue;
+    }
+    if (name === 'tab') {
+      flushText();
+      out.push({ ...base, text: '', tab: true });
+      continue;
+    }
+    if (name === 'br') {
+      flushText();
+      const brType = attr(el, 'type');
+      const br: Run['break'] =
+        brType === 'page' ? 'page' : brType === 'column' ? 'column' : 'line';
+      out.push({ ...base, text: '', break: br });
+      continue;
+    }
+  }
+  flushText();
+  if (out.length === 0) {
+    out.push({ ...base, text: '' });
   }
   return out;
 }
@@ -731,7 +1010,17 @@ function parseRunFormatting(
   const bold = onOff(child(rPr, 'b'));
   const italic = onOff(child(rPr, 'i'));
   const underline = child(rPr, 'u') !== undefined && attr(child(rPr, 'u'), 'val') !== 'none';
-  const strike = onOff(child(rPr, 'strike')) || onOff(child(rPr, 'dstrike'));
+  const inDel = revisionId !== undefined && revisionId.startsWith('del');
+  const strike =
+    !inDel && (onOff(child(rPr, 'strike')) || onOff(child(rPr, 'dstrike')));
+  const caps = onOff(child(rPr, 'caps'));
+  const smallCaps = onOff(child(rPr, 'smallCaps'));
+  const vertVal = attr(child(rPr, 'vertAlign'), 'val');
+  const vertAlign: Run['vertAlign'] | undefined =
+    vertVal === 'superscript' || vertVal === 'subscript' ? vertVal : undefined;
+  const rPrChange = child(rPr, 'rPrChange');
+  const rPrChangeXml =
+    rPrChange !== undefined ? serializeXml(rPrChange) : undefined;
   const highlight = attr(child(rPr, 'highlight'), 'val');
   const font = attr(child(rPr, 'rFonts'), 'ascii') ?? attr(child(rPr, 'rFonts'), 'hAnsi');
   const sz = numAttr(child(rPr, 'sz'), 'val');
@@ -742,6 +1031,10 @@ function parseRunFormatting(
     italic: italic || undefined,
     underline: underline || undefined,
     strike: strike || undefined,
+    caps: caps || undefined,
+    smallCaps: smallCaps || undefined,
+    vertAlign,
+    rPrChangeXml,
     highlight,
     font,
     sizePt: sz !== undefined ? sz / 2 : undefined,
@@ -758,10 +1051,30 @@ function onOff(el: XmlElement | undefined): boolean {
   return true;
 }
 
+function registerMediaFromPath(
+  ctx: ReadCtx,
+  path: string,
+  data: Uint8Array,
+): string {
+  const existing = ctx.mediaByPath.get(path);
+  if (existing !== undefined) return existing;
+  const ext = path.split('.').pop() ?? 'png';
+  const mediaId = `img${String(ctx.media.length + 1)}`;
+  ctx.media.push({
+    id: mediaId,
+    contentType: ext === 'jpeg' || ext === 'jpg' ? 'image/jpeg' : `image/${ext}`,
+    dataBase64: encodeBase64(data),
+    extension: ext,
+    packagePath: path,
+  });
+  ctx.mediaByPath.set(path, mediaId);
+  return mediaId;
+}
+
 function parseDrawing(
   drawing: XmlElement,
   ctx: ReadCtx,
-): ImageBlock | ShapeBlock | TextBoxBlock | undefined {
+): ImageBlock | ShapeBlock | TextBoxBlock | ChartBlock | undefined {
   const extent = parseExtent(drawing);
   const wrap = parseWrapMode(drawing);
   const docPr = first(drawing, 'docPr');
@@ -778,34 +1091,34 @@ function parseDrawing(
     let chartPartBase64: string | undefined;
     let chartPartPath: string | undefined;
     if (target !== undefined) {
-      chartPartPath = `word/${target.replace(/^\.\//, '')}`;
+      chartPartPath = resolveMediaPath(target);
       const data = ctx.entries[chartPartPath];
       if (data !== undefined) chartPartBase64 = encodeBase64(data);
     }
-    // Represent as chart block stored via a run drawing? Use shape-like Image — better as Chart via caller
-    // Return a shape placeholder; charts become ChartBlock at paragraph level when alone.
-    void chartPartBase64;
-    void chartPartPath;
+    const chartBlock: ChartBlock = {
+      type: 'chart',
+      chartType: 'bar',
+      categories: [],
+      series: [],
+      title: name,
+      chartPartBase64,
+      chartPartPath,
+    };
+    return chartBlock;
   }
 
   // Picture
   const blip = first(drawing, 'blip');
   if (blip !== undefined) {
     const rid = attr(blip, 'embed');
-    const mediaId = `img${String(ctx.media.length + 1)}`;
+    let mediaId = `img${String(ctx.media.length + 1)}`;
     if (rid !== undefined) {
       const target = ctx.rels.get(rid);
       if (target !== undefined) {
         const path = resolveMediaPath(target);
         const data = ctx.entries[path];
         if (data !== undefined) {
-          const ext = path.split('.').pop() ?? 'png';
-          ctx.media.push({
-            id: mediaId,
-            contentType: ext === 'jpeg' || ext === 'jpg' ? 'image/jpeg' : `image/${ext}`,
-            dataBase64: encodeBase64(data),
-            extension: ext,
-          });
+          mediaId = registerMediaFromPath(ctx, path, data);
           mark(ctx.report, 'preserved', 'images');
         } else {
           mark(ctx.report, 'degraded', 'images');
@@ -1231,6 +1544,10 @@ function parseSectPr(sect: XmlElement): DocumentModel['sections'][0]['pageSetup'
             | undefined,
         };
 
+  const docGrid = child(sect, 'docGrid');
+  const docGridLinePitch =
+    docGrid === undefined ? undefined : numAttr(docGrid, 'linePitch');
+
   return {
     widthTwips: width,
     heightTwips: height,
@@ -1240,10 +1557,14 @@ function parseSectPr(sect: XmlElement): DocumentModel['sections'][0]['pageSetup'
       right: numAttr(pgMar, 'right') ?? 1440,
       bottom: numAttr(pgMar, 'bottom') ?? 1440,
       left: numAttr(pgMar, 'left') ?? 1440,
+      header: numAttr(pgMar, 'header'),
+      footer: numAttr(pgMar, 'footer'),
+      gutter: numAttr(pgMar, 'gutter'),
     },
     columns,
     pageBorders,
     pageNumbering,
+    docGridLinePitch,
   };
 }
 

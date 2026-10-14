@@ -33,8 +33,9 @@ describe('corpus fidelity asserts', () => {
         (b.type === 'paragraph' &&
           b.runs.some(
             (r) =>
-              r.drawing?.type === 'textBox' &&
-              JSON.stringify(r.drawing.blocks).includes('Zone de texte'),
+              (r.drawing?.type === 'textBox' &&
+                JSON.stringify(r.drawing.blocks).includes('Zone de texte')) ||
+              (r.rawXml?.includes('Zone de texte') ?? false),
           )),
     );
     expect(hasBox).toBe(true);

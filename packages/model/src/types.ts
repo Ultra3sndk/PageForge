@@ -11,6 +11,12 @@ export type Align = 'left' | 'center' | 'right' | 'justify';
 /** Built-in or custom paragraph style identifier. */
 export type StyleId = string;
 
+/** Vertical alignment of characters (OOXML w:vertAlign). */
+export type VertAlign = 'baseline' | 'superscript' | 'subscript';
+
+/** Inline break inside a run (OOXML w:br). */
+export type RunBreak = 'line' | 'page' | 'column';
+
 /** A run of text with uniform character formatting. */
 export interface Run {
   text: string;
@@ -19,6 +25,16 @@ export interface Run {
   underline?: boolean;
   /** Strikethrough. */
   strike?: boolean;
+  /** All caps (w:caps). */
+  caps?: boolean;
+  /** Small caps (w:smallCaps). */
+  smallCaps?: boolean;
+  /** Superscript / subscript. */
+  vertAlign?: VertAlign;
+  /** Explicit tab character slot (emitted as w:tab, not as text). */
+  tab?: boolean;
+  /** Explicit break (emitted as w:br). */
+  break?: RunBreak;
   /** Highlight color name or hex (e.g. `yellow`). */
   highlight?: string;
   font?: string;
@@ -34,12 +50,19 @@ export interface Run {
   noteRef?: { kind: 'footnote' | 'endnote'; id: string };
   /** Comment range marker. */
   commentRef?: { id: string; edge: 'start' | 'end' | 'ref' };
+  /** Bookmark markers attached to this run. */
+  bookmarkStart?: string[];
+  bookmarkEnd?: string[];
   /** Revision marker overlay. */
   revisionId?: string;
+  /** Raw OOXML for format change (w:rPrChange) round-trip. */
+  rPrChangeXml?: string;
   /** When set, this run carries a DrawingML object (text may be empty). */
-  drawing?: ImageBlock | ShapeBlock | TextBoxBlock;
+  drawing?: ImageBlock | ShapeBlock | TextBoxBlock | ChartBlock;
   /** Raw OOXML fragment for fidelity (fldSimple, complex field piece, etc.). */
   rawXml?: string;
+  /** Layout hint: w:lastRenderedPageBreak as first child of w:r. */
+  lastRenderedPageBreak?: boolean;
 }
 
 /** Word-like field codes carried on runs or as dedicated blocks. */
@@ -50,6 +73,10 @@ export interface FieldCode {
   result?: string;
   /** Dirty when result must be refreshed. */
   dirty?: boolean;
+  /** Serialized `w:r` elements from fldChar begin through fldChar separate (instrText fidelity). */
+  prefixXml?: string;
+  /** Serialized `w:r` element(s) for fldChar end. */
+  suffixXml?: string;
 }
 
 /** List marker attached to a paragraph. */
@@ -123,10 +150,31 @@ export interface Paragraph {
   spacing?: Spacing;
   list?: ListMarker;
   runs: Run[];
-  /** Bookmark name starting at this paragraph. */
+  /** Bookmark name starting at this paragraph (first bookmarkStart). */
   bookmark?: string;
+  /** All bookmark names that start on this paragraph. */
+  bookmarks?: string[];
   /** Caption label (Figure, Table…) when this paragraph is a caption. */
   caption?: { label: string; number?: number };
+  /** Raw OOXML for paragraph property change (w:pPrChange) round-trip. */
+  pPrChangeXml?: string;
+  /** Serialized w:rPr under w:pPr (paragraph mark formatting / revisions). */
+  pPrRPrXml?: string;
+  /** Section whose w:sectPr is embedded in this paragraph's w:pPr. */
+  sectionEndIndex?: number;
+  /** Paragraph-mark revision (ins/del on pPr). */
+  paragraphMarkRevision?: {
+    kind: 'insert' | 'delete';
+    author?: string;
+    dateIso?: string;
+    rawXml?: string;
+  };
+  /** Surrounding runs kept when a form field is promoted — prefer mixed runs instead. */
+  formField?: FormFieldBlock;
+  /** Raw OOXML body (children of w:p except w:pPr) for complex / multi-paragraph fields. */
+  bodyXml?: string;
+  /** Raw serialized w:pPr when bodyXml is used (preserves tabs, framePr, etc.). */
+  pPrRawXml?: string;
 }
 
 /** A table cell. */
@@ -234,6 +282,7 @@ export interface CrossRefBlock {
   kind: 'bookmark' | 'heading' | 'footnote' | 'endnote' | 'caption';
   display: 'text' | 'page' | 'number' | 'aboveBelow';
   result?: string;
+  field?: FieldCode;
 }
 
 /** Form field (legacy FORMTEXT / checkbox / dropdown). */
@@ -326,6 +375,8 @@ export interface Revision {
   text: string;
   /** Accepted or rejected clears from active list. */
   status?: 'pending' | 'accepted' | 'rejected';
+  /** Raw OOXML fragment for format revisions (rPrChange / pPrChange). */
+  rawXml?: string;
 }
 
 /** Column layout for a section. */
@@ -370,6 +421,11 @@ export interface PageSetup {
     right: number;
     bottom: number;
     left: number;
+    /** Header margin from w:pgMar @w:header. */
+    header?: number;
+    /** Footer margin from w:pgMar @w:footer. */
+    footer?: number;
+    gutter?: number;
   };
   columns?: ColumnLayout;
   pageBorders?: {
@@ -380,6 +436,8 @@ export interface PageSetup {
   };
   watermark?: Watermark;
   pageNumbering?: PageNumbering;
+  /** w:docGrid @w:linePitch — document grid line spacing in twips. */
+  docGridLinePitch?: number;
 }
 
 /** One section of the document. */
@@ -408,6 +466,8 @@ export interface MediaItem {
   dataBase64: string;
   /** Preferred file extension for OOXML packaging. */
   extension?: string;
+  /** Source part path inside the package (dedup on import). */
+  packagePath?: string;
 }
 
 /** Named style definition (paragraph, character or table). */
