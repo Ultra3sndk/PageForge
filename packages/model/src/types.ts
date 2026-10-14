@@ -17,12 +17,16 @@ export interface Run {
   bold?: boolean;
   italic?: boolean;
   underline?: boolean;
+  /** Strikethrough. */
+  strike?: boolean;
+  /** Highlight color name or hex (e.g. `yellow`). */
+  highlight?: string;
   font?: string;
   /** Font size in points. */
   sizePt?: number;
   /** sRGB hex without `#`, e.g. `000000`. */
   color?: string;
-  /** Hyperlink target when this run is a link. */
+  /** Hyperlink target when this run is a link (URL or `#anchor`). */
   link?: string;
   /** Field code when this run is a field (PAGE, REF, MERGEFIELD…). */
   field?: FieldCode;
@@ -32,6 +36,10 @@ export interface Run {
   commentRef?: { id: string; edge: 'start' | 'end' | 'ref' };
   /** Revision marker overlay. */
   revisionId?: string;
+  /** When set, this run carries a DrawingML object (text may be empty). */
+  drawing?: ImageBlock | ShapeBlock | TextBoxBlock;
+  /** Raw OOXML fragment for fidelity (fldSimple, complex field piece, etc.). */
+  rawXml?: string;
 }
 
 /** Word-like field codes carried on runs or as dedicated blocks. */
@@ -51,6 +59,8 @@ export interface ListMarker {
   level: number;
   /** Restart / continue hint for numbered lists. */
   start?: number;
+  /** OOXML numId from numbering.xml. */
+  numId?: string;
 }
 
 /** Indentation in twips (1/20 pt), Word's native unit. */
@@ -122,15 +132,23 @@ export interface Paragraph {
 /** A table cell. */
 export interface TableCell {
   blocks: Block[];
-  /** Column span; default 1. */
+  /** Column span; default 1 (w:gridSpan). */
   colSpan?: number;
   /** Row span; default 1. */
   rowSpan?: number;
+  /** Vertical merge (w:vMerge). */
+  vMerge?: 'restart' | 'continue';
+  /** Cell shading fill hex. */
+  shading?: string;
+  /** Preferred width in twips. */
+  widthTwips?: number;
 }
 
 /** A table row. */
 export interface TableRow {
   cells: TableCell[];
+  /** Row height in twips. */
+  heightTwips?: number;
 }
 
 /** A table block. */
@@ -139,6 +157,12 @@ export interface Table {
   rows: TableRow[];
   /** Optional caption id for cross-refs. */
   captionId?: string;
+  /** Table style id. */
+  styleId?: string;
+  /** Preferred table width in twips. */
+  widthTwips?: number;
+  /** Column widths from tblGrid. */
+  columnWidthsTwips?: number[];
 }
 
 /** An inline or floating image reference (bytes live in `DocumentModel.media`). */
@@ -238,6 +262,10 @@ export interface ChartBlock {
   chartType: 'bar' | 'line' | 'pie' | 'area';
   categories: string[];
   series: Array<{ name: string; values: number[] }>;
+  /** Opaque chart OOXML part (base64) for binary round-trip. */
+  chartPartBase64?: string;
+  /** Relationship / part path hint. */
+  chartPartPath?: string;
 }
 
 export type Block =
@@ -382,18 +410,38 @@ export interface MediaItem {
   extension?: string;
 }
 
-/** Named paragraph style definition. */
+/** Named style definition (paragraph, character or table). */
 export interface StyleDefinition {
   id: StyleId;
   name: string;
   basedOn?: StyleId;
+  /** Style kind; defaults to paragraph. */
+  kind?: 'paragraph' | 'character' | 'table';
   /** Default run props for the style. */
-  run?: Omit<Run, 'text'>;
+  run?: Omit<Run, 'text' | 'drawing' | 'rawXml' | 'field' | 'noteRef' | 'commentRef' | 'revisionId' | 'link'>;
   align?: Align;
   spacing?: Spacing;
   indent?: Indent;
   /** Outline level for TOC (0 = body, 1–9 = headings). */
   outlineLevel?: number;
+}
+
+/** Numbering definition imported from numbering.xml. */
+export interface NumberingLevel {
+  ilvl: number;
+  numFmt: 'bullet' | 'decimal' | 'lowerLetter' | 'upperLetter' | 'lowerRoman' | 'upperRoman' | string;
+  lvlText?: string;
+  start?: number;
+}
+
+export interface NumberingAbstract {
+  abstractId: string;
+  levels: NumberingLevel[];
+}
+
+export interface NumberingInstance {
+  numId: string;
+  abstractId: string;
 }
 
 /** Document properties. */
@@ -448,6 +496,12 @@ export interface DocumentModel {
   indexMarks?: IndexMark[];
   /** Document protection / forms lock (informational). */
   formsProtected?: boolean;
+  /** numbering.xml abstract definitions. */
+  numberingAbstracts?: NumberingAbstract[];
+  /** numbering.xml num instances. */
+  numberingInstances?: NumberingInstance[];
+  /** Opaque package parts preserved for round-trip (charts, themes…). */
+  opaqueParts?: Array<{ path: string; dataBase64: string; contentType?: string }>;
 }
 
 /** A4 portrait with 2.54 cm margins (1440 twips). */

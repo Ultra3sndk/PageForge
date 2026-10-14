@@ -155,7 +155,7 @@ export function shapeDrawingXml(block: ShapeBlock, paragraphXml: (p: Paragraph) 
     `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
     `<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">` +
     `<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">` +
-    `<wps:cNvCnPr/><wps:cNvSpPr/><wps:spPr>` +
+    `<wps:cNvSpPr/><wps:spPr>` +
     `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${String(geo.widthEmu)}" cy="${String(geo.heightEmu)}"/></a:xfrm>` +
     `<a:prstGeom prst="${prst}"><a:avLst/></a:prstGeom>${fill}${stroke}</wps:spPr>${textBody}` +
     `<wps:bodyPr/></wps:wsp></a:graphicData></a:graphic>`;
@@ -184,7 +184,7 @@ export function textBoxDrawingXml(
     `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
     `<a:graphicData uri="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">` +
     `<wps:wsp xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">` +
-    `<wps:cNvCnPr/><wps:cNvSpPr txBox="1"/><wps:spPr>` +
+    `<wps:cNvSpPr txBox="1"/><wps:spPr>` +
     `<a:xfrm><a:off x="0" y="0"/><a:ext cx="${String(geo.widthEmu)}" cy="${String(geo.heightEmu)}"/></a:xfrm>` +
     `<a:prstGeom prst="rect"><a:avLst/></a:prstGeom>${fill}${stroke}</wps:spPr>` +
     `<wps:txbx><w:txbxContent>${blocksXml}</w:txbxContent></wps:txbx>` +

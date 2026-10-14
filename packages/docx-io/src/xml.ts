@@ -1,9 +1,132 @@
 /**
- * Tiny XML helpers for WordprocessingML (no external DOM dependency).
- *
- * Enough to build and peel simple `w:document` trees. Escaping is strict;
- * attribute order is stable so golden tests stay readable.
+ * OOXML DOM helpers built on `@xmldom/xmldom` (no regex tree walking).
  */
+
+import { DOMParser, XMLSerializer } from '@xmldom/xmldom';
+
+export type XmlNode = Element;
+
+/** Parses an XML string into a Document. */
+export function parseXml(xml: string): Document {
+  const doc = new DOMParser().parseFromString(xml, 'text/xml');
+  const err = doc.getElementsByTagName('parsererror')[0];
+  if (err !== undefined) {
+    throw new Error(`XML parse error: ${err.textContent ?? 'unknown'}`);
+  }
+  return doc;
+}
+
+/** Serialises a node (or document element) back to XML. */
+export function serializeXml(node: Node): string {
+  return new XMLSerializer().serializeToString(node);
+}
+
+/** Local name without namespace prefix. */
+export function localName(node: Node | null | undefined): string {
+  if (node === null || node === undefined) return '';
+  if (node.nodeType !== 1) return '';
+  const el = node as Element;
+  return el.localName ?? el.nodeName.replace(/^.*:/, '');
+}
+
+/** True when element local name matches (any namespace). */
+export function isElement(node: Node | null | undefined, name: string): boolean {
+  return node !== null && node !== undefined && node.nodeType === 1 && localName(node) === name;
+}
+
+/** Direct child elements with the given local name. */
+export function children(parent: Element | Document | null | undefined, name: string): Element[] {
+  if (parent === null || parent === undefined) return [];
+  const out: Element[] = [];
+  const list = parent.childNodes;
+  for (let i = 0; i < list.length; i += 1) {
+    const n = list.item(i);
+    if (n !== null && isElement(n, name)) out.push(n as Element);
+  }
+  return out;
+}
+
+/** First direct child element with the given local name. */
+export function child(parent: Element | Document | null | undefined, name: string): Element | undefined {
+  return children(parent, name)[0];
+}
+
+/** All descendant elements with the given local name (document order). */
+export function descendants(root: Element | Document | null | undefined, name: string): Element[] {
+  if (root === null || root === undefined) return [];
+  const out: Element[] = [];
+  const walk = (node: Node): void => {
+    if (node.nodeType === 1 && localName(node) === name) out.push(node as Element);
+    const kids = node.childNodes;
+    for (let i = 0; i < kids.length; i += 1) {
+      const k = kids.item(i);
+      if (k !== null) walk(k);
+    }
+  };
+  const start = (root as Document).documentElement ?? (root as Element);
+  const kids = start === root ? root.childNodes : (root as Element).childNodes;
+  // Search from root itself if it matches, then descendants.
+  if ((root as Element).nodeType === 1 && localName(root as Element) === name) {
+    out.push(root as Element);
+  }
+  for (let i = 0; i < kids.length; i += 1) {
+    const k = kids.item(i);
+    if (k !== null) walk(k);
+  }
+  return out;
+}
+
+/** Attribute value by local name (any prefix: w:val, val, r:embed…). */
+export function attr(el: Element | null | undefined, name: string): string | undefined {
+  if (el === null || el === undefined) return undefined;
+  if (el.hasAttribute(name)) return el.getAttribute(name) ?? undefined;
+  const prefixed = el.getAttribute(`w:${name}`) ?? el.getAttribute(`r:${name}`);
+  if (prefixed !== null) return prefixed;
+  // Scan attributes for local-name match.
+  const attrs = el.attributes;
+  for (let i = 0; i < attrs.length; i += 1) {
+    const a = attrs.item(i);
+    if (a === null) continue;
+    const local = a.localName ?? a.name.replace(/^.*:/, '');
+    if (local === name) return a.value;
+  }
+  return undefined;
+}
+
+/** Numeric attribute. */
+export function numAttr(el: Element | null | undefined, name: string): number | undefined {
+  const raw = attr(el, name);
+  if (raw === undefined) return undefined;
+  const n = Number.parseInt(raw, 10);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/** Concatenates all descendant `t` text nodes (w:t). */
+export function collectText(root: Element | null | undefined): string {
+  if (root === null || root === undefined) return '';
+  let out = '';
+  const walk = (node: Node): void => {
+    if (node.nodeType === 1 && localName(node) === 't') {
+      out += node.textContent ?? '';
+      return;
+    }
+    if (node.nodeType === 1 && localName(node) === 'tab') {
+      out += '\t';
+      return;
+    }
+    if (node.nodeType === 1 && localName(node) === 'br') {
+      out += '\n';
+      return;
+    }
+    const kids = node.childNodes;
+    for (let i = 0; i < kids.length; i += 1) {
+      const k = kids.item(i);
+      if (k !== null) walk(k);
+    }
+  };
+  walk(root);
+  return out;
+}
 
 /** Escapes text for XML element / attribute content. */
 export function escapeXml(value: string): string {
@@ -15,52 +138,37 @@ export function escapeXml(value: string): string {
     .replaceAll("'", '&apos;');
 }
 
-/** Optional XML prefix (`w:`, `dc:`, …) before a local name. */
-const PREFIX = '(?:[A-Za-z_][\\w.-]*:)?';
-
-/** Collects elements named `local` (any namespace prefix). */
-export function childElements(xml: string, local: string): string[] {
-  const re = new RegExp(
-    `<${PREFIX}${local}\\b[^>]*\\/>|<${PREFIX}${local}\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}${local}>`,
-    'g',
-  );
-  const out: string[] = [];
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(xml)) !== null) {
-    out.push(match[0]);
+/** Direct child elements in document order (any name). */
+export function childElements(parent: Element | null | undefined): Element[] {
+  if (parent === null || parent === undefined) return [];
+  const out: Element[] = [];
+  const list = parent.childNodes;
+  for (let i = 0; i < list.length; i += 1) {
+    const n = list.item(i);
+    if (n !== null && n.nodeType === 1) out.push(n as Element);
   }
   return out;
 }
 
-/** Inner XML of the first element with the given local name, or undefined. */
-export function firstChildInner(xml: string, local: string): string | undefined {
-  const re = new RegExp(`<${PREFIX}${local}\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}${local}>`);
-  const match = re.exec(xml);
-  return match?.[1];
+/** Finds first element with local name under root (self excluded unless match). */
+export function first(root: Element | Document | null | undefined, name: string): Element | undefined {
+  if (root === null || root === undefined) return undefined;
+  if ((root as Element).nodeType === 1 && localName(root as Element) === name) {
+    return root as Element;
+  }
+  const found = descendants(root, name);
+  // descendants includes self if matching — filter to prefer deep search without double
+  return found[0];
 }
 
-/** Attribute value on the opening tag of `elementXml`. */
-export function attr(elementXml: string, name: string): string | undefined {
-  const re = new RegExp(`${PREFIX}${name}="([^"]*)"`);
-  return re.exec(elementXml)?.[1];
-}
-
-/** Concatenates all `w:t` text nodes inside a fragment. */
-export function collectText(xml: string): string {
-  const re = new RegExp(`<${PREFIX}t\\b[^>]*>([\\s\\S]*?)<\\/${PREFIX}t>`, 'g');
+/** Inner XML of an element's children. */
+export function innerXml(el: Element | null | undefined): string {
+  if (el === null || el === undefined) return '';
   let out = '';
-  let match: RegExpExecArray | null;
-  while ((match = re.exec(xml)) !== null) {
-    out += decodeXml(match[1] ?? '');
+  const kids = el.childNodes;
+  for (let i = 0; i < kids.length; i += 1) {
+    const k = kids.item(i);
+    if (k !== null) out += serializeXml(k);
   }
   return out;
-}
-
-function decodeXml(value: string): string {
-  return value
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&quot;', '"')
-    .replaceAll('&apos;', "'")
-    .replaceAll('&amp;', '&');
 }

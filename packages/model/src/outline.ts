@@ -13,6 +13,26 @@ import type {
   TocBlock,
 } from './types.js';
 
+/** Resolves outline level from style id/name (Heading1, Titre 1, titre1…). */
+export function resolveOutlineLevel(
+  doc: DocumentModel,
+  styleId: string | undefined,
+): number {
+  if (styleId === undefined) return 0;
+  const style = doc.styles.find((s) => s.id === styleId);
+  if (style?.outlineLevel !== undefined && style.outlineLevel > 0) {
+    return style.outlineLevel;
+  }
+  const candidates = [styleId, style?.name ?? ''];
+  for (const raw of candidates) {
+    const m =
+      /^(?:heading|titre|überschrift|titulo|titolo)\s*([1-9])$/i.exec(raw.trim()) ??
+      /^(?:Heading|Titre|Title|Überschrift)([1-9])$/i.exec(raw.trim());
+    if (m?.[1] !== undefined) return Number.parseInt(m[1], 10);
+  }
+  return style?.outlineLevel ?? 0;
+}
+
 /** Collects heading entries from the body for TOC generation. */
 export function collectHeadings(
   doc: DocumentModel,
@@ -21,8 +41,7 @@ export function collectHeadings(
   const out: Array<{ text: string; level: number; blockIndex: number; bookmark: string }> = [];
   doc.body.forEach((block, blockIndex) => {
     if (block.type !== 'paragraph') return;
-    const style = doc.styles.find((s) => s.id === block.styleId);
-    const level = style?.outlineLevel ?? 0;
+    const level = resolveOutlineLevel(doc, block.styleId);
     if (level < 1 || level > maxLevel) return;
     const text = block.runs.map((r) => r.text).join('');
     const bookmark = block.bookmark ?? `_Toc${String(blockIndex + 1)}`;
@@ -40,8 +59,7 @@ export function updateTableOfContents(doc: DocumentModel): DocumentModel {
 
   const body: Block[] = doc.body.map((block, index) => {
     if (block.type === 'paragraph') {
-      const style = doc.styles.find((s) => s.id === block.styleId);
-      if ((style?.outlineLevel ?? 0) >= 1 && block.bookmark === undefined) {
+      if (resolveOutlineLevel(doc, block.styleId) >= 1 && block.bookmark === undefined) {
         return { ...block, bookmark: `_Toc${String(index + 1)}` };
       }
       return block;

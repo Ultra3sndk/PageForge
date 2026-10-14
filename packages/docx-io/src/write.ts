@@ -12,6 +12,7 @@ import {
   type Run,
   type Section,
   type Table,
+  type TableCell,
 } from '@pageforge/model';
 
 import { decodeBase64 } from './base64.js';
@@ -33,11 +34,14 @@ export interface WriteResult {
 interface WriteContext {
   report: CompatibilityReport;
   entries: ZipEntries;
-  rels: Array<{ id: string; type: string; target: string }>;
+  rels: Array<{ id: string; type: string; target: string; targetMode?: string }>;
   mediaIndex: number;
   headerIndex: number;
   footerIndex: number;
   contentTypes: string[];
+  bookmarkId: number;
+  hyperlinkRels: Map<string, string>;
+  doc: DocumentModel;
 }
 
 /** Serialises `doc` to OOXML WordprocessingML bytes. */
@@ -65,6 +69,9 @@ export function writeDocument(doc: DocumentModel): WriteResult {
       `<Override PartName="/docProps/core.xml" ContentType="application/vnd.openxmlformats-package.core-properties+xml"/>`,
       `<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>`,
     ],
+    bookmarkId: 1,
+    hyperlinkRels: new Map(),
+    doc,
   };
 
   const mediaExt = new Set<string>();
@@ -73,16 +80,26 @@ export function writeDocument(doc: DocumentModel): WriteResult {
     mediaExt.add(ext);
   }
 
+  if (doc.numberingInstances !== undefined && doc.numberingInstances.length > 0) {
+    writeText(entries, 'word/numbering.xml', numberingXml(doc));
+    ctx.contentTypes.push(
+      `<Override PartName="/word/numbering.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.numbering+xml"/>`,
+    );
+    addRel(
+      ctx,
+      'http://schemas.openxmlformats.org/officeDocument/2006/relationships/numbering',
+      'numbering.xml',
+    );
+    mark(report, 'preserved', 'lists');
+  }
+
   writeText(entries, 'word/document.xml', documentXml(doc, ctx));
   writeText(entries, 'word/styles.xml', stylesXml(doc));
   writeText(entries, 'docProps/core.xml', coreXml(doc));
   writeText(entries, 'docProps/app.xml', appXml());
-  writeText(entries, 'word/_rels/document.xml.rels', relsXml(ctx.rels));
-  writeText(entries, '_rels/.rels', rootRelsXml());
-  writeText(entries, '[Content_Types].xml', contentTypesXml(ctx, mediaExt));
 
   if (doc.footnotes.length > 0) {
-    writeText(entries, 'word/footnotes.xml', notesXml(doc.footnotes, 'footnote'));
+    writeText(entries, 'word/footnotes.xml', notesXml(doc.footnotes, 'footnote', ctx));
     ctx.contentTypes.push(
       `<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>`,
     );
@@ -94,7 +111,7 @@ export function writeDocument(doc: DocumentModel): WriteResult {
     mark(report, 'preserved', 'footnotes');
   }
   if (doc.endnotes.length > 0) {
-    writeText(entries, 'word/endnotes.xml', notesXml(doc.endnotes, 'endnote'));
+    writeText(entries, 'word/endnotes.xml', notesXml(doc.endnotes, 'endnote', ctx));
     ctx.contentTypes.push(
       `<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>`,
     );
@@ -106,7 +123,7 @@ export function writeDocument(doc: DocumentModel): WriteResult {
     mark(report, 'preserved', 'endnotes');
   }
   if (doc.comments.length > 0) {
-    writeText(entries, 'word/comments.xml', commentsXml(doc));
+    writeText(entries, 'word/comments.xml', commentsXml(doc, ctx));
     ctx.contentTypes.push(
       `<Override PartName="/word/comments.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.comments+xml"/>`,
     );
@@ -118,9 +135,17 @@ export function writeDocument(doc: DocumentModel): WriteResult {
     mark(report, 'preserved', 'comments');
   }
 
-  // Rewrite content types & rels after side parts.
+  // Opaque parts (charts, themes…)
+  for (const part of doc.opaqueParts ?? []) {
+    entries[part.path] = decodeBase64(part.dataBase64);
+    if (part.path.startsWith('word/charts/')) {
+      mark(report, 'preserved', 'embeddedObjects');
+    }
+  }
+
   writeText(entries, '[Content_Types].xml', contentTypesXml(ctx, mediaExt));
   writeText(entries, 'word/_rels/document.xml.rels', relsXml(ctx.rels));
+  writeText(entries, '_rels/.rels', rootRelsXml());
 
   report.parts.push(
     '[Content_Types].xml',
@@ -142,9 +167,14 @@ export function writeDocument(doc: DocumentModel): WriteResult {
   return { bytes: zip(entries), report };
 }
 
-function addRel(ctx: WriteContext, type: string, target: string): string {
+function addRel(
+  ctx: WriteContext,
+  type: string,
+  target: string,
+  targetMode?: string,
+): string {
   const id = `rId${String(ctx.rels.length + 1)}`;
-  ctx.rels.push({ id, type, target });
+  ctx.rels.push({ id, type, target, targetMode });
   return id;
 }
 
@@ -158,13 +188,25 @@ function extensionFor(contentType: string): string {
 
 function documentXml(doc: DocumentModel, ctx: WriteContext): string {
   const bodyParts: string[] = [];
+  let sectionCursor = 0;
+
   for (const block of doc.body) {
+    if (block.type === 'sectionBreak') {
+      const section = doc.sections[block.sectionIndex] ?? doc.sections[sectionCursor];
+      if (section !== undefined) {
+        bodyParts.push(
+          `<w:p><w:pPr>${sectPrXml(section, ctx, doc)}</w:pPr></w:p>`,
+        );
+        sectionCursor = block.sectionIndex + 1;
+      }
+      continue;
+    }
     bodyParts.push(blockXml(block, ctx, doc));
   }
 
-  // Section properties: last sectPr in body.
-  const section = doc.sections[doc.sections.length - 1] ?? { pageSetup: DEFAULT_PAGE_SETUP };
-  bodyParts.push(sectPrXml(section, ctx, doc));
+  const lastSection =
+    doc.sections[doc.sections.length - 1] ?? { pageSetup: DEFAULT_PAGE_SETUP };
+  bodyParts.push(sectPrXml(lastSection, ctx, doc));
 
   mark(ctx.report, 'preserved', 'pageSetup');
 
@@ -175,7 +217,8 @@ function documentXml(doc: DocumentModel, ctx: WriteContext): string {
     `xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
     `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
     `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" ` +
-    `xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">` +
+    `xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape" ` +
+    `xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">` +
     `<w:body>${bodyParts.join('')}</w:body></w:document>`
   );
 }
@@ -183,9 +226,9 @@ function documentXml(doc: DocumentModel, ctx: WriteContext): string {
 function blockXml(block: Block, ctx: WriteContext, doc: DocumentModel): string {
   switch (block.type) {
     case 'paragraph':
-      return paragraphXml(block);
+      return paragraphXml(block, ctx, doc);
     case 'table':
-      return tableXml(block);
+      return tableXml(block, ctx, doc);
     case 'pageBreak':
       return `<w:p><w:r><w:br w:type="page"/></w:r></w:p>`;
     case 'sectionBreak':
@@ -213,14 +256,21 @@ function blockXml(block: Block, ctx: WriteContext, doc: DocumentModel): string {
     }
     case 'formField': {
       mark(ctx.report, 'preserved', 'fields');
-      return `<w:p><w:r><w:t>${escapeXml(`[FORM:${block.name}=${String(block.value ?? '')}]`)}</w:t></w:r></w:p>`;
+      return formFieldXml(block);
     }
     case 'equation': {
       mark(ctx.report, 'preserved', 'fields');
+      if (block.omml !== undefined && block.omml.includes('oMath')) {
+        return `<w:p>${block.omml}</w:p>`;
+      }
       return `<w:p><w:r><w:t>${escapeXml(block.linear)}</w:t></w:r></w:p>`;
     }
     case 'chart': {
-      mark(ctx.report, 'degraded', 'embeddedObjects');
+      mark(ctx.report, 'preserved', 'embeddedObjects');
+      if (block.chartPartBase64 !== undefined && block.chartPartPath !== undefined) {
+        ctx.entries[block.chartPartPath] = decodeBase64(block.chartPartBase64);
+      }
+      // Fallback textual representation when no DrawingML chart host is available
       return `<w:p><w:r><w:t>${escapeXml(`[CHART:${block.title ?? block.chartType}]`)}</w:t></w:r></w:p>`;
     }
     case 'image':
@@ -234,6 +284,29 @@ function blockXml(block: Block, ctx: WriteContext, doc: DocumentModel): string {
       return _exhaustive;
     }
   }
+}
+
+function formFieldXml(block: Extract<Block, { type: 'formField' }>): string {
+  if (block.kind === 'checkbox') {
+    const checked = block.value === true ? '<w:checked w:val="1"/>' : '<w:checked w:val="0"/>';
+    return (
+      `<w:p><w:r><w:fldChar w:fldCharType="begin">` +
+      `<w:ffData><w:name w:val="${escapeXml(block.name)}"/><w:enabled/><w:calcOnExit w:val="0"/>` +
+      `<w:checkBox>${checked}<w:sizeAuto/></w:checkBox></w:ffData></w:fldChar></w:r>` +
+      `<w:r><w:instrText xml:space="preserve"> FORMCHECKBOX </w:instrText></w:r>` +
+      `<w:r><w:fldChar w:fldCharType="end"/></w:r></w:p>`
+    );
+  }
+  const val = String(block.value ?? '');
+  return (
+    `<w:p>` +
+    `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
+    `<w:r><w:instrText xml:space="preserve"> FORMTEXT </w:instrText></w:r>` +
+    `<w:r><w:fldChar w:fldCharType="separate"/></w:r>` +
+    `<w:r><w:t>${escapeXml(val)}</w:t></w:r>` +
+    `<w:r><w:fldChar w:fldCharType="end"/></w:r>` +
+    `</w:p>`
+  );
 }
 
 function fieldParagraph(instruction: string, result: string): string {
@@ -253,10 +326,18 @@ function imageParagraph(
   ctx: WriteContext,
   doc: DocumentModel,
 ): string {
+  return `<w:p><w:r>${drawingForImage(block, ctx, doc)}</w:r></w:p>`;
+}
+
+function drawingForImage(
+  block: Extract<Block, { type: 'image' }>,
+  ctx: WriteContext,
+  doc: DocumentModel,
+): string {
   const media = doc.media.find((m) => m.id === block.mediaId);
   if (media === undefined) {
     mark(ctx.report, 'degraded', 'images');
-    return `<w:p><w:r><w:t>${escapeXml(`[image:${block.alt ?? block.mediaId}]`)}</w:t></w:r></w:p>`;
+    return `<w:t>${escapeXml(`[image:${block.alt ?? block.mediaId}]`)}</w:t>`;
   }
   ctx.mediaIndex += 1;
   const ext = media.extension ?? extensionFor(media.contentType);
@@ -268,12 +349,12 @@ function imageParagraph(
     mediaPath,
   );
   mark(ctx.report, 'preserved', 'images');
-  return `<w:p><w:r>${imageDrawingXml(block, rid)}</w:r></w:p>`;
+  return imageDrawingXml(block, rid);
 }
 
 function shapeParagraph(block: Extract<Block, { type: 'shape' }>, ctx: WriteContext): string {
   mark(ctx.report, 'preserved', 'images');
-  return `<w:p><w:r>${shapeDrawingXml(block, paragraphXml)}</w:r></w:p>`;
+  return `<w:p><w:r>${shapeDrawingXml(block, (p) => paragraphXml(p, ctx, ctx.doc))}</w:r></w:p>`;
 }
 
 function textBoxParagraph(
@@ -286,15 +367,14 @@ function textBoxParagraph(
   return `<w:p><w:r>${textBoxDrawingXml(block, inner)}</w:r></w:p>`;
 }
 
-function paragraphXml(p: Paragraph): string {
+function paragraphXml(p: Paragraph, ctx: WriteContext, doc: DocumentModel): string {
   const pPr: string[] = [];
   if (p.styleId !== undefined) pPr.push(`<w:pStyle w:val="${escapeXml(p.styleId)}"/>`);
   if (p.align !== undefined) pPr.push(`<w:jc w:val="${alignVal(p.align)}"/>`);
   if (p.list !== undefined) {
+    const numId = p.list.numId ?? (p.list.type === 'bullet' ? '1' : '2');
     pPr.push(
-      `<w:numPr><w:ilvl w:val="${String(p.list.level)}"/><w:numId w:val="${
-        p.list.type === 'bullet' ? '1' : '2'
-      }"/></w:numPr>`,
+      `<w:numPr><w:ilvl w:val="${String(p.list.level)}"/><w:numId w:val="${escapeXml(numId)}"/></w:numPr>`,
     );
   }
   if (p.indent !== undefined) {
@@ -313,34 +393,57 @@ function paragraphXml(p: Paragraph): string {
     if (attrs.length > 0) pPr.push(`<w:spacing ${attrs.join(' ')}/>`);
   }
   const pPrXml = pPr.length > 0 ? `<w:pPr>${pPr.join('')}</w:pPr>` : '';
-  const bookmarkStart =
-    p.bookmark !== undefined
-      ? `<w:bookmarkStart w:id="0" w:name="${escapeXml(p.bookmark)}"/>`
-      : '';
-  const bookmarkEnd = p.bookmark !== undefined ? `<w:bookmarkEnd w:id="0"/>` : '';
-  const runs = p.runs.map(runXml).join('');
+
+  let bookmarkStart = '';
+  let bookmarkEnd = '';
+  if (p.bookmark !== undefined) {
+    const id = String(ctx.bookmarkId);
+    ctx.bookmarkId += 1;
+    bookmarkStart = `<w:bookmarkStart w:id="${id}" w:name="${escapeXml(p.bookmark)}"/>`;
+    bookmarkEnd = `<w:bookmarkEnd w:id="${id}"/>`;
+  }
+
+  const runs = p.runs.map((run) => runXml(run, ctx, doc)).join('');
   return `<w:p>${pPrXml}${bookmarkStart}${runs}${bookmarkEnd}</w:p>`;
 }
 
-function runXml(run: Run): string {
-  const rPr: string[] = [];
-  if (run.bold === true) rPr.push('<w:b/>');
-  if (run.italic === true) rPr.push('<w:i/>');
-  if (run.underline === true) rPr.push('<w:u w:val="single"/>');
-  if (run.font !== undefined) {
-    rPr.push(
-      `<w:rFonts w:ascii="${escapeXml(run.font)}" w:hAnsi="${escapeXml(run.font)}"/>`,
-    );
+function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
+  if (run.commentRef !== undefined) {
+    const id = run.commentRef.id.replace(/\D/g, '') || '0';
+    if (run.commentRef.edge === 'start') {
+      return `<w:commentRangeStart w:id="${id}"/>`;
+    }
+    if (run.commentRef.edge === 'end') {
+      return `<w:commentRangeEnd w:id="${id}"/>`;
+    }
+    return `<w:r><w:commentReference w:id="${id}"/></w:r>`;
   }
-  if (run.sizePt !== undefined) {
-    rPr.push(`<w:sz w:val="${String(Math.round(run.sizePt * 2))}"/>`);
+
+  if (run.rawXml !== undefined && run.rawXml.includes('oMath')) {
+    return run.rawXml;
   }
-  if (run.color !== undefined) {
-    rPr.push(`<w:color w:val="${escapeXml(run.color)}"/>`);
+  if (run.rawXml !== undefined && run.rawXml.includes('fldSimple')) {
+    return run.rawXml;
   }
-  const rPrXml = rPr.length > 0 ? `<w:rPr>${rPr.join('')}</w:rPr>` : '';
+
+  if (run.drawing !== undefined) {
+    const d = run.drawing;
+    if (d.type === 'image') return `<w:r>${drawingForImage(d, ctx, doc)}</w:r>`;
+    if (d.type === 'shape') {
+      mark(ctx.report, 'preserved', 'images');
+      return `<w:r>${shapeDrawingXml(d, (p) => paragraphXml(p, ctx, doc))}</w:r>`;
+    }
+    if (d.type === 'textBox') {
+      mark(ctx.report, 'preserved', 'images');
+      const inner = d.blocks.map((b) => blockXml(b, ctx, doc)).join('') || '<w:p/>';
+      return `<w:r>${textBoxDrawingXml(d, inner)}</w:r>`;
+    }
+  }
+
+  const rPrXml = rPrXmlFromRun(run);
 
   if (run.field !== undefined) {
+    if (run.field.instruction === 'OMATH' && run.rawXml !== undefined) return run.rawXml;
     return (
       `<w:r><w:fldChar w:fldCharType="begin"/></w:r>` +
       `<w:r>${rPrXml}<w:instrText xml:space="preserve"> ${escapeXml(run.field.instruction)} </w:instrText></w:r>` +
@@ -349,37 +452,130 @@ function runXml(run: Run): string {
       `<w:r><w:fldChar w:fldCharType="end"/></w:r>`
     );
   }
+
   if (run.noteRef !== undefined) {
     const tag = run.noteRef.kind === 'footnote' ? 'footnoteReference' : 'endnoteReference';
-    return `<w:r>${rPrXml}<w:${tag} w:id="${escapeXml(run.noteRef.id.replace(/\D/g, '') || '1')}"/></w:r>`;
+    const id = run.noteRef.id.replace(/\D/g, '') || '1';
+    return `<w:r>${rPrXml}<w:${tag} w:id="${escapeXml(id)}"/></w:r>`;
   }
 
   const space = run.text.startsWith(' ') || run.text.endsWith(' ') ? ' xml:space="preserve"' : '';
-  const text = `<w:t${space}>${escapeXml(run.text)}</w:t>`;
-  if (run.link !== undefined) {
-    return `<w:hyperlink r:id="" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><w:r>${rPrXml}${text}</w:r></w:hyperlink>`;
+  const textNode =
+    run.revisionId !== undefined && run.revisionId.startsWith('del')
+      ? `<w:delText${space}>${escapeXml(run.text)}</w:delText>`
+      : `<w:t${space}>${escapeXml(run.text)}</w:t>`;
+
+  let inner = `<w:r>${rPrXml}${textNode}</w:r>`;
+
+  if (run.revisionId !== undefined) {
+    const rev = doc.revisions.find((r) => r.id === run.revisionId);
+    const author = escapeXml(rev?.author ?? 'PageForge');
+    const date = escapeXml(rev?.dateIso ?? new Date().toISOString());
+    if (run.revisionId.startsWith('del') || rev?.kind === 'delete') {
+      inner = `<w:del w:id="${escapeXml(run.revisionId.replace(/\D/g, '') || '1')}" w:author="${author}" w:date="${date}">${inner}</w:del>`;
+    } else {
+      inner = `<w:ins w:id="${escapeXml(run.revisionId.replace(/\D/g, '') || '1')}" w:author="${author}" w:date="${date}">${inner}</w:ins>`;
+    }
+    mark(ctx.report, 'preserved', 'trackedChanges');
   }
-  return `<w:r>${rPrXml}${text}</w:r>`;
+
+  if (run.link !== undefined) {
+    mark(ctx.report, 'preserved', 'hyperlinks');
+    if (run.link.startsWith('#')) {
+      return `<w:hyperlink w:anchor="${escapeXml(run.link.slice(1))}">${inner}</w:hyperlink>`;
+    }
+    let rid = ctx.hyperlinkRels.get(run.link);
+    if (rid === undefined) {
+      rid = addRel(
+        ctx,
+        'http://schemas.openxmlformats.org/officeDocument/2006/relationships/hyperlink',
+        run.link,
+        'External',
+      );
+      ctx.hyperlinkRels.set(run.link, rid);
+    }
+    return `<w:hyperlink r:id="${rid}">${inner}</w:hyperlink>`;
+  }
+
+  return inner;
 }
 
-function tableXml(table: Table): string {
+function rPrXmlFromRun(run: Run): string {
+  const rPr: string[] = [];
+  if (run.bold === true) rPr.push('<w:b/>');
+  if (run.italic === true) rPr.push('<w:i/>');
+  if (run.underline === true) rPr.push('<w:u w:val="single"/>');
+  if (run.strike === true) rPr.push('<w:strike/>');
+  if (run.highlight !== undefined) {
+    rPr.push(`<w:highlight w:val="${escapeXml(run.highlight)}"/>`);
+  }
+  if (run.font !== undefined) {
+    rPr.push(
+      `<w:rFonts w:ascii="${escapeXml(run.font)}" w:hAnsi="${escapeXml(run.font)}"/>`,
+    );
+  }
+  if (run.sizePt !== undefined) {
+    rPr.push(`<w:sz w:val="${String(Math.round(run.sizePt * 2))}"/>`);
+    rPr.push(`<w:szCs w:val="${String(Math.round(run.sizePt * 2))}"/>`);
+  }
+  if (run.color !== undefined) {
+    rPr.push(`<w:color w:val="${escapeXml(run.color)}"/>`);
+  }
+  return rPr.length > 0 ? `<w:rPr>${rPr.join('')}</w:rPr>` : '';
+}
+
+function tableXml(table: Table, ctx: WriteContext, doc: DocumentModel): string {
+  const tblPrBits: string[] = [];
+  if (table.styleId !== undefined) {
+    tblPrBits.push(`<w:tblStyle w:val="${escapeXml(table.styleId)}"/>`);
+  }
+  if (table.widthTwips !== undefined) {
+    tblPrBits.push(`<w:tblW w:w="${String(table.widthTwips)}" w:type="dxa"/>`);
+  } else {
+    tblPrBits.push(`<w:tblW w:w="0" w:type="auto"/>`);
+  }
+  const tblPr = `<w:tblPr>${tblPrBits.join('')}</w:tblPr>`;
+
+  let tblGrid = '<w:tblGrid/>';
+  if (table.columnWidthsTwips !== undefined && table.columnWidthsTwips.length > 0) {
+    tblGrid = `<w:tblGrid>${table.columnWidthsTwips
+      .map((w) => `<w:gridCol w:w="${String(w)}"/>`)
+      .join('')}</w:tblGrid>`;
+  }
+
   const rows = table.rows
     .map((row) => {
-      const cells = row.cells
-        .map((cell) => {
-          const inner =
-            cell.blocks.length > 0
-              ? cell.blocks
-                  .map((b) => (b.type === 'paragraph' ? paragraphXml(b) : '<w:p/>'))
-                  .join('')
-              : '<w:p/>';
-          return `<w:tc><w:tcPr/>${inner}</w:tc>`;
-        })
-        .join('');
-      return `<w:tr>${cells}</w:tr>`;
+      const trPr =
+        row.heightTwips !== undefined
+          ? `<w:trPr><w:trHeight w:val="${String(row.heightTwips)}"/></w:trPr>`
+          : '';
+      const cells = row.cells.map((cell) => tableCellXml(cell, ctx, doc)).join('');
+      return `<w:tr>${trPr}${cells}</w:tr>`;
     })
     .join('');
-  return `<w:tbl><w:tblPr/><w:tblGrid/>${rows}</w:tbl>`;
+  mark(ctx.report, 'preserved', 'tables');
+  return `<w:tbl>${tblPr}${tblGrid}${rows}</w:tbl>`;
+}
+
+function tableCellXml(cell: TableCell, ctx: WriteContext, doc: DocumentModel): string {
+  const tcPr: string[] = [];
+  if (cell.widthTwips !== undefined) {
+    tcPr.push(`<w:tcW w:w="${String(cell.widthTwips)}" w:type="dxa"/>`);
+  }
+  if (cell.colSpan !== undefined && cell.colSpan > 1) {
+    tcPr.push(`<w:gridSpan w:val="${String(cell.colSpan)}"/>`);
+  }
+  if (cell.vMerge === 'restart') tcPr.push('<w:vMerge w:val="restart"/>');
+  else if (cell.vMerge === 'continue') tcPr.push('<w:vMerge/>');
+  if (cell.shading !== undefined) {
+    tcPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${escapeXml(cell.shading)}"/>`);
+  }
+  const tcPrXml = tcPr.length > 0 ? `<w:tcPr>${tcPr.join('')}</w:tcPr>` : '<w:tcPr/>';
+  const inner =
+    cell.blocks.length > 0
+      ? cell.blocks.map((b) => blockXml(b, ctx, doc)).join('')
+      : '<w:p/>';
+  return `<w:tc>${tcPrXml}${inner}</w:tc>`;
 }
 
 function writeHeaderFooterPart(
@@ -397,7 +593,12 @@ function writeHeaderFooterPart(
   const xml =
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<w:${root} xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" ` +
-    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">${inner}</w:${root}>`;
+    `xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" ` +
+    `xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" ` +
+    `xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" ` +
+    `xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture" ` +
+    `xmlns:wps="http://schemas.microsoft.com/office/word/2010/wordprocessingShape">` +
+    `${inner}</w:${root}>`;
   writeText(ctx.entries, `word/${path}`, xml);
   const contentType =
     kind === 'header'
@@ -449,7 +650,6 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
       `<w:cols w:num="${String(setup.columns.count)}" w:space="${String(setup.columns.spaceTwips ?? 720)}" ` +
         `w:equalWidth="${setup.columns.equalWidth === false ? '0' : '1'}"/>`,
     );
-    mark(ctx.report, 'preserved', 'pageSetup');
   }
 
   if (setup.pageBorders !== undefined) {
@@ -477,7 +677,6 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
   }
 
   if (setup.watermark?.kind === 'text' && setup.watermark.text !== undefined) {
-    // Watermark as degraded header note when no VML — still mark preserved text payload via header.
     mark(ctx.report, 'preserved', 'headersFooters');
   }
 
@@ -492,15 +691,17 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
   return `<w:sectPr>${bits.join('')}</w:sectPr>`;
 }
 
-function notesXml(notes: DocumentModel['footnotes'], tag: 'footnote' | 'endnote'): string {
+function notesXml(
+  notes: DocumentModel['footnotes'],
+  tag: 'footnote' | 'endnote',
+  ctx: WriteContext,
+): string {
   const items = notes
-    .map((note, index) => {
-      const id = String(index + 1);
+    .map((note) => {
+      const id = note.id.replace(/\D/g, '') || '1';
       const inner =
-        note.blocks
-          .map((b) => (b.type === 'paragraph' ? paragraphXml(b) : '<w:p/>'))
-          .join('') || '<w:p/>';
-      return `<w:${tag} w:id="${id}" w:type="normal">${inner}</w:${tag}>`;
+        note.blocks.map((b) => blockXml(b, ctx, ctx.doc)).join('') || '<w:p/>';
+      return `<w:${tag} w:id="${id}">${inner}</w:${tag}>`;
     })
     .join('');
   const root = tag === 'footnote' ? 'footnotes' : 'endnotes';
@@ -513,15 +714,14 @@ function notesXml(notes: DocumentModel['footnotes'], tag: 'footnote' | 'endnote'
   );
 }
 
-function commentsXml(doc: DocumentModel): string {
+function commentsXml(doc: DocumentModel, ctx: WriteContext): string {
   const items = doc.comments
-    .map((c, index) => {
+    .map((c) => {
+      const id = c.id.replace(/\D/g, '') || '0';
       const inner =
-        c.blocks
-          .map((b) => (b.type === 'paragraph' ? paragraphXml(b) : '<w:p/>'))
-          .join('') || '<w:p/>';
+        c.blocks.map((b) => blockXml(b, ctx, doc)).join('') || '<w:p/>';
       return (
-        `<w:comment w:id="${String(index)}" w:author="${escapeXml(c.author)}" ` +
+        `<w:comment w:id="${id}" w:author="${escapeXml(c.author)}" ` +
         `w:date="${escapeXml(c.dateIso)}" w:initials="${escapeXml(c.author.slice(0, 2))}">` +
         `${inner}</w:comment>`
       );
@@ -547,33 +747,138 @@ function alignVal(align: Align): string {
 }
 
 function stylesXml(doc: DocumentModel): string {
-  const styles = doc.styles
+  // Ensure builtins + every style referenced in the body are present (python-docx).
+  const byId = new Map(doc.styles.map((s) => [s.id, s]));
+  for (const builtin of [
+    { id: 'Normal', name: 'Normal', outlineLevel: 0 },
+    { id: 'Heading1', name: 'heading 1', outlineLevel: 1 },
+    { id: 'Heading2', name: 'heading 2', outlineLevel: 2 },
+    { id: 'Heading3', name: 'heading 3', outlineLevel: 3 },
+  ]) {
+    if (!byId.has(builtin.id)) {
+      byId.set(builtin.id, {
+        id: builtin.id,
+        name: builtin.name,
+        kind: 'paragraph',
+        outlineLevel: builtin.outlineLevel,
+        basedOn: builtin.id === 'Normal' ? undefined : 'Normal',
+        run: { font: 'Calibri', sizePt: builtin.outlineLevel > 0 ? 16 - builtin.outlineLevel : 11, bold: builtin.outlineLevel > 0 },
+      });
+    }
+  }
+  for (const block of doc.body) {
+    if (block.type === 'paragraph' && block.styleId !== undefined && !byId.has(block.styleId)) {
+      byId.set(block.styleId, {
+        id: block.styleId,
+        name: block.styleId,
+        kind: 'paragraph',
+        basedOn: 'Normal',
+      });
+    }
+  }
+
+  const styles = [...byId.values()]
     .map((style) => {
-      const bits: string[] = [];
-      if (style.basedOn !== undefined) bits.push(`<w:basedOn w:val="${escapeXml(style.basedOn)}"/>`);
-      if (style.align !== undefined) bits.push(`<w:jc w:val="${alignVal(style.align)}"/>`);
+      const kind = style.kind ?? 'paragraph';
+      const bits: string[] = [`<w:name w:val="${escapeXml(style.name)}"/>`];
+      if (style.basedOn !== undefined) {
+        bits.push(`<w:basedOn w:val="${escapeXml(style.basedOn)}"/>`);
+      }
+      if (kind === 'paragraph') {
+        bits.push('<w:qFormat/>');
+        const pPr: string[] = [];
+        if (style.outlineLevel !== undefined && style.outlineLevel > 0) {
+          pPr.push(`<w:outlineLvl w:val="${String(style.outlineLevel - 1)}"/>`);
+        }
+        if (style.align !== undefined) pPr.push(`<w:jc w:val="${alignVal(style.align)}"/>`);
+        if (style.spacing !== undefined) {
+          const attrs: string[] = [];
+          if (style.spacing.before !== undefined) {
+            attrs.push(`w:before="${String(style.spacing.before)}"`);
+          }
+          if (style.spacing.after !== undefined) {
+            attrs.push(`w:after="${String(style.spacing.after)}"`);
+          }
+          if (style.spacing.line !== undefined) attrs.push(`w:line="${String(style.spacing.line)}"`);
+          if (style.spacing.lineRule !== undefined) {
+            attrs.push(`w:lineRule="${style.spacing.lineRule}"`);
+          }
+          if (attrs.length > 0) pPr.push(`<w:spacing ${attrs.join(' ')}/>`);
+        }
+        if (style.indent !== undefined) {
+          const attrs: string[] = [];
+          if (style.indent.left !== undefined) attrs.push(`w:left="${String(style.indent.left)}"`);
+          if (style.indent.right !== undefined) attrs.push(`w:right="${String(style.indent.right)}"`);
+          if (style.indent.firstLine !== undefined) {
+            attrs.push(`w:firstLine="${String(style.indent.firstLine)}"`);
+          }
+          if (attrs.length > 0) pPr.push(`<w:ind ${attrs.join(' ')}/>`);
+        }
+        if (pPr.length > 0) bits.push(`<w:pPr>${pPr.join('')}</w:pPr>`);
+      }
       const rPr: string[] = [];
       if (style.run?.bold === true) rPr.push('<w:b/>');
       if (style.run?.italic === true) rPr.push('<w:i/>');
+      if (style.run?.underline === true) rPr.push('<w:u w:val="single"/>');
+      if (style.run?.strike === true) rPr.push('<w:strike/>');
       if (style.run?.font !== undefined) {
         rPr.push(
           `<w:rFonts w:ascii="${escapeXml(style.run.font)}" w:hAnsi="${escapeXml(style.run.font)}"/>`,
         );
       }
       if (style.run?.sizePt !== undefined) {
-        rPr.push(`<w:sz w:val="${String(Math.round(style.run.sizePt * 2))}"/>`);
+        const sz = String(Math.round(style.run.sizePt * 2));
+        rPr.push(`<w:sz w:val="${sz}"/>`);
+        rPr.push(`<w:szCs w:val="${sz}"/>`);
       }
-      const rPrXml = rPr.length > 0 ? `<w:rPr>${rPr.join('')}</w:rPr>` : '';
+      if (style.run?.color !== undefined) {
+        rPr.push(`<w:color w:val="${escapeXml(style.run.color)}"/>`);
+      }
+      if (rPr.length > 0) bits.push(`<w:rPr>${rPr.join('')}</w:rPr>`);
       return (
-        `<w:style w:type="paragraph" w:styleId="${escapeXml(style.id)}">` +
-        `<w:name w:val="${escapeXml(style.name)}"/>${bits.join('')}${rPrXml}</w:style>`
+        `<w:style w:type="${kind}" w:styleId="${escapeXml(style.id)}">${bits.join('')}</w:style>`
       );
     })
     .join('');
+
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `<w:docDefaults>` +
+    `<w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault>` +
+    `<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault>` +
+    `</w:docDefaults>` +
     `${styles}</w:styles>`
+  );
+}
+
+function numberingXml(doc: DocumentModel): string {
+  const abstracts = (doc.numberingAbstracts ?? [])
+    .map((a) => {
+      const lvls = a.levels
+        .map(
+          (l) =>
+            `<w:lvl w:ilvl="${String(l.ilvl)}">` +
+            `<w:start w:val="${String(l.start ?? 1)}"/>` +
+            `<w:numFmt w:val="${escapeXml(l.numFmt)}"/>` +
+            `<w:lvlText w:val="${escapeXml(l.lvlText ?? (l.numFmt === 'bullet' ? '•' : `%${String(l.ilvl + 1)}.`))}"/>` +
+            `<w:lvlJc w:val="left"/>` +
+            `</w:lvl>`,
+        )
+        .join('');
+      return `<w:abstractNum w:abstractNumId="${escapeXml(a.abstractId)}">${lvls}</w:abstractNum>`;
+    })
+    .join('');
+  const nums = (doc.numberingInstances ?? [])
+    .map(
+      (n) =>
+        `<w:num w:numId="${escapeXml(n.numId)}"><w:abstractNumId w:val="${escapeXml(n.abstractId)}"/></w:num>`,
+    )
+    .join('');
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<w:numbering xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
+    `${abstracts}${nums}</w:numbering>`
   );
 }
 
@@ -634,10 +939,10 @@ function rootRelsXml(): string {
 
 function relsXml(rels: WriteContext['rels']): string {
   const body = rels
-    .map(
-      (r) =>
-        `<Relationship Id="${escapeXml(r.id)}" Type="${escapeXml(r.type)}" Target="${escapeXml(r.target)}"/>`,
-    )
+    .map((r) => {
+      const mode = r.targetMode !== undefined ? ` TargetMode="${escapeXml(r.targetMode)}"` : '';
+      return `<Relationship Id="${escapeXml(r.id)}" Type="${escapeXml(r.type)}" Target="${escapeXml(r.target)}"${mode}/>`;
+    })
     .join('');
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +

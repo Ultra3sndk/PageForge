@@ -49,8 +49,17 @@ export function documentPlainText(doc: DocumentModel): string {
 
 function blockPlainText(block: Block): string[] {
   switch (block.type) {
-    case 'paragraph':
-      return [block.runs.map((run) => run.text).join('')];
+    case 'paragraph': {
+      const parts: string[] = [];
+      for (const run of block.runs) {
+        if (run.drawing !== undefined) {
+          parts.push(...blockPlainText(run.drawing));
+        } else {
+          parts.push(run.text);
+        }
+      }
+      return [parts.join('')];
+    }
     case 'pageBreak':
     case 'sectionBreak':
       return [''];
