@@ -78,6 +78,7 @@ def stats(path: str) -> dict:
         pagebr=c('w:type="page"'),
         ffdata=c("ffData"),
         merge=c("MERGEFIELD"),
+        sdtchk=c("w14:checkbox"),
     )
     n = z.namelist()
     s["comments"] = (

@@ -1,6 +1,6 @@
 /**
- * Equality regression vs fixtures/corpus (full audit corpus, 15 files).
- * Asserts OOXML counters are equal after PageForge round-trip — not mere presence.
+ * Equality regression vs fixtures/corpus (full audit corpus).
+ * Asserts OOXML counters AND paragraph text / run properties — not mere presence.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -12,7 +12,8 @@ import { homedir } from 'node:os';
 import { describe, expect, it } from 'vitest';
 
 import { readDocument, writeDocument } from '@pageforge/docx-io';
-import { documentToPdf } from '../../../apps/desktop/src/renderer/pdf.js';
+import { documentToPdf } from '../../../apps/desktop/src/pdf/pdf-lib-export.js';
+import { documentToPrintHtml } from '../../../apps/desktop/src/renderer/document-html.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const corpusDir = path.join(root, 'fixtures/corpus');
@@ -30,6 +31,11 @@ const EQUALITY_KEYS = [
   'tables',
   'cells',
   'sections',
+  'bold',
+  'strike',
+  'hl',
+  'shd',
+  'numPr',
   'gridSpan',
   'vMerge',
   'nested_tbl',
@@ -57,6 +63,7 @@ const EQUALITY_KEYS = [
   'ffdata',
   'fld',
   'merge',
+  'sdtchk',
   'comments',
   'footnotes',
   'media',
@@ -99,12 +106,27 @@ function pdfPageCount(pdfPath: string): number {
   return matches?.length ?? 0;
 }
 
-function closeWordDocuments(): void {
-  spawnSync(
-    'osascript',
-    ['-e', 'tell application "Microsoft Word" to close every document saving no'],
-    { encoding: 'utf8', timeout: 30_000 },
-  );
+/** Close only documents whose names we opened — never `close every document`. */
+function closeWordDocumentsByName(names: string[]): void {
+  for (const name of names) {
+    const script =
+      `tell application "Microsoft Word"\n` +
+      `  try\n` +
+      `    close (every document whose name is ${JSON.stringify(name)}) saving no\n` +
+      `  end try\n` +
+      `end tell`;
+    spawnSync('osascript', ['-e', script], { encoding: 'utf8', timeout: 30_000 });
+  }
+}
+
+function paragraphTexts(filePath: string): string[] {
+  const py =
+    'from docx import Document\n' +
+    `d=Document(${JSON.stringify(filePath)})\n` +
+    'print("\\n".join(p.text.replace("\\n"," ") for p in d.paragraphs))\n';
+  const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+  return r.stdout.replace(/\n$/, '').split('\n');
 }
 
 describe('corpus equality (python-docx + OOXML counts)', () => {
@@ -132,14 +154,36 @@ describe('corpus equality (python-docx + OOXML counts)', () => {
       }
       expect(diffs, diffs.join('; ')).toEqual([]);
     });
+
+    it(`${file}: paragraph texts equal`, () => {
+      const srcPath = path.join(corpusDir, file);
+      const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
+      const outPath = path.join(cache, `text-${file}`);
+      writeFileSync(outPath, writeDocument(document).bytes);
+      const a = paragraphTexts(srcPath);
+      const b = paragraphTexts(outPath);
+      expect(b).toEqual(a);
+    });
   }
 });
 
 describe('corpus PDF Unicode + pagination', () => {
   for (const file of files) {
-    it(`${file}: PDF has header, no /Next 0 0 R, preserves accents in model`, async () => {
+    it(`${file}: print HTML keeps accents; pdf-lib has header and no /Next 0 0 R`, async () => {
       const srcPath = path.join(corpusDir, file);
       const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
+      const html = documentToPrintHtml(document);
+      expect(html).toContain('charset="utf-8"');
+      // Accent / non-ASCII probes when present in the model
+      const plain = document.body
+        .flatMap((b) => (b.type === 'paragraph' ? b.runs.map((r) => r.text) : []))
+        .join('');
+      for (const ch of ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç']) {
+        if (plain.includes(ch)) {
+          expect(html).toContain(ch);
+        }
+      }
+
       const pdf = await documentToPdf(document, { bookmarks: true, links: true });
       const latin = new TextDecoder('latin1').decode(pdf);
       expect(latin.startsWith('%PDF-1')).toBe(true);
@@ -152,27 +196,26 @@ describe('corpus PDF Unicode + pagination', () => {
 describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
   it('Word opens every PF round-trip without repair dialog', { timeout: 300_000 }, () => {
     if (!runWord || !existsSync(wordApp)) {
-      expect(true).toBe(true);
+      expect(runWord ? existsSync(wordApp) : true).toBe(true);
       return;
     }
     mkdirSync(cache, { recursive: true });
-    const pfPaths: string[] = [];
+    const openedNames: string[] = [];
+    const failures: string[] = [];
+
     for (const file of files) {
       const srcPath = path.join(corpusDir, file);
       const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-      const pfPath = path.join(cache, `word-${file}`);
+      const pfName = `pf-eq-${file}`;
+      const pfPath = path.join(cache, pfName);
       writeFileSync(pfPath, writeDocument(document).bytes);
-      pfPaths.push(pfPath);
-    }
 
-    closeWordDocuments();
-    const failures: string[] = [];
-    for (const pfPath of pfPaths) {
       const opened = spawnSync('open', ['-a', wordApp, pfPath], { encoding: 'utf8' });
       if (opened.status !== 0) {
-        failures.push(`${pfPath}: open failed`);
+        failures.push(`${pfName}: open failed`);
         continue;
       }
+      openedNames.push(pfName);
       spawnSync('sleep', ['3']);
       const nameResult = spawnSync(
         'osascript',
@@ -181,11 +224,13 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
       );
       const name = (nameResult.stdout || '').trim();
       if (nameResult.status !== 0 || name.length === 0 || /^Document\d+$/i.test(name)) {
-        failures.push(`${path.basename(pfPath)}: name=${JSON.stringify(name)} err=${nameResult.stderr}`);
+        failures.push(`${pfName}: name=${JSON.stringify(name)} err=${nameResult.stderr}`);
       }
-      closeWordDocuments();
+      // Close only what we opened (by exact file name), never every document.
+      closeWordDocumentsByName([pfName]);
       spawnSync('sleep', ['1']);
     }
+    closeWordDocumentsByName(openedNames);
     expect(failures, failures.join('\n')).toEqual([]);
   });
 });
@@ -194,12 +239,12 @@ describe('corpus LibreOffice pages (PAGEFORGE_VERIFY_LIBREOFFICE=1)', () => {
   for (const file of files) {
     it(`${file}: LO page counts equal orig vs PF`, () => {
       if (!runLo) {
-        expect(true).toBe(true);
+        expect(runLo).toBe(false);
         return;
       }
       const soffice = findSoffice();
       if (soffice === undefined) {
-        expect(true).toBe(true);
+        expect(soffice).toBeDefined();
         return;
       }
       mkdirSync(cache, { recursive: true });
