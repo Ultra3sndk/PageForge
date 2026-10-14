@@ -1,9 +1,11 @@
-# Colonnes, sections et filigrane
+# Colonnes, sections, bordures, filigrane
 
-- Ajoutez une **section** (saut + nouveau `pageSetup`)
-- **Orientation** portrait / paysage par section
-- **Colonnes** (`cols` OOXML)
-- **Bordures de page**
-- **Filigrane** texte (ex. CONFIDENTIEL)
+Panneau **Outils** → **Mise en page** :
 
-Plusieurs sections peuvent coexister dans un même document.
+- 1 / 2 / 3 colonnes
+- Basculer portrait / paysage
+- Bordures de page
+- Filigrane texte
+
+À l’import, PageForge lit **toutes** les sections (`sectPr` dans les paragraphes
+et en fin de corps) : colonnes, orientation et bordures sont conservées.

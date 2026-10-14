@@ -42,7 +42,7 @@ export function insertImage(
     name: args.alt ?? mediaId,
     description: args.alt,
   };
-  let next = upsertMedia(doc, {
+  const next = upsertMedia(doc, {
     id: mediaId,
     contentType: args.contentType ?? 'image/png',
     dataBase64: args.dataBase64 ?? TINY_PNG_BASE64,

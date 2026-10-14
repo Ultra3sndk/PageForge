@@ -8,7 +8,6 @@ import {
   createEmptyDocument,
   type Align,
   type Block,
-  type ChartBlock,
   type DocumentModel,
   type EquationBlock,
   type FormFieldBlock,
@@ -38,12 +37,13 @@ import {
   children,
   collectText,
   first,
-  innerXml,
-  isElement,
   localName,
   numAttr,
   parseXml,
   serializeXml,
+  type XmlDocument,
+  type XmlElement,
+  type XmlNode,
 } from './xml.js';
 import { readText, unzip, type ZipEntries } from './zip.js';
 
@@ -182,10 +182,10 @@ export function readDocument(bytes: Uint8Array): ReadResult {
   return { document, report };
 }
 
-function descendantsAll(root: Document | Element, name: string): Element[] {
-  const out: Element[] = [];
-  const walk = (node: Node): void => {
-    if (node.nodeType === 1 && localName(node) === name) out.push(node as Element);
+function descendantsAll(root: XmlDocument | XmlElement, name: string): XmlElement[] {
+  const out: XmlElement[] = [];
+  const walk = (node: XmlNode): void => {
+    if (node.nodeType === 1 && localName(node) === name) out.push(node as XmlElement);
     const kids = node.childNodes;
     for (let i = 0; i < kids.length; i += 1) {
       const k = kids.item(i);
@@ -213,7 +213,7 @@ function parseRels(xml: string | undefined): Map<string, string> {
 }
 
 function parseBodyWithSections(
-  bodyEl: Element,
+  bodyEl: XmlElement,
   ctx: ReadCtx,
 ): { blocks: Block[]; sections: Section[] } {
   const blocks: Block[] = [];
@@ -252,14 +252,14 @@ function parseBodyWithSections(
   return { blocks, sections };
 }
 
-function buildSection(sectPr: Element, ctx: ReadCtx, extras: Partial<Section>): Section {
+function buildSection(sectPr: XmlElement, ctx: ReadCtx, extras: Partial<Section>): Section {
   const pageSetup = parseSectPr(sectPr);
   const section: Section = { pageSetup, ...extras, ...parseHeaderFooterRefs(sectPr, ctx) };
   if (child(sectPr, 'titlePg') !== undefined) section.titlePage = true;
   return section;
 }
 
-function parseHeaderFooterRefs(sectPr: Element, ctx: ReadCtx): Partial<Section> {
+function parseHeaderFooterRefs(sectPr: XmlElement, ctx: ReadCtx): Partial<Section> {
   const out: Partial<Section> = {};
   for (const ref of children(sectPr, 'headerReference')) {
     const type = attr(ref, 'type') ?? 'default';
@@ -316,7 +316,7 @@ function loadHeaderFooter(rid: string, ctx: ReadCtx): HeaderFooter | undefined {
   }
 }
 
-function parseBlockChildren(parent: Element, ctx: ReadCtx): Block[] {
+function parseBlockChildren(parent: XmlElement, ctx: ReadCtx): Block[] {
   const blocks: Block[] = [];
   for (const el of childElements(parent)) {
     const name = localName(el);
@@ -334,7 +334,7 @@ function parseBlockChildren(parent: Element, ctx: ReadCtx): Block[] {
  * Parses a paragraph: keeps text runs AND drawings in order; never drops text
  * when a drawing is present. Section breaks are handled by the caller.
  */
-function parseParagraphElement(pEl: Element, ctx: ReadCtx): Block[] {
+function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
   // Page break only?
   for (const br of descendantsAll(pEl, 'br')) {
     if (attr(br, 'type') === 'page') {
@@ -473,7 +473,7 @@ function parseParagraphElement(pEl: Element, ctx: ReadCtx): Block[] {
   return [para];
 }
 
-function detectFormField(pEl: Element, instr: string | undefined): FormFieldBlock | undefined {
+function detectFormField(pEl: XmlElement, instr: string | undefined): FormFieldBlock | undefined {
   const ffData = first(pEl, 'ffData');
   if (ffData === undefined && instr === undefined) return undefined;
   const name = attr(child(ffData, 'name'), 'val') ?? 'field';
@@ -498,7 +498,7 @@ function detectFormField(pEl: Element, instr: string | undefined): FormFieldBloc
   return undefined;
 }
 
-function extractComplexFieldInstruction(pEl: Element): string | undefined {
+function extractComplexFieldInstruction(pEl: XmlElement): string | undefined {
   const parts: string[] = [];
   for (const el of descendantsAll(pEl, 'instrText')) {
     parts.push(el.textContent ?? '');
@@ -507,11 +507,11 @@ function extractComplexFieldInstruction(pEl: Element): string | undefined {
   return joined.length > 0 ? joined : undefined;
 }
 
-function parseParagraphContent(pEl: Element, ctx: ReadCtx): Run[] {
+function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
   const runs: Run[] = [];
   let fieldBuffer: { instruction: string; collecting: boolean } | undefined;
 
-  const visit = (el: Element, link?: string, revisionId?: string): void => {
+  const visit = (el: XmlElement, link?: string, revisionId?: string): void => {
     const name = localName(el);
     if (name === 'pPr') return;
     if (name === 'bookmarkStart' || name === 'bookmarkEnd') return;
@@ -631,7 +631,7 @@ function parseParagraphContent(pEl: Element, ctx: ReadCtx): Run[] {
         ...descendantsAll(el, 'Choice').flatMap((choice) => children(choice, 'drawing')),
       ];
       // Deduplicate by object identity
-      const seenDraw = new Set<Element>();
+      const seenDraw = new Set<XmlElement>();
       let hadDrawing = false;
       for (const drawing of drawings) {
         if (seenDraw.has(drawing)) continue;
@@ -709,7 +709,7 @@ function parseParagraphContent(pEl: Element, ctx: ReadCtx): Run[] {
   return runs;
 }
 
-function collectRunText(rEl: Element): string {
+function collectRunText(rEl: XmlElement): string {
   let out = '';
   for (const el of childElements(rEl)) {
     const name = localName(el);
@@ -722,7 +722,7 @@ function collectRunText(rEl: Element): string {
 }
 
 function parseRunFormatting(
-  rEl: Element,
+  rEl: XmlElement,
   text: string,
   link?: string,
   revisionId?: string,
@@ -751,7 +751,7 @@ function parseRunFormatting(
   };
 }
 
-function onOff(el: Element | undefined): boolean {
+function onOff(el: XmlElement | undefined): boolean {
   if (el === undefined) return false;
   const v = attr(el, 'val');
   if (v === '0' || v === 'false' || v === 'off') return false;
@@ -759,7 +759,7 @@ function onOff(el: Element | undefined): boolean {
 }
 
 function parseDrawing(
-  drawing: Element,
+  drawing: XmlElement,
   ctx: ReadCtx,
 ): ImageBlock | ShapeBlock | TextBoxBlock | undefined {
   const extent = parseExtent(drawing);
@@ -792,7 +792,7 @@ function parseDrawing(
   const blip = first(drawing, 'blip');
   if (blip !== undefined) {
     const rid = attr(blip, 'embed');
-    let mediaId = `img${String(ctx.media.length + 1)}`;
+    const mediaId = `img${String(ctx.media.length + 1)}`;
     if (rid !== undefined) {
       const target = ctx.rels.get(rid);
       if (target !== undefined) {
@@ -889,7 +889,7 @@ function resolveMediaPath(target: string): string {
   return `word/${cleaned}`;
 }
 
-function parseExtent(drawing: Element): { widthEmu: number; heightEmu: number } {
+function parseExtent(drawing: XmlElement): { widthEmu: number; heightEmu: number } {
   const extent = first(drawing, 'extent');
   if (extent === undefined) return { widthEmu: 3048000, heightEmu: 2286000 };
   return {
@@ -898,7 +898,7 @@ function parseExtent(drawing: Element): { widthEmu: number; heightEmu: number } 
   };
 }
 
-function parseWrapMode(drawing: Element): WrapMode {
+function parseWrapMode(drawing: XmlElement): WrapMode {
   if (first(drawing, 'wrapSquare') !== undefined) return 'square';
   if (first(drawing, 'wrapTight') !== undefined) return 'tight';
   if (first(drawing, 'wrapThrough') !== undefined) return 'through';
@@ -912,7 +912,7 @@ function parseWrapMode(drawing: Element): WrapMode {
   return 'inline';
 }
 
-function parseTable(tblEl: Element, ctx: ReadCtx): Table {
+function parseTable(tblEl: XmlElement, ctx: ReadCtx): Table {
   const tblPr = child(tblEl, 'tblPr');
   const styleId = attr(child(tblPr, 'tblStyle'), 'val');
   const tblW = child(tblPr, 'tblW');
@@ -945,7 +945,7 @@ function parseTable(tblEl: Element, ctx: ReadCtx): Table {
   };
 }
 
-function parseTableCell(tcEl: Element, ctx: ReadCtx): TableCell {
+function parseTableCell(tcEl: XmlElement, ctx: ReadCtx): TableCell {
   const tcPr = child(tcEl, 'tcPr');
   const gridSpan = numAttr(child(tcPr, 'gridSpan'), 'val');
   const vMergeEl = child(tcPr, 'vMerge');
@@ -1050,7 +1050,7 @@ function parseStyles(xml: string | undefined, ctx: ReadCtx): StyleDefinition[] {
       const pPr = child(styleEl, 'pPr');
       const rPr = child(styleEl, 'rPr');
       const outlineLvl = numAttr(child(pPr, 'outlineLvl'), 'val');
-      let outlineLevel =
+      const outlineLevel =
         outlineLvl !== undefined ? outlineLvl + 1 : inferOutlineFromName(id, name);
       const jc = attr(child(pPr, 'jc'), 'val');
       const align = jcToAlign(jc);
@@ -1177,7 +1177,7 @@ function resolveListType(numId: string, ctx: ReadCtx): 'bullet' | 'number' {
   return 'number';
 }
 
-function parseSectPr(sect: Element): DocumentModel['sections'][0]['pageSetup'] {
+function parseSectPr(sect: XmlElement): DocumentModel['sections'][0]['pageSetup'] {
   const pgSz = child(sect, 'pgSz');
   const pgMar = child(sect, 'pgMar');
   const width = numAttr(pgSz, 'w') ?? DEFAULT_PAGE_SETUP.widthTwips;
@@ -1283,7 +1283,3 @@ function jcToAlign(jc: string | undefined): Align | undefined {
 function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
 }
-
-// Silence unused import warning for isElement / ChartBlock when tree-shaken
-void isElement;
-void (null as unknown as ChartBlock);

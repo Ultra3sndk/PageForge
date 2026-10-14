@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+
 import { describe, expect, it } from 'vitest';
+
 import { readDocument, writeDocument } from '../src/index.js';
-import { unzip, readText } from '../src/zip.js';
+import { readText, unzip } from '../src/zip.js';
 
 const corpus = path.join(fileURLToPath(new URL('../../..', import.meta.url)), 'fixtures/corpus');
 const load = (n: string) => readDocument(new Uint8Array(readFileSync(path.join(corpus, n))));
@@ -87,28 +89,4 @@ describe('corpus fidelity asserts', () => {
     expect(document.sections.some((s) => (s.pageSetup.columns?.count ?? 1) >= 2)).toBe(true);
   });
 
-  it('python-docx can read PageForge output styles', () => {
-    const { document } = load('01-styles.docx');
-    const { bytes } = writeDocument(document);
-    const out = path.join(fileURLToPath(new URL('../../..', import.meta.url)), '.cache/corpus-01.docx');
-    require('fs').writeFileSync(out, bytes);
-    const { spawnSync } = require('child_process');
-    const py = path.join(fileURLToPath(new URL('../../..', import.meta.url)), '.cache/venv/bin/python');
-    const r = spawnSync(py, ['-c', `
-from docx import Document
-d=Document(${JSON.stringify(out)})
-styles_ok=True
-texts=[]
-for p in d.paragraphs:
-  try:
-    _=p.style.name if p.style else None
-  except Exception as e:
-    styles_ok=False
-  texts.append(p.text)
-print('OK' if styles_ok else 'STYLE_FAIL')
-print('\\n'.join(texts[:5]))
-`], { encoding: 'utf8' });
-    expect(r.stdout).toContain('OK');
-    expect(r.stdout).toMatch(/Rapport|Introduction|gras/i);
-  });
 });

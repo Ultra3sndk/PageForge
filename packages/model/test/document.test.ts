@@ -48,7 +48,7 @@ describe('DocumentModel', () => {
   });
 
   it('finds and replaces text', () => {
-    let doc = documentFromPlainText('foo bar foo');
+    const doc = documentFromPlainText('foo bar foo');
     expect(findInDocument(doc, 'foo')).toHaveLength(2);
     const result = replaceAllInDocument(doc, 'foo', 'baz');
     expect(result.count).toBe(2);

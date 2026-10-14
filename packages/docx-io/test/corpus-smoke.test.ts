@@ -12,7 +12,7 @@ const corpus = path.join(fileURLToPath(new URL('../../..', import.meta.url)), 'f
 
 describe('corpus smoke import', () => {
   for (const f of readdirSync(corpus)
-    .filter((x) => x.endsWith('.docx'))
+    .filter((x) => x.endsWith('.docx') && !x.startsWith('~$'))
     .sort()) {
     it(`imports ${f}`, () => {
       const bytes = new Uint8Array(readFileSync(path.join(corpus, f)));
@@ -22,7 +22,6 @@ describe('corpus smoke import', () => {
       expect(out.byteLength).toBeGreaterThan(100);
       const round = readDocument(out);
       expect(round.document.body.length).toBeGreaterThan(0);
-      // eslint-disable-next-line no-console
       console.log(
         f,
         'blocks',

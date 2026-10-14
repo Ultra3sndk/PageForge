@@ -22,7 +22,7 @@ import {
 } from '@pageforge/model';
 import { readDocument, writeDocument } from '@pageforge/docx-io';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
+const root = fileURLToPath(new URL('../../..', import.meta.url));
 const cache = path.join(root, '.cache', 'differential');
 const wordApp = '/Applications/Microsoft Word.app';
 const openScript = path.join(root, 'tools/word/open-roundtrip.applescript');

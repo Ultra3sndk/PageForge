@@ -29,7 +29,7 @@ export function readMarkdown(text: string, title = 'Untitled'): DocumentModel {
       });
       continue;
     }
-    const bullet = /^[\*\-\+]\s+(.*)$/.exec(line);
+    const bullet = /^[*+-]\s+(.*)$/.exec(line);
     if (bullet) {
       body.push({
         type: 'paragraph',

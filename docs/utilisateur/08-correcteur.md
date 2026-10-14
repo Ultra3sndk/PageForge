@@ -2,8 +2,8 @@
 
 Sélecteur **FR / EN / DE** + bouton **Orthographe** :
 
-- Orthographe Hunspell-compatible (dictionnaires intégrés + chargement `.dic`)
+- Orthographe Hunspell réelle (dictionnaires libres FR/EN/DE embarqués)
 - Règles de grammaire simples (ex. « je suis aller », « your welcome »)
-- Synonymes pour le premier mot du paragraphe sélectionné
+- Synonymes (thésaurus) pour le premier mot du paragraphe sélectionné
 
 Le résultat s’affiche dans la barre d’état.

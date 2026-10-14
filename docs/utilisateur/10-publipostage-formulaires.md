@@ -1,9 +1,11 @@
-# Publipostage et formulaires
+# Publipostage, formulaires, équations, graphiques
 
-- Attachez une source (`setMailMerge`) avec champs et enregistrements
-- Insérez des **MERGEFIELD** ; fusionnez l’enregistrement actif ou tous
-- **Formulaires** : texte, case à cocher, liste
-- **Équations** : forme linéaire (`E=mc^2`)
-- **Graphiques** : barres / lignes / secteurs (données dans le modèle)
+Ouvrez le panneau **Outils** dans la barre d’outils :
 
-Les macros VBA et ActiveX restent exclus.
+- **Publipostage** : coller un CSV (en-tête + lignes), charger la source,
+  insérer un `MERGEFIELD`, fusionner l’enregistrement actif
+- **Formulaires** : champ texte, case à cocher, liste déroulante
+- **Équation** : saisir une forme linéaire (`a^2+b^2=c^2`) et insérer
+- **Graphique** : insérer un graphique barre d’exemple (séries dans le modèle)
+
+Les champs MERGEFIELD / DATE / FORM* et l’OMML sont conservés à l’import `.docx`.

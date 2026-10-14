@@ -2,32 +2,39 @@
 
 Ce document décrit **ce qui est mesuré**, pas ce qui est espéré. Chaque lecture
 et chaque écriture produit un `CompatibilityReport` (`preserved`, `degraded`,
-`dropped`, `parts`).
+`dropped`, `parts`). Un élément ne peut pas être à la fois `preserved` et
+`degraded`/`dropped`.
 
-## Préservé à l'aller-retour
+## Préservé à l'aller-retour (prouvé par tests)
 
 | Élément | Vérification |
 | --- | --- |
-| Texte, gras/italique/souligné, polices, couleurs | Modèle + OOXML |
-| Styles, alignement, retraits, interligne, listes | `pStyle`, `jc`, `ind`, `spacing`, `numPr` |
-| Tableaux simples | `tbl` / `tr` / `tc` |
-| Mise en page (papier, orientation, marges, colonnes) | `sectPr` / `pgSz` / `pgMar` / `cols` |
-| Images DrawingML + média binaire | `w:drawing` / `a:blip` / `word/media` |
-| Formes et zones de texte + habillage | `wps:wsp`, `wp:wrap*` |
+| Texte, gras/italique/souligné/**barré**/surlignage, polices, couleurs | Modèle + DOM OOXML |
+| Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` | `styles.xml` complet ; titres FR `TitreN` |
+| Alignement, retraits, interligne, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `spacing`, `numPr` |
+| Tableaux : `gridSpan`, `vMerge`, trames, largeurs, **tableaux imbriqués** | `tbl` / `tcPr` |
+| Sections multiples (sectPr dans pPr) : colonnes, paysage, bordures | `sections[]` + `sectionBreak` |
+| Images DrawingML + média binaire **sans perdre le texte du paragraphe** | runs + `drawing` |
+| Formes / zones de texte (`wps:cNvSpPr`, `txbxContent`) | DrawingML valide Word |
+| Hyperliens (anchor + relations externes) | plus de récursion infinie |
 | En-têtes / pieds (défaut, première, pair) | `headerReference` / `footerReference` |
-| Notes de bas / de fin | `footnotes.xml` / `endnotes.xml` |
-| Commentaires | `comments.xml` |
-| TdM / INDEX / REF (champs) | `fldChar` + `instrText` |
+| Notes + **appels** `footnoteReference` / `endnoteReference` | corps + `footnotes.xml` |
+| Commentaires + `commentRange*` / `commentReference` | corps + `comments.xml` |
+| Révisions `w:ins` / `w:del` | `revisions[]` + réécriture |
+| TdM / INDEX / REF / MERGEFIELD / DATE / FORM* | champs `fldChar` / `fldSimple` |
+| Équations OMML (XML brut) | `EquationBlock.omml` |
 | Métadonnées titre / auteur | `docProps/core.xml` |
+
+Corpus de non-régression : `fixtures/corpus/*.docx` (11 fichiers Word).
 
 ## Dégradé (annoncé)
 
 | Élément | Statut |
 | --- | --- |
-| Graphiques intégrés | Conservés dans le modèle ; export docx en placeholder texte |
-| Hyperliens relationnels externes | Texte + URL ; relations `hyperlink` partielles |
-| Filigrane VML WordArt | Modèle `watermark` ; pas de VML complet |
-| RTF / ODT riches | Sous-ensemble texte + styles |
+| Graphiques chart OOXML | Partie binaire conservée si présente ; sinon placeholder |
+| Filigrane VML WordArt | Modèle `watermark` ; pas de VML WordArt complet |
+| Habillage complexe (wrapPolygonal) | Approximé vers square / tight |
+| PDF | Texte + tableaux en lignes + placeholders images ; signets via `outlineLvl` / TitreN |
 | Image sans média associé | Placeholder texte (`degraded: images`) |
 
 ## Perdu (annoncé)
@@ -35,21 +42,21 @@ et chaque écriture produit un `CompatibilityReport` (`preserved`, `degraded`,
 | Élément | Statut |
 | --- | --- |
 | Macros VBA (`vbaProject`) | `dropped` — jamais exécutées ni réécrites |
-| Objets OLE / ActiveX | `dropped` |
+| Objets OLE / ActiveX | `dropped` (hors chart préservé en opaque) |
 
 ## Formats hors `.docx`
 
 | Format | Lecture | Écriture | Notes |
 | --- | --- | --- | --- |
 | `.txt` | oui | oui | UTF-8 |
-| `.md` | oui (sous-ensemble) | oui | Titres, emphase, listes, liens |
-| `.html` | oui (sous-ensemble) | oui | Scripts retirés |
-| `.rtf` | première version | première version | Texte + b/i/u |
-| `.odt` | première version | première version | Paragraphes + titres |
-| `.pdf` | — | export avec signets et liens | Helvetica ; outlines + Link annots |
+| `.md` | oui (sous-ensemble) | oui | Titres, emphase, listes, liens, **tableaux GFM** |
+| `.html` | oui (sous-ensemble) | oui | Scripts retirés ; **tableaux** |
+| `.rtf` | première version | oui | Texte + b/i/u + **tableaux `\trowd`** |
+| `.odt` | première version | oui | Paragraphes + titres + **`text:table`** |
+| `.pdf` | — | export | Signets (Titre/Heading), liens URI, tableaux en texte |
 
 ## Correcteur
 
-`@pageforge/spell` fournit des dictionnaires intégrés FR/EN/DE (sous-ensemble
-Hunspell) + chargement de lignes `.dic` via `loadHunspellWords`. Remplacer par
-des dictionnaires complets sous `resources/dicts/` sans changer l'API.
+`@pageforge/spell` charge de **vrais** dictionnaires Hunspell via `nspell` +
+`dictionary-fr` / `dictionary-en` / `dictionary-de` (licences libres), plus un
+thésaurus embarqué et des règles de grammaire simples.

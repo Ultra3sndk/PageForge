@@ -16,33 +16,39 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 
 ## Lots parité Word (sauf VBA)
 
-- [x] **Lot 1 — DrawingML** : images binaires, formes, zones de texte, habillage
-      (inline / square / tight / through / topAndBottom / behind / inFront).
-- [x] **Lot 2 — En-têtes / pieds riches** : première page, pair/impair, sections,
-      champs PAGE / NUMPAGES, `pgNumType`.
-- [x] **Lot 3 — Références** : TdM auto-à-jour, index (XE), légendes, renvois.
-- [x] **Lot 4 — Notes et commentaires** : footnotes / endnotes OOXML, panneau UI
-      complet (ajouter, résoudre, supprimer).
-- [x] **Lot 5 — Suivi des modifications** : accepter / refuser (unitaire et global),
-      comparaison de documents → révisions.
-- [x] **Lot 6 — Correcteur** : Hunspell-compatible FR / EN / DE, grammaire simple,
-      synonymes (`@pageforge/spell`).
-- [x] **Lot 7 — PDF fidèle** : export avec signets (outlines) et annotations lien.
-- [x] **Lot 8 — Champs avancés** : publipostage MERGEFIELD, formulaires, équations,
-      graphiques (modèle + sérialisation).
-- [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation mixte,
-      filigrane, bordures de page.
-- [x] **Lot 10 — Tests différentiels** : corpus riche PageForge + harnais Word /
-      LibreOffice (opt-in `PAGEFORGE_VERIFY_*`).
+- [x] **Lot 1 — DrawingML** : images binaires, formes, zones de texte, habillage.
+- [x] **Lot 2 — En-têtes / pieds riches** : première page, pair/impair, PAGE.
+- [x] **Lot 3 — Références** : TdM, index, légendes, renvois.
+- [x] **Lot 4 — Notes et commentaires** : appels dans le corps + panneau UI.
+- [x] **Lot 5 — Suivi des modifications** : `w:ins`/`w:del` + comparaison UI.
+- [x] **Lot 6 — Correcteur** : **vrais** Hunspell FR/EN/DE (`nspell` + dicts npm)
+      + thésaurus embarqué.
+- [x] **Lot 7 — PDF** : signets via `outlineLvl` / TitreN, liens, tableaux.
+- [x] **Lot 8 — Champs avancés** : publipostage, formulaires, équations, graphiques
+      + **interfaces** (panneau Outils).
+- [x] **Lot 9 — Mise en page avancée** : colonnes, sections multiples à l'import,
+      orientation, filigrane, bordures.
+- [x] **Lot 10 — Tests différentiels** : corpus `fixtures/corpus` (11 docx Word)
+      + python-docx + Word (`open -a`) + LibreOffice pages PDF.
+
+## Correctifs audit 14 oct. 2026
+
+- [x] Parseur regex → DOM `@xmldom/xmldom` (plus de plantage hyperlien).
+- [x] Sortie DrawingML valide (`wps:cNvSpPr`, plus de `cNvCnPr`).
+- [x] Révisions, notes/commentaires body refs, sections multiples.
+- [x] Styles complets + numbering.xml ; python-docx lit `paragraph.style`.
+- [x] Tableaux fusionnés/imbriqués ; ODT/RTF/MD conservent les cellules.
+- [x] ESLint TypeScript (`pnpm lint`).
+- [x] Rapport de compatibilité sans double marquage preserved/degraded.
 
 ## Documentation
 
-- [x] README, ARCHITECTURE, COMPATIBILITY, ROADMAP à jour.
-- [x] `docs/utilisateur/` — guide utilisateur FR (une page par fonctionnalité).
+- [x] README, ARCHITECTURE, COMPATIBILITY, ROADMAP.
+- [x] `docs/utilisateur/` — guide utilisateur FR.
 - [x] `docs/developpeur/` — guide développeur.
 
 ## Hors périmètre (inchangé)
 
 - Macros VBA (jamais exécutées ; `vbaProject` → `dropped`).
 - Collaboration temps réel.
-- Objets OLE / ActiveX complets.
+- Objets OLE / ActiveX complets (hors parties chart opaques).
