@@ -7,43 +7,52 @@
                             ▲   (source de vérité)              │
                             └────── fromEditorState ◀───────────┘
 DocumentModel ──writeDocument──▶ .docx (+ CompatibilityReport)
+DocumentModel ──documentToPdf──▶ .pdf (signets + liens)
 ```
 
 | Couche | Paquet | Responsabilité | Interdits |
 | --- | --- | --- | --- |
-| Modèle | `@pageforge/model` | Blocs, runs, styles, sections, notes, commentaires, révisions | DOM, Node, dépendance externe |
-| Fichiers Word | `@pageforge/docx-io` | Lire, écrire OOXML WordprocessingML, mesurer la compatibilité | Accès disque, `node:*` (hors tests) |
+| Modèle | `@pageforge/model` | Blocs, runs, styles, sections, drawings, notes, commentaires, révisions, champs, publipostage | DOM, Node, dépendance externe |
+| Fichiers Word | `@pageforge/docx-io` | OOXML WordprocessingML + DrawingML, rapport | Accès disque, `node:*` (hors tests) |
+| Orthographe | `@pageforge/spell` | Dictionnaires Hunspell-compatibles FR/EN/DE, grammaire, synonymes | Electron |
 | Autres formats | `@pageforge/formats` | `.txt`, `.md`, `.html`, `.rtf`, `.odt` | Connaître Electron |
-| Vue | `@pageforge/editor-ui` | Rendre, éditer, barre d'outils, i18n | Connaître le disque ou Electron |
-| Coque | `@pageforge/desktop` | Fenêtre, menus, disque, IPC, récupération | Décider du contenu du document |
+| Vue | `@pageforge/editor-ui` | Rendre, éditer, barre d'outils, panneau révisions, i18n | Accès disque |
+| Coque | `@pageforge/desktop` | Fenêtre, menus, disque, IPC, récupération, PDF | Décider du contenu du document |
 
 **Règle de propriété.** Le modèle possède tout ce que l'éditeur ne représente
 pas encore. Une édition dans l'UI ne peut pas effacer un champ qu'elle
-n'affiche jamais (notes, en-têtes étrangers, parties OOXML conservées).
+n'affiche jamais.
 
-**Règle des erreurs.** Les pertes à l'import ou à l'export sont des données
-(`CompatibilityReport` : `preserved`, `degraded`, `dropped`, `parts`), pas
-des messages figés dans la couche fichier. L'interface les dit dans la
-langue de son lecteur.
+**Règle des erreurs.** Les pertes sont des données (`CompatibilityReport` :
+`preserved`, `degraded`, `dropped`, `parts`).
 
-**Règle des macros.** Aucune exécution de VBA, aucune conservation de projet
-macro comme exécutable : une partie `vbaProject` est signalée `dropped` (ou
-recopiée inertement si un jour on choisit la fidélité binaire sans
-exécution — aujourd'hui : signalée et absente à l'écriture).
+**Règle des macros.** Aucune exécution de VBA : `vbaProject` → `dropped`.
+
+## DrawingML
+
+Les blocs `image`, `shape` et `textBox` portent une `DrawingGeometry`
+(`widthEmu`, `heightEmu`, `wrap`, `position`). L'écriture produit
+`wp:inline` ou `wp:anchor` + `pic:pic` / `wps:wsp` ; la lecture reconstitue
+média (`word/media/*`) et mode d'habillage.
+
+## En-têtes, notes, champs
+
+- Sections : `header` / `footer` / `headerFirst` / `footerEven`…
+- Notes : parties `footnotes.xml` / `endnotes.xml` / `comments.xml`
+- Champs : `w:fldChar` + `w:instrText` (TOC, INDEX, REF, PAGE, MERGEFIELD)
 
 ## Processus Electron
 
-- **Main** : seule porte d'accès au disque, menus, dialogues, journal de
-  récupération, impression.
-- **Preload** : pont IPC typé, sandboxé, sans Node exposé au renderer.
-- **Renderer** : React + `@pageforge/editor-ui`, modèle en mémoire,
-  autosave qui envoie des octets au main.
+- **Main** : disque, menus, dialogues, récupération, impression.
+- **Preload** : pont IPC typé, sandboxé.
+- **Renderer** : React + editor-ui ; PDF généré côté renderer (`documentToPdf`).
 
 ## Vérification
 
 | Harnais | Rôle |
 | --- | --- |
-| Vitest | Unitaire modèle / I/O / formats / shell |
-| `tools/docx-verify` | Relecture par `python-docx` (lecteur indépendant) |
-| `tools/word` | Microsoft Word via AppleScript (ce Mac) |
-| `tools/libreoffice` | `soffice` en conversion / relecture |
+| Vitest | Unitaire modèle / I/O / formats / spell / shell / corpus |
+| `tools/docx-verify` | Relecture `python-docx` |
+| `tools/word` | Microsoft Word via AppleScript |
+| `tools/libreoffice` | `soffice` conversion / relecture |
+| `tools/differential` | Corpus riche multi-fonctions |

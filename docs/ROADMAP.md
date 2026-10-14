@@ -5,41 +5,44 @@ mono-utilisateur, trois OS (macOS, Windows 11, Linux), plus import/export
 `.odt`, `.rtf`, `.txt`, `.md`, `.html`. Les **macros VBA** restent exclues
 par décision. L'édition collaborative temps réel est hors périmètre.
 
-## Phases
+## Phases socle (0–5)
 
-- [x] **Phase 0 — Socle** : monorepo pnpm, TypeScript strict, application
-      Electron qui démarre (`pnpm dev` / `smoke`), docs (`ROADMAP`,
-      `ARCHITECTURE`, `COMPATIBILITY`), README, lint / typecheck / tests verts.
-- [x] **Phase 1 — Éditeur riche (socle)** : paragraphes, titres et styles,
-      gras / italique / souligné, polices et tailles, couleurs, alignements,
-      listes à puces et numérotées, retraits, interligne, annuler / rétablir,
-      zoom, rechercher et remplacer.
-      **Reste** : sélection partielle de runs (aujourd'hui le formatage s'applique
-      au paragraphe sélectionné), listes multi-niveaux numérotées fidèles Word,
-      dictionnaire orthographique complet (stub heuristique livré).
-- [x] **Phase 2 — Mise en page et objets (première version utile)** : tableaux,
-      liens, sauts de page, TdM (placeholder), numéros de page (pied), notes /
-      commentaires / révisions dans le **modèle**, mise en page (marges via
-      pageSetup, bascule portrait/paysage), impression Electron, export PDF
-      minimal (Helvetica, texte).
-      **Reste** : images binaires dans le canvas et en OOXML DrawingML, en-têtes
-      éditables dans l'UI, champs PAGE/NUMPAGES natifs, notes de bas de page
-      ancrées dans le flux, commentaires affichés en marge, suivi des
-      modifications visible, PDF avec polices du document.
-- [x] **Phase 3 — Formats (première version utile)** : import/export `.docx`
-      (OOXML WordprocessingML) avec `CompatibilityReport`, plus `.odt`, `.rtf`,
-      `.txt`, `.md`, `.html`.
-      **Reste** : hyperliens relationnels, images, headers/footers OOXML,
-      numérotation, thèmes, fidélité RTF/ODT au-delà du texte et des styles
-      simples.
-- [x] **Phase 4 — Vérification (harnais livrés)** : tests unitaires, aller-retour
-      docx, lecteur `python-docx` (`pnpm setup:verify` puis `pnpm verify:docx`),
-      LibreOffice (`pnpm verify:libreoffice`), Microsoft Word AppleScript
-      (`pnpm verify:word`, opt-in GUI).
-      **Reste** : corpus privé de documents réels, matrice d'attentes élargie.
-- [x] **Phase 5 — Produit** : icône originale (SVG + png/icns/ico),
-      enregistrement automatique et récupération après plantage.
+- [x] **Phase 0 — Socle** : monorepo pnpm, TypeScript strict, Electron.
+- [x] **Phase 1 — Éditeur riche** : styles, listes, undo, zoom, rechercher.
+- [x] **Phase 2 — Mise en page** : tableaux, liens, sauts, modèle notes/révisions.
+- [x] **Phase 3 — Formats** : docx + txt/md/html/rtf/odt + `CompatibilityReport`.
+- [x] **Phase 4 — Vérification** : Vitest, python-docx, LibreOffice, Word AppleScript.
+- [x] **Phase 5 — Produit** : icônes, autosave, récupération.
 
-Chaque phase se termine par lint, typecheck et tests verts, puis un commit
-local. Une phase trop grosse livre une première version utile et documente
-ce qui reste ici.
+## Lots parité Word (sauf VBA)
+
+- [x] **Lot 1 — DrawingML** : images binaires, formes, zones de texte, habillage
+      (inline / square / tight / through / topAndBottom / behind / inFront).
+- [x] **Lot 2 — En-têtes / pieds riches** : première page, pair/impair, sections,
+      champs PAGE / NUMPAGES, `pgNumType`.
+- [x] **Lot 3 — Références** : TdM auto-à-jour, index (XE), légendes, renvois.
+- [x] **Lot 4 — Notes et commentaires** : footnotes / endnotes OOXML, panneau UI
+      complet (ajouter, résoudre, supprimer).
+- [x] **Lot 5 — Suivi des modifications** : accepter / refuser (unitaire et global),
+      comparaison de documents → révisions.
+- [x] **Lot 6 — Correcteur** : Hunspell-compatible FR / EN / DE, grammaire simple,
+      synonymes (`@pageforge/spell`).
+- [x] **Lot 7 — PDF fidèle** : export avec signets (outlines) et annotations lien.
+- [x] **Lot 8 — Champs avancés** : publipostage MERGEFIELD, formulaires, équations,
+      graphiques (modèle + sérialisation).
+- [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation mixte,
+      filigrane, bordures de page.
+- [x] **Lot 10 — Tests différentiels** : corpus riche PageForge + harnais Word /
+      LibreOffice (opt-in `PAGEFORGE_VERIFY_*`).
+
+## Documentation
+
+- [x] README, ARCHITECTURE, COMPATIBILITY, ROADMAP à jour.
+- [x] `docs/utilisateur/` — guide utilisateur FR (une page par fonctionnalité).
+- [x] `docs/developpeur/` — guide développeur.
+
+## Hors périmètre (inchangé)
+
+- Macros VBA (jamais exécutées ; `vbaProject` → `dropped`).
+- Collaboration temps réel.
+- Objets OLE / ActiveX complets.

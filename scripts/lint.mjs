@@ -44,6 +44,10 @@ check(existsSync(path.join(root, 'apps/desktop/scripts/package.mjs')), 'package.
 check(existsSync(path.join(root, 'docs/ROADMAP.md')), 'docs/ROADMAP.md missing');
 check(existsSync(path.join(root, 'docs/ARCHITECTURE.md')), 'docs/ARCHITECTURE.md missing');
 check(existsSync(path.join(root, 'docs/COMPATIBILITY.md')), 'docs/COMPATIBILITY.md missing');
+check(existsSync(path.join(root, 'docs/utilisateur/README.md')), 'docs/utilisateur/README.md missing');
+check(existsSync(path.join(root, 'docs/developpeur/README.md')), 'docs/developpeur/README.md missing');
+check(existsSync(path.join(root, 'packages/spell/src/index.ts')), 'packages/spell missing');
+check(existsSync(path.join(root, 'tools/differential/corpus.test.ts')), 'differential corpus missing');
 
 const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8'));
 for (const script of ['package:win', 'package:mac', 'package:linux', 'typecheck', 'test', 'dev']) {
