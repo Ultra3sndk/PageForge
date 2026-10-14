@@ -16,9 +16,40 @@ export const IPC = {
   clearRecovery: 'pageforge:clear-recovery',
   getRecovery: 'pageforge:get-recovery',
   print: 'pageforge:print',
+  printToPdf: 'pageforge:print-to-pdf',
+  spellCheck: 'pageforge:spell-check',
   menuCommand: 'pageforge:menu-command',
   smokeResult: 'pageforge:smoke-result',
 } as const;
+
+export type SpellLocale = 'fr' | 'en' | 'de';
+
+export interface SpellCheckRequest {
+  text: string;
+  locale: SpellLocale;
+}
+
+export interface SpellCheckResponse {
+  spelling: Array<{
+    word: string;
+    offset: number;
+    length: number;
+    suggestions: string[];
+    locale: SpellLocale;
+  }>;
+  grammar: Array<{
+    message: string;
+    offset: number;
+    length: number;
+    locale: SpellLocale;
+  }>;
+}
+
+export interface PrintToPdfRequest {
+  html: string;
+  pageWidthMicrons?: number;
+  pageHeightMicrons?: number;
+}
 
 export interface OpenedFile {
   path: string;

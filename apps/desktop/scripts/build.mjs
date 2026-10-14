@@ -1,5 +1,5 @@
 /**
- * Production build: clear dist, compile main, bundle preload, vite renderer.
+ * Production build: clear dist, bundle main, bundle preload, vite renderer.
  */
 
 import { spawnSync } from 'node:child_process';
@@ -24,7 +24,29 @@ function runTool(relativeEntry, args) {
 
 rmSync(fileURLToPath(new URL('../dist', import.meta.url)), { recursive: true, force: true });
 
+// Typecheck main (esbuild produces the runtime bundle).
 runTool('node_modules/typescript/bin/tsc', ['-p', 'tsconfig.main.json']);
+
+await esbuild({
+  entryPoints: [fileURLToPath(new URL('../src/main/main.ts', import.meta.url))],
+  outfile: fileURLToPath(new URL('../dist/main/main.js', import.meta.url)),
+  bundle: true,
+  platform: 'node',
+  format: 'esm',
+  target: 'node22',
+  external: [
+    'electron',
+    'dictionary-fr',
+    'dictionary-en',
+    'dictionary-de',
+    'nspell',
+  ],
+  sourcemap: true,
+  logLevel: 'info',
+  banner: {
+    js: "import { createRequire as __pageforgeCreateRequire } from 'node:module'; const require = __pageforgeCreateRequire(import.meta.url);",
+  },
+});
 
 await esbuild({
   entryPoints: [fileURLToPath(new URL('../src/preload/preload.cts', import.meta.url))],

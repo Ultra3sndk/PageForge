@@ -37,6 +37,7 @@ describe('Hunspell-compatible spell / grammar / thesaurus', () => {
 
   it('returns synonyms and loads hunspell lines', () => {
     expect(synonyms('bonjour', 'fr')).toContain('salut');
+    expect(synonyms('contrat', 'fr')).toContain('accord');
     expect(synonyms('hello', 'en').length).toBeGreaterThan(0);
     loadHunspellWords('fr', '2\nnouveau\npageforge\n');
     expect(checkText('pageforge', 'fr').spelling).toHaveLength(0);

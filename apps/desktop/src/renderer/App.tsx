@@ -2,7 +2,7 @@
  * Renderer shell: document state, file I/O, autosave, menus.
  */
 
-import { Editor, newDocument } from '@pageforge/editor-ui';
+import { Editor, newDocument, type SpellApi } from '@pageforge/editor-ui';
 import { readDocument, writeDocument, type CompatibilityReport } from '@pageforge/docx-io';
 import {
   readHtml,
@@ -16,10 +16,10 @@ import {
   writeRtf,
   writeTxt,
 } from '@pageforge/formats';
-import { createEmptyDocument, type DocumentModel } from '@pageforge/model';
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { createEmptyDocument, documentPlainText, type DocumentModel } from '@pageforge/model';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { documentToPdf } from './pdf';
+import { documentToPrintHtml, pageSizeMicrons } from './document-html';
 
 type MenuCommand = PageForgeMenuCommand;
 
@@ -67,6 +67,24 @@ export function App(): ReactElement {
     setDirty(true);
   }, []);
 
+  const spellApi = useMemo<SpellApi>(
+    () => ({
+      checkDocument: async (document, locale) =>
+        window.pageforge.spellCheck({ text: documentPlainText(document), locale }),
+    }),
+    [],
+  );
+
+  const exportPdf = useCallback(async (filePath: string, document: DocumentModel) => {
+    const size = pageSizeMicrons(document);
+    const bytes = await window.pageforge.printToPdf({
+      html: documentToPrintHtml(document),
+      pageWidthMicrons: size.width,
+      pageHeightMicrons: size.height,
+    });
+    await window.pageforge.saveFile({ path: filePath, bytes });
+  }, []);
+
   const loadBytes = useCallback(async (filePath: string, bytes: Uint8Array) => {
     const ext = extensionOf(filePath);
     let next: DocumentModel;
@@ -106,7 +124,7 @@ export function App(): ReactElement {
       await window.pageforge.saveFile({ path: filePath, bytes: writeOdt(current) });
       setPath(filePath);
     } else if (ext === 'pdf') {
-      await window.pageforge.saveFile({ path: filePath, bytes: documentToPdf(current) });
+      await exportPdf(filePath, current);
       setPath(filePath);
     } else if (ext === 'rtf') {
       await window.pageforge.saveText({ path: filePath, text: writeRtf(current) });
@@ -122,7 +140,7 @@ export function App(): ReactElement {
       setPath(filePath);
     }
     setDirty(false);
-  }, []);
+  }, [exportPdf]);
 
   const handleMenu = useCallback(
     async (command: MenuCommand) => {
@@ -155,10 +173,7 @@ export function App(): ReactElement {
           const picked = await window.pageforge.pickSave('document.pdf');
           if (picked !== null) {
             const pdfPath = extensionOf(picked) === 'pdf' ? picked : `${picked}.pdf`;
-            await window.pageforge.saveFile({
-              path: pdfPath,
-              bytes: documentToPdf(docRef.current),
-            });
+            await exportPdf(pdfPath, docRef.current);
           }
           break;
         }
@@ -201,7 +216,7 @@ export function App(): ReactElement {
         }
       }
     },
-    [loadBytes, saveTo],
+    [exportPdf, loadBytes, saveTo],
   );
 
   useEffect(() => {
@@ -252,6 +267,7 @@ export function App(): ReactElement {
       dirty={dirty}
       fileName={fileName}
       compatibilitySummary={compat}
+      spell={spellApi}
     />
   );
 }

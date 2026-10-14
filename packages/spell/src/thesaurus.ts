@@ -2,7 +2,7 @@
  * Built-in thesaurus (common-word synonym maps). Not from Hunspell; complements spell check.
  */
 
-import type { SpellLocale } from './dictionaries.js';
+import type { SpellLocale } from './grammar.js';
 
 const FR: Record<string, string[]> = {
   bonjour: ['salut', 'bonsoir', 'coucou', 'allô'],
@@ -17,6 +17,16 @@ const FR: Record<string, string[]> = {
   rapide: ['vite', 'prompt', 'expéditif', 'accéléré', 'fugace'],
   lent: ['lentement', 'morose', 'trainant', 'paisible'],
   document: ['fichier', 'texte', 'dossier', 'pièce', 'écrit'],
+  contrat: ['accord', 'convention', 'engagement', 'pacte', 'entente', 'traite'],
+  clause: ['disposition', 'article', 'stipulation', 'condition'],
+  signature: ['paraphe', 'visa', 'approbation', 'engagement'],
+  annexe: ['appendice', 'pièce jointe', 'addenda', 'supplément'],
+  partie: ['signataire', 'contractant', 'cocontractant'],
+  obligation: ['devoir', 'engagement', 'charge', 'responsabilité'],
+  résiliation: ['résolution', 'annulation', 'rupture', 'dénonciation'],
+  paiement: ['règlement', 'versement', 'acquittement', 'solde'],
+  délai: ['terme', 'échéance', 'période', 'durée'],
+  preuve: ['justificatif', 'attestation', 'témoignage', 'évidence'],
   maison: ['domicile', 'foyer', 'habitation', 'logis', 'résidence'],
   voiture: ['automobile', 'auto', 'véhicule', 'bagnole'],
   chat: ['félin', 'minou', 'matou'],

@@ -12,7 +12,8 @@
       "@pageforge/model": ["../../packages/model/src/index.ts"],
       "@pageforge/docx-io": ["../../packages/docx-io/src/index.ts"],
       "@pageforge/formats": ["../../packages/formats/src/index.ts"],
-      "@pageforge/editor-ui": ["../../packages/editor-ui/src/index.ts"]
+      "@pageforge/editor-ui": ["../../packages/editor-ui/src/index.ts"],
+      "@pageforge/spell/browser": ["../../packages/spell/src/browser.ts"]
     }
   },
   "include": ["src/renderer/**/*.ts", "src/renderer/**/*.tsx", "src/shared/**/*.cts"]

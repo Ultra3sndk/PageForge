@@ -24,6 +24,7 @@ const { version } = JSON.parse(
 
 const packageAliases = [
   ['@pageforge/editor-ui/styles.css', '../../packages/editor-ui/src/styles.css'],
+  ['@pageforge/spell/browser', '../../packages/spell/src/browser.ts'],
   ['@pageforge/model', '../../packages/model/src/index.ts'],
   ['@pageforge/docx-io', '../../packages/docx-io/src/index.ts'],
   ['@pageforge/formats', '../../packages/formats/src/index.ts'],

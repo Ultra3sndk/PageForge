@@ -13,6 +13,8 @@ declare global {
     | { command: 'zoom-reset' }
     | { command: 'page-setup' };
 
+  type SpellLocale = 'fr' | 'en' | 'de';
+
   interface PageForgeBridge {
     pickOpen: () => Promise<{ path: string; bytes: Uint8Array } | null>;
     pickSave: (defaultPath?: string) => Promise<string | null>;
@@ -30,6 +32,29 @@ declare global {
     } | null>;
     clearRecovery: () => Promise<void>;
     print: () => Promise<void>;
+    printToPdf: (request: {
+      html: string;
+      pageWidthMicrons?: number;
+      pageHeightMicrons?: number;
+    }) => Promise<Uint8Array>;
+    spellCheck: (request: {
+      text: string;
+      locale: SpellLocale;
+    }) => Promise<{
+      spelling: Array<{
+        word: string;
+        offset: number;
+        length: number;
+        suggestions: string[];
+        locale: SpellLocale;
+      }>;
+      grammar: Array<{
+        message: string;
+        offset: number;
+        length: number;
+        locale: SpellLocale;
+      }>;
+    }>;
     ready: () => void;
     onMenuCommand: (listener: (command: PageForgeMenuCommand) => void) => () => void;
   }

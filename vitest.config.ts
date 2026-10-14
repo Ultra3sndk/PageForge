@@ -11,6 +11,8 @@ const packageAliases = [
   ['@pageforge/docx-io', 'packages/docx-io/src/index.ts'],
   ['@pageforge/formats', 'packages/formats/src/index.ts'],
   ['@pageforge/editor-ui', 'packages/editor-ui/src/index.ts'],
+  ['@pageforge/spell/browser', 'packages/spell/src/browser.ts'],
+  ['@pageforge/spell/node', 'packages/spell/src/node.ts'],
   ['@pageforge/spell', 'packages/spell/src/index.ts'],
 ] as const;
 export default defineConfig({

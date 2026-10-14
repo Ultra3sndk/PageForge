@@ -1,31 +1,15 @@
 /**
- * Hunspell checker façade (nspell + grammar + thesaurus).
+ * Hunspell checker façade (nspell + grammar + thesaurus) — Node only.
  */
 
 import { documentPlainText, type DocumentModel } from '@pageforge/model';
 
-import { DICTIONARIES, GRAMMAR_RULES, loadHunspellWords, type SpellLocale } from './dictionaries.js';
+import type { GrammarIssue, SpellCheckResult, SpellIssue } from './checker-types.js';
+import { DICTIONARIES, loadHunspellWords, type SpellLocale } from './dictionaries.js';
+import { GRAMMAR_RULES } from './grammar.js';
 import { lookupSynonyms } from './thesaurus.js';
 
-export interface SpellIssue {
-  word: string;
-  offset: number;
-  length: number;
-  suggestions: string[];
-  locale: SpellLocale;
-}
-
-export interface GrammarIssue {
-  message: string;
-  offset: number;
-  length: number;
-  locale: SpellLocale;
-}
-
-export interface SpellCheckResult {
-  spelling: SpellIssue[];
-  grammar: GrammarIssue[];
-}
+export type { GrammarIssue, SpellCheckResult, SpellIssue, SpellLocale };
 
 /** Suggests corrections via Hunspell. */
 export function suggest(word: string, locale: SpellLocale, limit = 5): string[] {
@@ -85,4 +69,3 @@ export function synonyms(word: string, locale: SpellLocale = 'fr'): string[] {
 }
 
 export { loadHunspellWords };
-export type { SpellLocale };

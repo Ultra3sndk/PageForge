@@ -36,7 +36,7 @@ import {
   type Run,
   type StyleId,
 } from '@pageforge/model';
-import { checkDocument, synonyms, type SpellLocale } from '@pageforge/spell';
+import { lookupSynonyms, type SpellLocale } from '@pageforge/spell/browser';
 import {
   createElement,
   useCallback,
@@ -52,6 +52,19 @@ import {
 import { ReviewsPanel } from './ReviewsPanel.js';
 import { ToolsPanel } from './ToolsPanel.js';
 
+/** Hunspell runs in the main process; the renderer only receives results. */
+export interface SpellCheckResult {
+  spelling: Array<{ word: string; suggestions: string[] }>;
+  grammar: Array<{ message: string }>;
+}
+
+export interface SpellApi {
+  checkDocument: (
+    doc: DocumentModel,
+    locale: SpellLocale,
+  ) => SpellCheckResult | Promise<SpellCheckResult>;
+}
+
 export interface EditorProps {
   document: DocumentModel;
   onChange: (doc: DocumentModel) => void;
@@ -59,13 +72,15 @@ export interface EditorProps {
   compatibilitySummary?: string;
   dirty?: boolean;
   fileName?: string;
+  /** Optional spell API (IPC from Electron main). Thesaurus stays local. */
+  spell?: SpellApi;
 }
 
 const FONTS = ['Calibri', 'Cambria', 'Georgia', 'Times New Roman', 'Arial', 'Courier New'];
 const SIZES = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36];
 
 export function Editor(props: EditorProps): ReactElement {
-  const { document: doc, onChange, zoom = 1, compatibilitySummary, dirty, fileName } = props;
+  const { document: doc, onChange, zoom = 1, compatibilitySummary, dirty, fileName, spell } = props;
   const [history, setHistory] = useState<HistoryState>(() => createHistory(doc));
   const [selected, setSelected] = useState(0);
   const [findQuery, setFindQuery] = useState('');
@@ -191,22 +206,28 @@ export function Editor(props: EditorProps): ReactElement {
   };
 
   const checkSpelling = () => {
-    const result = checkDocument(present, spellLocale);
-    const parts: string[] = [];
-    if (result.spelling.length === 0 && result.grammar.length === 0) {
-      parts.push(`Correcteur (${spellLocale}) : OK`);
-    } else {
-      parts.push(
-        `Ortho ${String(result.spelling.length)} · Gram ${String(result.grammar.length)}`,
-      );
-      const first = result.spelling[0];
-      if (first !== undefined) {
-        parts.push(`${first.word} → ${first.suggestions.slice(0, 3).join(', ') || '—'}`);
+    void (async () => {
+      const parts: string[] = [];
+      if (spell === undefined) {
+        parts.push('Correcteur indisponible (hors process main)');
+      } else {
+        const result = await spell.checkDocument(present, spellLocale);
+        if (result.spelling.length === 0 && result.grammar.length === 0) {
+          parts.push(`Correcteur (${spellLocale}) : OK`);
+        } else {
+          parts.push(
+            `Ortho ${String(result.spelling.length)} · Gram ${String(result.grammar.length)}`,
+          );
+          const first = result.spelling[0];
+          if (first !== undefined) {
+            parts.push(`${first.word} → ${first.suggestions.slice(0, 3).join(', ') || '—'}`);
+          }
+        }
       }
-      const syn = synonyms(selectedParagraphWord(present, selected), spellLocale);
+      const syn = lookupSynonyms(selectedParagraphWord(present, selected), spellLocale);
       if (syn.length > 0) parts.push(`Syn: ${syn.slice(0, 4).join(', ')}`);
-    }
-    setSpellHint(parts.join(' — '));
+      setSpellHint(parts.join(' — '));
+    })();
   };
 
   const selectedBlock = present.body[selected];

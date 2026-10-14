@@ -1,8 +1,8 @@
 /**
- * Hunspell dictionaries (FR / EN / DE) loaded from `dictionary-*` npm packages.
+ * Hunspell dictionaries (FR / EN / DE) — Node-only loader.
  *
- * Runtime resolution uses `createRequire` so `.aff`/`.dic` paths work in ESM
- * without copying files into `resources/dicts/` (Electron can bundle node_modules).
+ * Must never be imported from the Electron renderer: `createRequire` / `node:fs`
+ * break the browser bundle. Main process and tests load via `@pageforge/spell/node`.
  */
 
 import { readFileSync } from 'node:fs';
@@ -11,9 +11,12 @@ import { dirname, join } from 'node:path';
 
 import nspell from 'nspell';
 
-type NSpell = ReturnType<typeof nspell>;
+import { GRAMMAR_RULES, type SpellLocale } from './grammar.js';
 
-export type SpellLocale = 'fr' | 'en' | 'de';
+export type { SpellLocale };
+export { GRAMMAR_RULES };
+
+type NSpell = ReturnType<typeof nspell>;
 
 const LOCALE_PACKAGES: Record<SpellLocale, string> = {
   fr: 'dictionary-fr',
@@ -21,45 +24,44 @@ const LOCALE_PACKAGES: Record<SpellLocale, string> = {
   de: 'dictionary-de',
 };
 
-const require = createRequire(import.meta.url);
+let requireFn: NodeRequire | undefined;
+let cache: Partial<Record<SpellLocale, NSpell>> | undefined;
+
+function nodeRequire(): NodeRequire {
+  if (requireFn === undefined) {
+    requireFn = createRequire(import.meta.url);
+  }
+  return requireFn;
+}
 
 function loadHunspellFromPackage(packageName: string): NSpell {
-  const packageDir = dirname(require.resolve(packageName));
+  const packageDir = dirname(nodeRequire().resolve(packageName));
   const aff = readFileSync(join(packageDir, 'index.aff'));
   const dic = readFileSync(join(packageDir, 'index.dic'));
   return nspell(aff, dic);
 }
 
-/** Live Hunspell instances (nspell) per locale. */
-export const DICTIONARIES: Record<SpellLocale, NSpell> = {
-  fr: loadHunspellFromPackage(LOCALE_PACKAGES.fr),
-  en: loadHunspellFromPackage(LOCALE_PACKAGES.en),
-  de: loadHunspellFromPackage(LOCALE_PACKAGES.de),
-};
+/** Ensures dictionaries are loaded (idempotent). Call from Node only. */
+export function ensureDictionaries(): Record<SpellLocale, NSpell> {
+  if (cache === undefined) {
+    cache = {
+      fr: loadHunspellFromPackage(LOCALE_PACKAGES.fr),
+      en: loadHunspellFromPackage(LOCALE_PACKAGES.en),
+      de: loadHunspellFromPackage(LOCALE_PACKAGES.de),
+    };
+  }
+  return cache as Record<SpellLocale, NSpell>;
+}
 
-const GRAMMAR_FR: Array<{ pattern: RegExp; message: string }> = [
-  { pattern: /\bje\s+suis\s+aller\b/i, message: 'Accord infinitif : « je suis allé(e) »' },
-  { pattern: /\bmalgré\s+que\b/i, message: 'Préférer « bien que » à « malgré que »' },
-  { pattern: /\bau\s+jour\s+d['']aujourd['']hui\b/i, message: 'Redondance : « aujourd’hui » suffit' },
-];
-
-const GRAMMAR_EN: Array<{ pattern: RegExp; message: string }> = [
-  { pattern: /\byour\s+welcome\b/i, message: 'Use « you\'re welcome »' },
-  { pattern: /\bits\s+a\b/i, message: 'Check « it\'s » vs « its »' },
-  { pattern: /\bcould\s+of\b/i, message: 'Use « could have », not « could of »' },
-];
-
-const GRAMMAR_DE: Array<{ pattern: RegExp; message: string }> = [
-  { pattern: /\bwegen\s+dem\b/i, message: 'Genitiv : « wegen des … »' },
-  { pattern: /\bdas\s+selbe\b/i, message: 'Orthographe : « dasselbe »' },
-  { pattern: /\bich\s+habe\s+gemacht\b/i, message: 'Prüfen Sie « ich habe … gemacht » vs Perfektform' },
-];
-
-export const GRAMMAR_RULES: Record<SpellLocale, Array<{ pattern: RegExp; message: string }>> = {
-  fr: GRAMMAR_FR,
-  en: GRAMMAR_EN,
-  de: GRAMMAR_DE,
-};
+/** Live Hunspell instances — lazy so importing this module does not touch disk until used. */
+export const DICTIONARIES: Record<SpellLocale, NSpell> = new Proxy({} as Record<SpellLocale, NSpell>, {
+  get(_target, prop: string | symbol) {
+    if (prop === 'fr' || prop === 'en' || prop === 'de') {
+      return ensureDictionaries()[prop];
+    }
+    return undefined;
+  },
+});
 
 /** Merges extra Hunspell-like word lines (`word/flags`) into a locale dictionary. */
 export function loadHunspellWords(locale: SpellLocale, dicBody: string): void {
