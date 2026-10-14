@@ -1,5 +1,5 @@
 /**
- * Side panel: mail merge, forms, equations, charts, compare, columns, watermark.
+ * Side panel: mail merge, forms, equations, charts, compare, columns, watermark, TOC.
  */
 
 import {
@@ -8,6 +8,7 @@ import {
   insertEquation,
   insertFormField,
   insertMergeField,
+  insertToc,
   mergeActiveRecord,
   setColumns,
   setMailMerge,
@@ -30,7 +31,10 @@ export interface ToolsPanelProps {
 export function ToolsPanel(props: ToolsPanelProps): ReactElement {
   const { document: doc, onChange, selectedBlock, compareBaseline, onSetBaseline } = props;
   const [mergeCsv, setMergeCsv] = useState('Nom,Ville\nAlice,Paris\nBob,Lyon');
-  const [eqLinear, setEqLinear] = useState('a^2+b^2=c^2');
+  const [eqLinear, setEqLinear] = useState('E = mc^2');
+  const [chartTitle, setChartTitle] = useState('Ventes');
+  const [chartCats, setChartCats] = useState('Q1,Q2,Q3');
+  const [chartSeries, setChartSeries] = useState('CA:12,18,9');
   const [compareSummary, setCompareSummary] = useState('');
 
   const applyMergeSource = () => {
@@ -79,14 +83,28 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
   };
 
   const addChart = () => {
+    const categories = chartCats.split(',').map((c) => c.trim()).filter(Boolean);
+    const series = chartSeries.split(';').map((chunk) => {
+      const [namePart, valsPart] = chunk.split(':');
+      return {
+        name: (namePart ?? 'Série').trim(),
+        values: (valsPart ?? '')
+          .split(',')
+          .map((v) => Number.parseFloat(v.trim()) || 0),
+      };
+    });
     onChange(
       insertChart(doc, selectedBlock + 1, {
-        title: 'Ventes',
+        title: chartTitle,
         chartType: 'bar',
-        categories: ['Q1', 'Q2', 'Q3'],
-        series: [{ name: 'CA', values: [12, 18, 9] }],
+        categories,
+        series,
       }),
     );
+  };
+
+  const addToc = () => {
+    onChange(insertToc(doc, selectedBlock + 1));
   };
 
   const applyColumns = (count: number) => {
@@ -164,16 +182,41 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
       createElement('button', { type: 'button', onClick: () => addForm('checkbox') }, 'Case'),
       createElement('button', { type: 'button', onClick: () => addForm('dropdown') }, 'Liste'),
     ),
-    createElement('h3', null, 'Équation'),
+    createElement('h3', null, 'Équation (OMML)'),
     createElement('input', {
       'aria-label': 'Équation linéaire',
       value: eqLinear,
       onChange: (e: { target: { value: string } }) => setEqLinear(e.target.value),
       style: { width: '100%' },
+      placeholder: 'E = mc^2  ou  a/b  ou  sqrt(x)',
     }),
+    createElement('p', { className: 'pf-hint' }, '^ exposant · _ indice · a/b fraction · sqrt(x)'),
     createElement('button', { type: 'button', onClick: addEquation }, 'Insérer équation'),
     createElement('h3', null, 'Graphique'),
+    createElement('input', {
+      'aria-label': 'Titre du graphique',
+      value: chartTitle,
+      onChange: (e: { target: { value: string } }) => setChartTitle(e.target.value),
+      style: { width: '100%', marginBottom: 4 },
+      placeholder: 'Titre',
+    }),
+    createElement('input', {
+      'aria-label': 'Catégories',
+      value: chartCats,
+      onChange: (e: { target: { value: string } }) => setChartCats(e.target.value),
+      style: { width: '100%', marginBottom: 4 },
+      placeholder: 'Q1,Q2,Q3',
+    }),
+    createElement('input', {
+      'aria-label': 'Séries',
+      value: chartSeries,
+      onChange: (e: { target: { value: string } }) => setChartSeries(e.target.value),
+      style: { width: '100%', marginBottom: 4 },
+      placeholder: 'CA:12,18,9',
+    }),
     createElement('button', { type: 'button', onClick: addChart }, 'Insérer graphique barre'),
+    createElement('h3', null, 'Table des matières'),
+    createElement('button', { type: 'button', onClick: addToc }, 'Insérer TdM'),
     createElement('h3', null, 'Mise en page'),
     createElement(
       'div',

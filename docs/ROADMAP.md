@@ -25,8 +25,8 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 - [x] **Lot 7 — PDF** : printToPDF (app) + pdf-lib/Noto (tests), images, pagination.
 - [x] **Lot 8 — Champs avancés** : publipostage, formulaires, OMML, `c:chart`.
 - [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation, bordures.
-- [x] **Lot 10 — Tests différentiels** : corpus **15** docx, comptes **égaux**,
-      pages LO, Word, python-docx.
+- [x] **Lot 10 — Tests différentiels** : corpus **17** docx, comptes **égaux**,
+      textes paragraphes, pages LO, Word (fermeture ciblée), python-docx.
 
 ## Correctifs audit n°2 (14 oct. 2026, 20 h 40)
 
@@ -37,7 +37,18 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 - [x] Paragraphes mixtes (formulaires + texte) ; sauts de page inline.
 - [x] `vertAlign`, `smallCaps`, `w:tab`, `w:br` ; signets sans double écriture.
 - [x] Dédup média ; tableaux imbriqués ODT.
-- [x] Corpus audit complet + tests d'égalité des compteurs.
+- [x] Corpus audit + tests d'égalité des compteurs.
+
+## Correctifs audit n°3 (14 oct. 2026, ~22 h)
+
+- [x] Lint ESLint + typecheck verts ; exportateur pdf-lib hors `renderer/`.
+- [x] Test Word : plus de `close every document` — fermeture par nom uniquement.
+- [x] Clés d'égalité : `bold`, `strike`, `hl`, `shd`, `numPr`, `sdtchk` + textes.
+- [x] SDT `w14:checkbox` ; fusion des runs (plus de gras/rPrChange fantômes).
+- [x] Graphique UI → `chartN.xml` avec séries/catégories ; OMML `sSup`/`f`/`rad`.
+- [x] `printToPDF` : outline, `@page` nommées (paysage), MathML, SVG, temp file
+      (exports PDF répétés), saut de page mid-paragraphe, liens internes.
+- [x] Corpus + `15-facture-graphique` + `16-memoire`.
 
 ## Documentation
 

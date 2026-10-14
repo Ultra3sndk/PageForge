@@ -7,14 +7,16 @@ et chaque écriture produit un `CompatibilityReport` (`preserved`, `degraded`,
 
 ## Préservé à l'aller-retour (prouvé par tests d'égalité)
 
-Corpus : `fixtures/corpus/*.docx` (**15** fichiers). Les compteurs OOXML
-(orig vs PageForge) sont **égaux** dans
-`tools/differential/test/corpus-equality.test.ts`.
+Corpus : `fixtures/corpus/*.docx` (**17** fichiers, dont `15-facture-graphique`
+et `16-memoire`). Les compteurs OOXML (orig vs PageForge) sont **égaux** —
+y compris `bold`, `strike`, `hl`, `shd`, `numPr`, `sdtchk`, `rprch` — dans
+`tools/differential/test/corpus-equality.test.ts`. Les textes de paragraphes
+(python-docx) sont comparés mot à mot.
 
 | Élément | Vérification |
 | --- | --- |
 | Texte, gras/italique/souligné/barré/surlignage, polices, couleurs | Modèle + DOM OOXML |
-| Exposant / indice (`vertAlign`), petites capitales, tabulations, sauts de page | runs structurés |
+| Exposant / indice (`vertAlign`), petites capitales, tabulations, sauts de page | runs structurés + fusion à l'écriture |
 | Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` | `styles.xml` |
 | Alignement, retraits, interligne, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `spacing`, `numPr` |
 | Tableaux : `gridSpan`, `vMerge`, trames, largeurs, **tableaux imbriqués** | `tbl` / `tcPr` |
@@ -24,10 +26,11 @@ Corpus : `fixtures/corpus/*.docx` (**15** fichiers). Les compteurs OOXML
 | Hyperliens (anchor + relations externes) | `w:hyperlink` |
 | En-têtes / pieds (défaut, première, pair) | `headerReference` / `footerReference` |
 | Notes + appels ; commentaires + ranges | parties XML |
-| Révisions `w:ins` / `w:del` / `rPrChange` / marques de paragraphe | sans strike forcé |
+| Révisions `w:ins` / `w:del` / `rPrChange` / marques de paragraphe | sans duplication ni gras fantômes |
+| Cases modernes `w14:checkbox` (SDT) + FORMCHECKBOX legacy | `sdt` opaque + `ffData` |
 | TdM / INDEX / REF / MERGEFIELD / DATE / FORM* (texte mixte conservé) | champs |
-| Équations OMML (import + génération depuis l'UI) | `m:oMath` |
-| Graphiques `c:chart` + partie `word/charts/*` | DrawingML chart |
+| Équations OMML (import + `^` `/` `sqrt()` depuis l'UI) | `m:oMath` / `m:sSup` / `m:f` / `m:rad` |
+| Graphiques `c:chart` + séries/catégories (import **et** création UI) | `word/charts/*` |
 | Métadonnées titre / auteur | `docProps/core.xml` |
 
 ## Dégradé (annoncé)
@@ -37,7 +40,7 @@ Corpus : `fixtures/corpus/*.docx` (**15** fichiers). Les compteurs OOXML
 | Filigrane VML WordArt | Modèle `watermark` ; pas de VML WordArt complet |
 | Habillage wrapPolygonal | Approximé vers square / tight |
 | Image sans média associé | Placeholder texte (`degraded: images`) |
-| Graphique sans données ni partie | Texte de secours + `degraded` (plus de faux `preserved`) |
+| Graphique sans données ni partie | Texte de secours + `degraded` |
 
 ## Perdu (annoncé)
 
@@ -54,8 +57,8 @@ Corpus : `fixtures/corpus/*.docx` (**15** fichiers). Les compteurs OOXML
 | `.md` | oui (sous-ensemble) | oui | Titres, emphase, listes, liens, **tableaux GFM** |
 | `.html` | oui (sous-ensemble) | oui | Scripts retirés ; **tableaux** |
 | `.rtf` | première version | oui | Texte + b/i/u + **tableaux `\trowd`** |
-| `.odt` | première version | oui | Paragraphes + titres + **`text:table` imbriqués** |
-| `.pdf` | — | export | App : Chromium `printToPDF` (Unicode, images, pagination). Tests : pdf-lib + Noto Sans (OFL). Signets sans `/Next 0 0 R`. |
+| `.odt` | première version | oui | Paragraphes + titres + **`text:table`** |
+| `.pdf` | — | export | App : Chromium `printToPDF` (`generateDocumentOutline`, `@page` nommées, MathML, SVG graphiques, sauts mid-paragraphe). Export Node (tests) : `apps/desktop/src/pdf/pdf-lib-export.ts` hors renderer. |
 
 ## Correcteur
 
@@ -64,3 +67,8 @@ sont chargés dans le **process main** Electron (`@pageforge/spell/node`) et
 exposés au renderer via IPC. Le thésaurus (`@pageforge/spell/browser`) reste
 local au renderer. Ne jamais importer `@pageforge/spell` (entrée Node) dans le
 bundle renderer.
+
+## Tests Word — sécurité
+
+`close every document saving no` est **interdit**. Le harness ne ferme que les
+documents ouverts par le test, identifiés par leur nom de fichier exact.

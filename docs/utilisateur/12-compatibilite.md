@@ -10,6 +10,6 @@ Après chaque import / export, consultez le rapport : éléments **préservés**
 **dégradés** ou **perdus** (macros VBA toujours perdues). Un élément n’est
 jamais marqué « préservé » s’il est aussi dégradé ou perdu.
 
-Corpus de non-régression : `fixtures/corpus/` (11 fichiers Word).
+Corpus de non-régression : `fixtures/corpus/` (**17** fichiers Word, audit n°3).
 
 Voir aussi `docs/COMPATIBILITY.md`.
