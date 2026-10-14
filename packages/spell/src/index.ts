@@ -6,4 +6,5 @@ export {
   suggest,
   synonyms,
 } from './checker.js';
-export { DICTIONARIES, GRAMMAR_RULES, SYNONYMS } from './dictionaries.js';
+export { DICTIONARIES, GRAMMAR_RULES } from './dictionaries.js';
+export { SYNONYMS } from './thesaurus.js';

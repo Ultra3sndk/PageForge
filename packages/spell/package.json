@@ -11,6 +11,14 @@
     "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
-    "@pageforge/model": "workspace:*"
+    "@pageforge/model": "workspace:*",
+    "dictionary-de": "^3.0.0",
+    "dictionary-en": "^4.0.0",
+    "dictionary-fr": "^3.0.0",
+    "nspell": "^2.1.5"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.0",
+    "@types/nspell": "^2.1.6"
   }
 }

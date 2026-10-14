@@ -13,13 +13,19 @@ import {
 describe('Hunspell-compatible spell / grammar / thesaurus', () => {
   it('flags unknown words and suggests FR neighbours', () => {
     const result = checkText('bonjour xzzz document', 'fr');
+    expect(result.spelling.some((s) => s.word === 'bonjour')).toBe(false);
+    expect(result.spelling.some((s) => s.word === 'document')).toBe(false);
     expect(result.spelling.some((s) => s.word === 'xzzz')).toBe(true);
     expect(suggest('documentt', 'fr').length).toBeGreaterThan(0);
   });
 
   it('checks EN and DE locales', () => {
-    expect(checkText('hello qqzz', 'en').spelling.some((s) => s.word === 'qqzz')).toBe(true);
-    expect(checkText('hallo qqzz', 'de').spelling.some((s) => s.word === 'qqzz')).toBe(true);
+    const en = checkText('hello qqzz', 'en');
+    expect(en.spelling.some((s) => s.word === 'hello')).toBe(false);
+    expect(en.spelling.some((s) => s.word === 'qqzz')).toBe(true);
+    const de = checkText('hallo qqzz', 'de');
+    expect(de.spelling.some((s) => s.word === 'hallo')).toBe(false);
+    expect(de.spelling.some((s) => s.word === 'qqzz')).toBe(true);
   });
 
   it('detects simple grammar issues', () => {

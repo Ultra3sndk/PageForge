@@ -1,16 +1,11 @@
 /**
- * Hunspell-compatible checker façade (pure TypeScript dictionaries).
+ * Hunspell checker façade (nspell + grammar + thesaurus).
  */
 
 import { documentPlainText, type DocumentModel } from '@pageforge/model';
 
-import {
-  DICTIONARIES,
-  GRAMMAR_RULES,
-  SYNONYMS,
-  loadHunspellWords,
-  type SpellLocale,
-} from './dictionaries.js';
+import { DICTIONARIES, GRAMMAR_RULES, loadHunspellWords, type SpellLocale } from './dictionaries.js';
+import { lookupSynonyms } from './thesaurus.js';
 
 export interface SpellIssue {
   word: string;
@@ -32,53 +27,27 @@ export interface SpellCheckResult {
   grammar: GrammarIssue[];
 }
 
-/** Levenshtein distance for suggestions. */
-function distance(a: string, b: string): number {
-  const m = a.length;
-  const n = b.length;
-  const dp: number[][] = Array.from({ length: m + 1 }, () => Array(n + 1).fill(0));
-  for (let i = 0; i <= m; i += 1) dp[i]![0] = i;
-  for (let j = 0; j <= n; j += 1) dp[0]![j] = j;
-  for (let i = 1; i <= m; i += 1) {
-    for (let j = 1; j <= n; j += 1) {
-      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
-      dp[i]![j] = Math.min(
-        (dp[i - 1]?.[j] ?? 0) + 1,
-        (dp[i]?.[j - 1] ?? 0) + 1,
-        (dp[i - 1]?.[j - 1] ?? 0) + cost,
-      );
-    }
-  }
-  return dp[m]?.[n] ?? 99;
-}
-
-/** Suggests close dictionary words. */
+/** Suggests corrections via Hunspell. */
 export function suggest(word: string, locale: SpellLocale, limit = 5): string[] {
-  const dict = DICTIONARIES[locale];
+  const speller = DICTIONARIES[locale];
   const lower = word.toLowerCase();
-  if (dict.has(lower)) return [];
-  const scored: Array<{ w: string; d: number }> = [];
-  for (const candidate of dict) {
-    if (Math.abs(candidate.length - lower.length) > 2) continue;
-    const d = distance(lower, candidate);
-    if (d <= 2) scored.push({ w: candidate, d });
-  }
-  scored.sort((a, b) => a.d - b.d || a.w.localeCompare(b.w));
-  return scored.slice(0, limit).map((s) => s.w);
+  if (speller.correct(lower)) return [];
+  const raw = speller.suggest(lower);
+  return raw.slice(0, limit);
 }
 
 /** Checks a plain string. */
 export function checkText(text: string, locale: SpellLocale = 'fr'): SpellCheckResult {
   const spelling: SpellIssue[] = [];
   const grammar: GrammarIssue[] = [];
-  const dict = DICTIONARIES[locale];
+  const speller = DICTIONARIES[locale];
   const re = /[\p{L}'’-]{2,}/gu;
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
     const word = match[0];
     const lower = word.toLowerCase();
     if (/^\d/.test(lower)) continue;
-    if (!dict.has(lower)) {
+    if (!speller.correct(lower)) {
       spelling.push({
         word,
         offset: match.index,
@@ -112,7 +81,7 @@ export function checkDocument(
 
 /** Thesaurus lookup. */
 export function synonyms(word: string, locale: SpellLocale = 'fr'): string[] {
-  return SYNONYMS[locale][word.toLowerCase()] ?? [];
+  return lookupSynonyms(word, locale);
 }
 
 export { loadHunspellWords };
