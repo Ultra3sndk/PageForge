@@ -5,6 +5,7 @@ export type {
   ColumnLayout,
   Comment,
   CrossRefBlock,
+  DocDefaults,
   DocumentMeta,
   DocumentModel,
   DrawingGeometry,
@@ -98,6 +99,14 @@ export {
   insertTextBox,
   setDrawingWrap,
 } from './drawing.js';
+
+export type { EffectiveParagraphStyle } from './styles.js';
+export {
+  documentStyleCss,
+  effectiveParagraphStyle,
+  isAnnotationDense,
+  resolveStyleChain,
+} from './styles.js';
 
 export {
   addIndexMark,

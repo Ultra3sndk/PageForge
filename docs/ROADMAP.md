@@ -1,5 +1,9 @@
 ## Fait
 
+- [x] Audit 8 : suppression `printLayoutProfile` / exceptions par nom ; PDF
+      générique (docDefaults, styles, Carlito, veuves/orphelines, notes près
+      appel) ; ±1 vs LO pour tout le corpus ; typecheck ; signets token-safe ;
+      corpus 25 ; accents PDF durs.
 - [x] Audit 7 : Word gel corrigé ; PDF pages LO ; test open 40s.
 
 # Feuille de route
@@ -29,9 +33,21 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 - [x] **Lot 7 — PDF** : printToPDF (app) + pdf-lib/Noto (tests), images, pagination.
 - [x] **Lot 8 — Champs avancés** : publipostage, formulaires, OMML, `c:chart`.
 - [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation, bordures.
-- [x] **Lot 10 — Tests différentiels** : corpus **23** docx, comptes **égaux**,
-      textes paragraphes, pages LO, Word (fermeture ciblée), python-docx,
-      **printToPDF** via le vrai `pdf-print.ts` (signets, paysage, HF, notes).
+- [x] **Lot 10 — Tests différentiels** : corpus **25** docx, comptes **égaux**,
+      textes paragraphes, pages LO ±1 (sans exception de nom), Word (fermeture
+      ciblée), python-docx, **printToPDF** via le vrai `pdf-print.ts`.
+
+## Correctifs audit n°8 (15 oct. 2026)
+
+- [x] Suppression totale de `printLayoutProfile` et de la regex
+      `/^(16-|18-|20-|21-|99-)/` (code + tests).
+- [x] Pagination PDF : `docDefaults` + héritage de styles, interligne OOXML→CSS,
+      padding (pas de collapse CSS), veuves/orphelines, `keepNext`/`keepLines`.
+- [x] Police Carlito (OFL, métriques Calibri) injectée dans `htmlToPdf`.
+- [x] Notes : wrapper call+note ; plus de retard d'une page par sur-padding.
+- [x] Signets : `Article 1` ne matche plus `Article 10` ; layout vs PDF text.
+- [x] Typecheck : `blockIndex` sur `Revision` dans `word-freeze-fixes.test.ts`.
+- [x] Corpus `23-avenant-revisions` + `24-compte-rendu-sections`.
 
 ## Correctifs audit n°6 (15 oct. 2026, ~8 h 50)
 

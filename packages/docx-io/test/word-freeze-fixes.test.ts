@@ -23,6 +23,7 @@ describe('Word freeze fixes (audit 7)', () => {
           kind: 'delete',
           author: 'Bob',
           dateIso: '2026-10-01T11:00:00Z',
+          blockIndex: 0,
           text: 'gone',
         },
       ],

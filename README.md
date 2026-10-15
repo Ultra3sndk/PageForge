@@ -4,10 +4,12 @@ Traitement de texte desktop pour **Windows 11, macOS et Linux**, alternative à
 Microsoft Word (sauf VBA), avec import/export `.docx` fidèle et un **rapport de
 compatibilité** honnête.
 
-> État : **audit n°7 (15 oct. 2026) corrigé** — Word ouvre les 23 sorties (plus de gel) ; `w:delText` + footnotes/endnotes si `footnotePr` ; PDF pages = LO sur 16/18/20/21/99 ; `w:sectPr` dans l'ordre CT_SectPr
-> (validé) ; PAGE/NUMPAGES → `pageNumber`/`totalPages` sans double compteur ;
-> signets ciblés via texte PDF ; notes redistribuées par page ; corpus **23**
-> fichiers ; Word `open-check` sans fermer les docs utilisateur. Voir `docs/ROADMAP.md`.
+> État : **audit n°8 (15 oct. 2026) corrigé** — plus de `printLayoutProfile` ni
+> d'exception par nom de fichier ; pagination PDF générique (docDefaults, styles,
+> Carlito, veuves/orphelines, keep-with-next, notes près de l'appel) ; ±1 page vs
+> LibreOffice sur **tout** le corpus ; typecheck réparé ; signets token-safe
+> (`Article 1` ≠ `Article 10`) ; corpus **25** fichiers (23–24 inclus). Voir
+> `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Word à 100 % »
 
@@ -28,7 +30,7 @@ pnpm typecheck
 pnpm lint                  # ESLint TypeScript + contrôles packaging
 ```
 
-Vérification corpus (23 fichiers) — LibreOffice est **activé par défaut** s'il
+Vérification corpus (25 fichiers) — LibreOffice est **activé par défaut** s'il
 est installé ; Word reste opt-in :
 
 ```bash
@@ -69,4 +71,4 @@ Voir `docs/ARCHITECTURE.md`.
 
 ## Compatibilité
 
-Voir `docs/COMPATIBILITY.md` et le corpus `fixtures/corpus/` (23 `.docx`).
+Voir `docs/COMPATIBILITY.md` et le corpus `fixtures/corpus/` (25 `.docx`).

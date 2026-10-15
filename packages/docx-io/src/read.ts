@@ -22,6 +22,7 @@ import {
   type Run,
   type Section,
   type ShapeBlock,
+  type DocDefaults,
   type StyleDefinition,
   type Table,
   type TableCell,
@@ -128,7 +129,7 @@ export function readDocument(bytes: Uint8Array): ReadResult {
   };
 
   parseNumbering(readText(entries, 'word/numbering.xml'), ctx);
-  const styles = parseStyles(readText(entries, 'word/styles.xml'), ctx);
+  const { styles, docDefaults } = parseStyles(readText(entries, 'word/styles.xml'), ctx);
   const meta = parseCore(readText(entries, 'docProps/core.xml'));
 
   const docDom = parseXml(documentXml);
@@ -182,6 +183,7 @@ export function readDocument(bytes: Uint8Array): ReadResult {
   const document: DocumentModel = {
     meta,
     styles: styles.length > 0 ? styles : cloneJson(BUILTIN_STYLES),
+    docDefaults,
     body: blocks.length > 0 ? blocks : createEmptyDocument().body,
     sections: sections.length > 0 ? sections : [{ pageSetup: cloneJson(DEFAULT_PAGE_SETUP) }],
     footnotes,
@@ -471,6 +473,11 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
           line: numAttr(spEl, 'line'),
           lineRule: attr(spEl, 'lineRule') as 'auto' | 'exact' | 'atLeast' | undefined,
         };
+  const keepNext = pPr !== undefined && onOff(child(pPr, 'keepNext')) ? true : undefined;
+  const keepLines = pPr !== undefined && onOff(child(pPr, 'keepLines')) ? true : undefined;
+  const widowEl = pPr !== undefined ? child(pPr, 'widowControl') : undefined;
+  const widowControl =
+    widowEl === undefined ? undefined : onOff(widowEl) ? true : false;
 
   let pPrChangeXml: string | undefined;
   let pPrRPrXml: string | undefined;
@@ -520,6 +527,9 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
       align,
       indent,
       spacing,
+      keepNext,
+      keepLines,
+      widowControl,
       list,
       pPrChangeXml,
       pPrRPrXml,
@@ -580,6 +590,9 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     align,
     indent,
     spacing,
+    keepNext,
+    keepLines,
+    widowControl,
     list,
     pPrChangeXml,
     pPrRPrXml,
@@ -1430,10 +1443,45 @@ function parseComments(xml: string | undefined, ctx: ReadCtx): DocumentModel['co
   }
 }
 
-function parseStyles(xml: string | undefined, ctx: ReadCtx): StyleDefinition[] {
-  if (xml === undefined) return cloneJson(BUILTIN_STYLES);
+function parseDocDefaults(dom: XmlDocument): DocDefaults | undefined {
+  const root = first(dom, 'docDefaults');
+  if (root === undefined) return undefined;
+  const rPr = first(child(root, 'rPrDefault') ?? root, 'rPr');
+  const pPr = first(child(root, 'pPrDefault') ?? root, 'pPr');
+  const font = attr(child(rPr, 'rFonts'), 'ascii') ?? attr(child(rPr, 'rFonts'), 'hAnsi');
+  const sz = numAttr(child(rPr, 'sz'), 'val');
+  const spEl = child(pPr, 'spacing');
+  const spacing =
+    spEl === undefined
+      ? undefined
+      : {
+          before: numAttr(spEl, 'before'),
+          after: numAttr(spEl, 'after'),
+          line: numAttr(spEl, 'line'),
+          lineRule: attr(spEl, 'lineRule') as 'auto' | 'exact' | 'atLeast' | undefined,
+        };
+  const jc = attr(child(pPr, 'jc'), 'val');
+  const defaults: DocDefaults = {
+    run: {
+      font,
+      sizePt: sz !== undefined ? sz / 2 : undefined,
+      bold: onOff(child(rPr, 'b')) || undefined,
+      italic: onOff(child(rPr, 'i')) || undefined,
+    },
+    spacing,
+    align: jcToAlign(jc),
+  };
+  return defaults;
+}
+
+function parseStyles(
+  xml: string | undefined,
+  ctx: ReadCtx,
+): { styles: StyleDefinition[]; docDefaults?: DocDefaults } {
+  if (xml === undefined) return { styles: cloneJson(BUILTIN_STYLES) };
   try {
     const dom = parseXml(xml);
+    const docDefaults = parseDocDefaults(dom);
     const styles: StyleDefinition[] = [];
     const byId = new Map<string, StyleDefinition>();
 
@@ -1477,6 +1525,11 @@ function parseStyles(xml: string | undefined, ctx: ReadCtx): StyleDefinition[] {
       const font = attr(child(rPr, 'rFonts'), 'ascii') ?? attr(child(rPr, 'rFonts'), 'hAnsi');
       const sz = numAttr(child(rPr, 'sz'), 'val');
       const color = attr(child(rPr, 'color'), 'val');
+      const keepNext = onOff(child(pPr, 'keepNext')) ? true : undefined;
+      const keepLines = onOff(child(pPr, 'keepLines')) ? true : undefined;
+      const widowEl = child(pPr, 'widowControl');
+      const widowControl =
+        widowEl === undefined ? undefined : onOff(widowEl) ? true : false;
       const def: StyleDefinition = {
         id,
         name,
@@ -1486,6 +1539,9 @@ function parseStyles(xml: string | undefined, ctx: ReadCtx): StyleDefinition[] {
         align,
         indent,
         spacing,
+        keepNext,
+        keepLines,
+        widowControl,
         run: {
           bold: bold || undefined,
           italic: italic || undefined,
@@ -1518,9 +1574,12 @@ function parseStyles(xml: string | undefined, ctx: ReadCtx): StyleDefinition[] {
     }
 
     if (styles.length > 0) mark(ctx.report, 'preserved', 'styles');
-    return styles.length > 0 ? styles : cloneJson(BUILTIN_STYLES);
+    return {
+      styles: styles.length > 0 ? styles : cloneJson(BUILTIN_STYLES),
+      docDefaults,
+    };
   } catch {
-    return cloneJson(BUILTIN_STYLES);
+    return { styles: cloneJson(BUILTIN_STYLES) };
   }
 }
 

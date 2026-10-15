@@ -584,6 +584,10 @@ function paragraphXml(p: Paragraph, ctx: WriteContext, doc: DocumentModel): stri
     if (p.spacing.lineRule !== undefined) attrs.push(`w:lineRule="${p.spacing.lineRule}"`);
     if (attrs.length > 0) pPr.push(`<w:spacing ${attrs.join(' ')}/>`);
   }
+  if (p.keepNext === true) pPr.push('<w:keepNext/>');
+  if (p.keepLines === true) pPr.push('<w:keepLines/>');
+  if (p.widowControl === false) pPr.push('<w:widowControl w:val="0"/>');
+  else if (p.widowControl === true) pPr.push('<w:widowControl/>');
   if (p.pPrRPrXml !== undefined) {
     pPr.push(p.pPrRPrXml);
   } else if (p.paragraphMarkRevision?.rawXml !== undefined) {
@@ -1389,6 +1393,10 @@ function stylesXml(doc: DocumentModel): string {
           }
           if (attrs.length > 0) pPr.push(`<w:ind ${attrs.join(' ')}/>`);
         }
+        if (style.keepNext === true) pPr.push('<w:keepNext/>');
+        if (style.keepLines === true) pPr.push('<w:keepLines/>');
+        if (style.widowControl === false) pPr.push('<w:widowControl w:val="0"/>');
+        else if (style.widowControl === true) pPr.push('<w:widowControl/>');
         if (pPr.length > 0) bits.push(`<w:pPr>${pPr.join('')}</w:pPr>`);
       }
       const rPr: string[] = [];
@@ -1420,10 +1428,30 @@ function stylesXml(doc: DocumentModel): string {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">` +
     `<w:docDefaults>` +
-    `<w:rPrDefault><w:rPr><w:rFonts w:ascii="Calibri" w:hAnsi="Calibri"/><w:sz w:val="22"/><w:szCs w:val="22"/></w:rPr></w:rPrDefault>` +
-    `<w:pPrDefault><w:pPr><w:spacing w:after="160" w:line="259" w:lineRule="auto"/></w:pPr></w:pPrDefault>` +
+    buildDocDefaultsXml(doc) +
     `</w:docDefaults>` +
     `${styles}</w:styles>`
+  );
+}
+
+/** Emit w:docDefaults from the model (Word-faithful metrics for print/layout). */
+function buildDocDefaultsXml(doc: DocumentModel): string {
+  const d = doc.docDefaults;
+  const font = d?.run?.font ?? 'Calibri';
+  const sz = String(Math.round((d?.run?.sizePt ?? 11) * 2));
+  const after = d?.spacing?.after ?? 200;
+  const line = d?.spacing?.line ?? 276;
+  const lineRule = d?.spacing?.lineRule ?? 'auto';
+  const before =
+    d?.spacing?.before !== undefined ? ` w:before="${String(d.spacing.before)}"` : '';
+  return (
+    `<w:rPrDefault><w:rPr>` +
+    `<w:rFonts w:ascii="${escapeXml(font)}" w:hAnsi="${escapeXml(font)}"/>` +
+    `<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/>` +
+    `</w:rPr></w:rPrDefault>` +
+    `<w:pPrDefault><w:pPr>` +
+    `<w:spacing${before} w:after="${String(after)}" w:line="${String(line)}" w:lineRule="${lineRule}"/>` +
+    `</w:pPr></w:pPrDefault>`
   );
 }
 

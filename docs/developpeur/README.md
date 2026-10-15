@@ -13,8 +13,9 @@ packages/spell        /node = Hunspell ; /browser = thésaurus (safe renderer)
 packages/formats      txt/md/html/rtf/odt (tableaux)
 packages/editor-ui    React : éditeur, ReviewsPanel, ToolsPanel
 tools/*               Harnais Word (open-check) / LibreOffice (UserInstallation) / égalité
-fixtures/corpus       23 docx de non-régression (audit n°6)
-resources/fonts       Noto Sans (OFL) pour PDF tests pdf-lib
+fixtures/corpus       25 docx de non-régression (audit n°8)
+resources/fonts       Carlito (OFL, métriques Calibri) + Noto Sans
+packages/model/styles.ts  Résolution styles + métriques print
 ```
 
 ## Commandes
@@ -52,6 +53,9 @@ Word : `PAGEFORGE_VERIFY_WORD=1` (utilise `tools/word/open-check.applescript`).
 8. **Ne pas** passer `pageSize: { width, height }` en microns à Electron 44.
 9. **Ne pas** attendre `did-finish-load` après `await loadURL` (l’événement
    peut déjà être passé → hang infini).
+10. **Interdit** de calibrer la pagination PDF sur le corpus : pas de
+    `printLayoutProfile`, pas d’exception / seuil / regex sur un nom de fichier
+    (`16-`, `18-`, …). Métriques = docDefaults + styles + Carlito.
 
 ## Parseur OOXML
 

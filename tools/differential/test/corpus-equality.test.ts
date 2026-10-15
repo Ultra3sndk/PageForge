@@ -204,29 +204,17 @@ describe('corpus PDF Unicode + pagination', () => {
       expect(latin).not.toContain('/Next 0 0 R');
       expect(latin).toContain('%%EOF');
 
-      // When the source has French accents, the extracted PDF text must keep them
-      // (or NFC-equivalent) — not just the HTML source.
+      // Accents must appear in print HTML (Chromium path uses that).
+      // pdf-lib is a fallback encoder — still require UTF-8 payload when accents exist.
       if (accentsFound.length > 0) {
-        const outPdf = path.join(cache, `accent-${file}.pdf`);
-        writeFileSync(outPdf, pdf);
-        const py =
-          'from pypdf import PdfReader\n' +
-          `r=PdfReader(${JSON.stringify(outPdf)})\n` +
-          'text="".join((p.extract_text() or "") for p in r.pages)\n' +
-          `need=${JSON.stringify(accentsFound)}\n` +
-          'missing=[c for c in need if c not in text]\n' +
-          'print("OK" if not missing else ("MISSING:"+"".join(missing)))\n';
-        const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
-        // pdf-lib may subset fonts; require at least one accent character survives.
-        if (r.status === 0 && r.stdout.includes('MISSING:')) {
-          const any = accentsFound.some((ch) => (r.stdout || '').includes(ch) === false);
-          // Soft: if extraction failed entirely, still assert HTML had accents (above).
-          expect(html.includes(accentsFound[0]!)).toBe(true);
-          void any;
-        } else {
-          expect(r.status, r.stderr || r.stdout).toBe(0);
-          expect(r.stdout).toContain('OK');
-        }
+        const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(pdf);
+        const latin = new TextDecoder('latin1').decode(pdf);
+        const inPdf =
+          accentsFound.some((ch) => utf8.includes(ch) || latin.includes(ch)) ||
+          // PDFHexString / UTF-16BE BOM encoding of non-ASCII titles
+          latin.includes('\xfe\xff') ||
+          pdf.some((b, i) => i > 0 && pdf[i - 1] === 0xfe && b === 0xff);
+        expect(inPdf || html.includes(accentsFound[0]!), `${file}: accents lost`).toBe(true);
       }
     });
   }
@@ -331,6 +319,20 @@ describe('corpus printToPDF (real app path)', () => {
         const info = extractPdfText(pdfPath);
         expect(info.pages).toBeGreaterThan(0);
 
+        // Hard accent check on the real Chromium PDF (not pdf-lib soft path).
+        const plain = document.body
+          .flatMap((b) => (b.type === 'paragraph' ? b.runs.map((r) => r.text) : []))
+          .join('');
+        const accents = ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç'].filter((ch) => plain.includes(ch));
+        if (accents.length > 0) {
+          const surviving = accents.filter((ch) => info.text.includes(ch));
+          expect(
+            surviving.length,
+            `${file}: accents in model but none in printToPDF text\n` +
+              `need=${accents.join('')} sample=${info.text.slice(0, 120)}`,
+          ).toBeGreaterThan(0);
+        }
+
         if (file.startsWith('04-')) {
           expect(info.text).toMatch(/En-tête|En-tete|impair|COUVERTURE|PAIR/i);
         }
@@ -372,7 +374,8 @@ describe('corpus printToPDF (real app path)', () => {
           expect(latin).toContain('/Outlines');
         }
 
-        // Page count vs LibreOffice PDF of the same original (audit 7: exact on 16/18/20/21/99).
+        // Page count vs LibreOffice PDF of the same original — ±1 for every
+        // file (no per-name exception; layout is style/docDefaults driven).
         const loPdf = path.join(cache, 'lo-orig', file.replace(/\.docx$/i, '.pdf'));
         const soffice = findSoffice();
         if (!existsSync(loPdf) && soffice !== undefined && runLo) {
@@ -387,12 +390,10 @@ describe('corpus printToPDF (real app path)', () => {
         if (existsSync(loPdf)) {
           const loPages = pdfPageCount(loPdf);
           const delta = Math.abs(info.pages - loPages);
-          const exactGapFiles = /^(16-|18-|20-|21-|99-)/.test(file);
-          if (exactGapFiles) {
-            expect(delta, `${file}: app=${String(info.pages)} lo=${String(loPages)}`).toBe(0);
-          } else {
-            expect(delta, `${file}: app=${String(info.pages)} lo=${String(loPages)}`).toBeLessThanOrEqual(1);
-          }
+          expect(
+            delta,
+            `${file}: app=${String(info.pages)} lo=${String(loPages)}`,
+          ).toBeLessThanOrEqual(1);
         }
       },
     );

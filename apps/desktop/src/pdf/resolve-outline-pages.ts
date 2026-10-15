@@ -1,6 +1,8 @@
 /**
  * Resolve outline bookmark page indices from the produced PDF text
  * (per-page search), not from HTML height estimates.
+ *
+ * Matching uses whole-token boundaries so "Article 1" does not hit "Article 10".
  */
 
 import { spawnSync } from 'node:child_process';
@@ -26,7 +28,7 @@ export function resolveOutlinePagesFromPdf(
     writeFileSync(pdfPath, pdfBytes);
     writeFileSync(titlesPath, JSON.stringify(titles.map((t) => t.title)));
     const py = `
-import json, sys
+import json, re, sys
 try:
   from pypdf import PdfReader
 except ImportError:
@@ -44,17 +46,28 @@ for i, text in enumerate(pages):
   if hits >= toc_threshold:
     toc_pages.add(i)
 
+def whole_match(text, needle):
+  if not needle:
+    return False
+  # Escape and require non-digit / non-letter boundaries so "Article 1"
+  # does not match inside "Article 10" / "Article 11".
+  pat = re.escape(needle)
+  # After a trailing digit, demand end or a non-digit.
+  if re.search(r'\\d$', needle):
+    pat = pat + r'(?!\\d)'
+  return re.search(pat, text, flags=re.IGNORECASE) is not None
+
 def matches_for(needle):
   if not needle:
     return []
   found = []
   for i, text in enumerate(pages):
-    if needle in text or needle.lower() in text.lower():
+    if whole_match(text, needle):
       found.append(i)
-  if len(needle) > 40:
+  if len(needle) > 40 and not found:
     prefix = needle[:40].rstrip()
     for i, text in enumerate(pages):
-      if prefix and prefix in text and i not in found:
+      if prefix and whole_match(text, prefix) and i not in found:
         found.append(i)
   return sorted(set(found))
 

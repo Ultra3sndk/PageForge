@@ -7,11 +7,12 @@ et chaque écriture produit un `CompatibilityReport` (`preserved`, `degraded`,
 
 ## Préservé à l'aller-retour (prouvé par tests d'égalité)
 
-Corpus : `fixtures/corpus/*.docx` (**23** fichiers, dont `21-notes-pages`
-et `22-structure-profonde`). Les compteurs OOXML (orig vs PageForge) sont **égaux**
-— y compris `bold`, `strike`, `dstrike`, `hl`, `shd`, `numPr`, `sdtchk`, `media`
-(images d'en-tête) — dans `tools/differential/test/corpus-equality.test.ts`.
-Les textes de paragraphes (python-docx) sont comparés mot à mot.
+Corpus : `fixtures/corpus/*.docx` (**25** fichiers, dont `23-avenant-revisions`
+et `24-compte-rendu-sections`). Les compteurs OOXML (orig vs PageForge) sont
+**égaux** — y compris `bold`, `strike`, `dstrike`, `hl`, `shd`, `numPr`,
+`sdtchk`, `media` — dans `tools/differential/test/corpus-equality.test.ts`.
+Les textes de paragraphes (python-docx) sont comparés mot à mot. Aucune règle
+de test ou de pagination ne dépend d'un préfixe de nom de fichier.
 
 | Élément | Vérification |
 | --- | --- |
@@ -43,11 +44,11 @@ copie). Plus d'attente `did-finish-load` après `await loadURL` (deadlock corrig
 | --- | --- |
 | Accents / Unicode | oui (extrait PDF strict : `é`, `café`, …) |
 | En-têtes / pieds **par section** + première page + pages paires | oui ; PAGE/NUMPAGES → classes Chromium (pas de double) |
-| Notes de bas de page | oui (redistribuées par page à l'export PDF ; sans « No Reference ») |
-| Signets `/Outlines` hiérarchiques + destinations | oui (recherche texte par page du PDF + UTF-16) |
+| Notes de bas de page | oui (unité call+note `break-inside:avoid` ; sans « No Reference ») |
+| Signets `/Outlines` hiérarchiques + destinations | oui (match token-safe + layout ; UTF-16) |
 | Paysage par section | oui (`@page` nommées, MediaBox) |
 | OMML → MathML (fraction, exposant, **Σ/∫**, **matrices**) | oui, **une seule** fois (pas de texte plat en double) |
-| Pages ≈ LibreOffice | ±1 (Chromium) ; ±4 sur `18-long` ; LO↔PF docx strict |
+| Pages ≈ LibreOffice | **±1 pour tous** (métriques docDefaults/styles + Carlito ; pas de profil corpus) |
 
 ## Dégradé (annoncé)
 

@@ -162,6 +162,12 @@ export interface Paragraph {
   bookmarks?: string[];
   /** Caption label (Figure, Table…) when this paragraph is a caption. */
   caption?: { label: string; number?: number };
+  /** Keep with next paragraph (w:keepNext). */
+  keepNext?: boolean;
+  /** Keep lines together (w:keepLines). */
+  keepLines?: boolean;
+  /** Widow/orphan control (w:widowControl); default true in Word. */
+  widowControl?: boolean;
   /** Raw OOXML for paragraph property change (w:pPrChange) round-trip. */
   pPrChangeXml?: string;
   /** Serialized w:rPr under w:pPr (paragraph mark formatting / revisions). */
@@ -490,6 +496,17 @@ export interface StyleDefinition {
   indent?: Indent;
   /** Outline level for TOC (0 = body, 1–9 = headings). */
   outlineLevel?: number;
+  keepNext?: boolean;
+  keepLines?: boolean;
+  widowControl?: boolean;
+}
+
+/** Document-level defaults from styles.xml `w:docDefaults`. */
+export interface DocDefaults {
+  run?: StyleDefinition['run'];
+  spacing?: Spacing;
+  align?: Align;
+  indent?: Indent;
 }
 
 /** Numbering definition imported from numbering.xml. */
@@ -549,6 +566,8 @@ export interface IndexMark {
 export interface DocumentModel {
   meta: DocumentMeta;
   styles: StyleDefinition[];
+  /** From styles.xml w:docDefaults (font size, default spacing / line). */
+  docDefaults?: DocDefaults;
   body: Block[];
   sections: Section[];
   footnotes: Note[];

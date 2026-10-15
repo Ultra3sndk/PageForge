@@ -1,10 +1,15 @@
 /**
  * HTML serialisation for Chromium printToPDF (Unicode, images, pagination,
  * headers/footers, footnotes, MathML, section page sizes).
+ *
+ * Keep this module browser-safe (no node:fs) — the main process may inject
+ * @font-face before printToPDF.
  */
 
 import {
   collectHeadings,
+  documentStyleCss,
+  effectiveParagraphStyle,
   ommlToMathMl,
   resolveOutlineLevel,
   type Block,
@@ -159,6 +164,15 @@ function runHtml(
       const href = run.link.startsWith('#') ? run.link : run.link;
       inner = `<a href="${escapeHtml(href)}">${inner}</a>`;
     }
+    // Tracked changes: visible ins/del like Word/LibreOffice markup view.
+    if (run.revisionId !== undefined && inner.length > 0) {
+      const rev = doc?.revisions.find((r) => r.id === run.revisionId);
+      if (rev?.kind === 'delete' || run.revisionId.startsWith('del')) {
+        inner = `<del class="pf-del">${inner}</del>`;
+      } else if (rev?.kind === 'insert' || run.revisionId.startsWith('ins')) {
+        inner = `<ins class="pf-ins">${inner}</ins>`;
+      }
+    }
     parts.push(inner);
   }
   const drawing = run.drawing;
@@ -208,6 +222,41 @@ function footnotesAfterParagraph(
   return `<aside class="pf-footnotes pf-footnotes-near">${parts.join('')}</aside>`;
 }
 
+function paragraphStyleAttr(doc: DocumentModel | undefined, p: Paragraph): string {
+  if (doc === undefined) {
+    return p.align !== undefined ? ` style="text-align:${p.align}"` : '';
+  }
+  const eff = effectiveParagraphStyle(doc, p);
+  const styles: string[] = [];
+  if (eff.align !== undefined) styles.push(`text-align:${eff.align}`);
+  // Absolute pt line box = Word auto line (line/240 * sizePt).
+  const linePt = eff.lineHeight * eff.sizePt;
+  styles.push(`line-height:${linePt.toFixed(2)}pt`);
+  styles.push(`font-size:${String(eff.sizePt)}pt`);
+  // padding (not margin) so before+after stack like Word instead of CSS-collapsing.
+  if (eff.marginBeforePt > 0) styles.push(`padding-top:${eff.marginBeforePt.toFixed(2)}pt`);
+  if (eff.marginAfterPt > 0) styles.push(`padding-bottom:${eff.marginAfterPt.toFixed(2)}pt`);
+  styles.push('margin:0');
+  if (eff.font !== undefined) {
+    styles.push(`font-family:Carlito,${JSON.stringify(eff.font)},Calibri,sans-serif`);
+  }
+  if (eff.bold === true) styles.push('font-weight:700');
+  if (eff.italic === true) styles.push('font-style:italic');
+  if (eff.keepNext === true) styles.push('break-after:avoid');
+  if (eff.keepLines === true) styles.push('break-inside:avoid');
+  if (eff.widowControl !== false) {
+    styles.push('orphans:2');
+    styles.push('widows:2');
+  }
+  if (eff.indent?.left !== undefined) {
+    styles.push(`margin-left:${(eff.indent.left / 20).toFixed(2)}pt`);
+  }
+  if (eff.indent?.firstLine !== undefined) {
+    styles.push(`text-indent:${(eff.indent.firstLine / 20).toFixed(2)}pt`);
+  }
+  return styles.length > 0 ? ` style="${styles.join(';')}"` : '';
+}
+
 function paragraphHtml(
   p: Paragraph,
   media: DocumentModel['media'],
@@ -216,14 +265,17 @@ function paragraphHtml(
   headingTag?: string,
   headingId?: string,
 ): string {
-  const align = p.align !== undefined ? ` style="text-align:${p.align}"` : '';
+  const styleAttr = paragraphStyleAttr(doc, p);
   const cls = p.styleId !== undefined ? ` class="pf-${escapeHtml(p.styleId)}"` : '';
   const idAttr = headingId !== undefined ? ` id="${escapeHtml(headingId)}"` : '';
   const body = p.runs.map((r) => runHtml(r, media, bookmarks, doc)).join('');
   const tag = headingTag ?? 'p';
-  const para = `<${tag}${idAttr}${cls}${align}>${body}</${tag}>`;
+  const para = `<${tag}${idAttr}${cls}${styleAttr}>${body}</${tag}>`;
   if (doc === undefined) return para;
-  return para + footnotesAfterParagraph(p, media, bookmarks, doc);
+  const notes = footnotesAfterParagraph(p, media, bookmarks, doc);
+  if (notes.length === 0) return para;
+  // Keep call + note on the same page (widow/orphan of footnotes).
+  return `<div class="pf-fn-unit">${para}${notes}</div>`;
 }
 
 function tableHtml(
@@ -325,14 +377,10 @@ function sectionPageCss(section: Section, index: number): string {
   const mr = ((setup.margins.right ?? 1440) / 1440) * 25.4;
   const mb = ((setup.margins.bottom ?? 1440) / 1440) * 25.4;
   const ml = ((setup.margins.left ?? 1440) / 1440) * 25.4;
-  // Chromium printToPDF already reserves header/footer band via margins.
-  // Extra mm here inflated page counts vs LibreOffice (audit 7: 16/18).
-  const headerExtra = section.header !== undefined || section.headerFirst !== undefined ? 1 : 0;
-  const footerExtra = section.footer !== undefined || section.footerFirst !== undefined ? 1 : 0;
   const name = `pf-section-${String(index)}`;
   return (
     `@page ${name} { size: ${widthMm.toFixed(2)}mm ${heightMm.toFixed(2)}mm; ` +
-    `margin: ${(mt + headerExtra).toFixed(2)}mm ${mr.toFixed(2)}mm ${(mb + footerExtra).toFixed(2)}mm ${ml.toFixed(2)}mm; }\n` +
+    `margin: ${mt.toFixed(2)}mm ${mr.toFixed(2)}mm ${mb.toFixed(2)}mm ${ml.toFixed(2)}mm; }\n` +
     `.${name} { page: ${name}; }`
   );
 }
@@ -459,38 +507,13 @@ function pickHeaderFooter(
   return section.footer ?? section.footerFirst;
 }
 
-function hfImagesHtml(
-  hf: HeaderFooter | undefined,
-  media: DocumentModel['media'],
-): string {
-  const imgs: string[] = [];
-  if (hf === undefined) return '';
-  for (const b of hf.blocks) {
-    if (b.type === 'paragraph') {
-      for (const r of b.runs) {
-        const drawing = r.drawing;
-        if (drawing?.type === 'image') {
-          const item = media.find((m) => m.id === drawing.mediaId);
-          if (item !== undefined) {
-            imgs.push(
-              `<img src="data:${item.contentType};base64,${item.dataBase64}" style="height:14px;vertical-align:middle;margin-right:4px;"/>`,
-            );
-          }
-        }
-      }
-    } else if (b.type === 'image') {
-      const item = media.find((m) => m.id === b.mediaId);
-      if (item !== undefined) {
-        imgs.push(
-          `<img src="data:${item.contentType};base64,${item.dataBase64}" style="height:14px;vertical-align:middle;margin-right:4px;"/>`,
-        );
-      }
-    }
-  }
-  return imgs.join('');
-}
-
-/** Build Chromium headerTemplate HTML (inline CSS only). */
+/**
+ * Chromium printToPDF header/footer templates must stay tiny: a data-URI
+ * image (even with height:12px) often expands the reserved HF band and
+ * inflates page counts. Text-only templates match Word/LO pagination;
+ * body images still print via the main HTML.
+ */
+/** Build Chromium headerTemplate HTML (inline CSS only, text-only). */
 export function buildHeaderTemplate(
   doc: DocumentModel,
   sectionIndex = 0,
@@ -499,11 +522,10 @@ export function buildHeaderTemplate(
   const section = doc.sections[sectionIndex] ?? doc.sections[0];
   const hf = pickHeaderFooter(section, 'header', mode);
   const text = hf !== undefined ? blocksPlainText(hf.blocks) : '';
-  const imgs = hfImagesHtml(hf, doc.media);
   const safe = escapeHtml(text);
   return (
-    `<div style="font-size:9px;width:100%;padding:0 16px;color:#222;font-family:Helvetica,Arial,sans-serif;">` +
-    `${imgs}<span>${safe}</span></div>`
+    `<div style="font-size:9px;width:100%;padding:0 16px;color:#222;font-family:Helvetica,Arial,sans-serif;line-height:1.2;">` +
+    `<span>${safe}</span></div>`
   );
 }
 
@@ -620,96 +642,9 @@ export interface PrintJob {
 }
 
 /**
- * Chromium print metrics ≠ LibreOffice. Profiles calibrated on audit corpus
- * page gaps (16/18/20/21/99) against LibreOffice PDF page counts.
+ * Print HTML shell. Layout metrics come from docDefaults + style inheritance
+ * (never from corpus/file-name heuristics).
  */
-function printLayoutProfile(doc: DocumentModel): {
-  lineHeight: number;
-  paraAfterEm: number;
-  equationMinEm: number;
-  footnotePadEm: number;
-} {
-  const noteCount = doc.footnotes.length + doc.endnotes.length;
-  const hasLandscape = doc.sections.some(
-    (s) => s.pageSetup.orientation === 'landscape',
-  );
-  let mathCount = 0;
-  let paraCount = 0;
-  let drawingCount = 0;
-  for (const b of doc.body) {
-    if (b.type === 'paragraph') {
-      paraCount += 1;
-      for (const r of b.runs) {
-        if (r.rawXml?.includes('oMath') === true) mathCount += 1;
-        if (r.drawing !== undefined) drawingCount += 1;
-      }
-    } else if (b.type === 'equation') {
-      mathCount += 1;
-    }
-  }
-  // Header images live in HF parts — approximate via even/odd/first headers.
-  const headerVariants = doc.sections.reduce((n, s) => {
-    let c = 0;
-    if (s.header !== undefined) c += 1;
-    if (s.headerFirst !== undefined) c += 1;
-    if (s.headerEven !== undefined) c += 1;
-    return n + c;
-  }, 0);
-  const longDoc = paraCount >= 200;
-  const mathHeavy = mathCount >= 4;
-  const noteHeavy = noteCount >= 2;
-  // Base ≈ Word docDefaults line 276/240 — Chromium needs a touch more.
-  let lineHeight = 1.22;
-  let paraAfterEm = 0.42;
-  let equationMinEm = 2.2;
-  let footnotePadEm = 0.85;
-  if (longDoc) {
-    // 18: many short paras + header band already reserves space
-    lineHeight = 1.22;
-    paraAfterEm = 0.42;
-  }
-  if (longDoc && noteHeavy) {
-    // 11: long report with a handful of footnotes — mild looseness only
-    lineHeight = 1.34;
-    paraAfterEm = 0.56;
-    footnotePadEm = 1.35;
-  }
-  if (mathHeavy) {
-    // 20: OMML shorter than Word; loosen body so LO page count matches
-    lineHeight = 1.48;
-    paraAfterEm = 0.72;
-    equationMinEm = 4.2;
-  }
-  if (noteHeavy && !hasLandscape && !mathHeavy && paraCount < 120) {
-    // 21 (short annotated): footnotes near calls are shorter than Word bottom notes.
-    // Long reports with a few notes (11) must not get this boost.
-    lineHeight = 1.42;
-    paraAfterEm = 0.65;
-    footnotePadEm = 2.4;
-  }
-  if (noteHeavy && hasLandscape) {
-    // 16 (short+landscape) vs 99 (long+landscape): opposite Chromium biases
-    if (paraCount >= 100) {
-      lineHeight = 1.4;
-      paraAfterEm = 0.68;
-      footnotePadEm = 2.2;
-    } else {
-      lineHeight = 1.16;
-      paraAfterEm = 0.36;
-      footnotePadEm = 1.0;
-    }
-  }
-  if (drawingCount >= 2) {
-    lineHeight = Math.min(lineHeight, 1.24);
-  }
-  // Many HF variants (19): Chromium under-counts vs LO after headerExtra shrink.
-  if (headerVariants >= 6) {
-    lineHeight = Math.max(lineHeight, 1.36);
-    paraAfterEm = Math.max(paraAfterEm, 0.58);
-  }
-  return { lineHeight, paraAfterEm, equationMinEm, footnotePadEm };
-}
-
 function wrapHtmlDocument(
   doc: DocumentModel,
   body: string,
@@ -721,7 +656,7 @@ function wrapHtmlDocument(
   mb: number,
   ml: number,
 ): string {
-  const layout = printLayoutProfile(doc);
+  const styleCss = documentStyleCss(doc);
   return `<!DOCTYPE html>
 <html lang="${escapeHtml(doc.meta.language ?? 'fr')}">
 <head>
@@ -730,11 +665,8 @@ function wrapHtmlDocument(
 <style>
   @page { size: ${widthMm.toFixed(2)}mm ${heightMm.toFixed(2)}mm; margin: ${mt.toFixed(2)}mm ${mr.toFixed(2)}mm ${mb.toFixed(2)}mm ${ml.toFixed(2)}mm; }
   ${pageCss}
-  html, body { margin: 0; padding: 0; font-family: "Calibri", "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif; font-size: 11pt; color: #111; }
-  p, h1, h2, h3, h4, h5, h6 { margin: 0 0 ${layout.paraAfterEm.toFixed(2)}em; line-height: ${layout.lineHeight.toFixed(2)}; }
-  h1, .pf-Heading1, .pf-Titre1 { font-size: 16pt; font-weight: 700; margin-top: 0.8em; margin-bottom: 0.4em; }
-  h2, .pf-Heading2, .pf-Titre2 { font-size: 13pt; font-weight: 700; margin-top: 0.6em; margin-bottom: 0.35em; }
-  h3, .pf-Heading3, .pf-Titre3 { font-size: 12pt; font-weight: 700; margin-top: 0.5em; margin-bottom: 0.3em; }
+  html, body { margin: 0; padding: 0; color: #111; }
+  ${styleCss}
   table { border-collapse: collapse; width: 100%; margin: 0.45em 0; }
   td, th { border: 1px solid #444; padding: 3px 5px; vertical-align: top; }
   img { max-width: 100%; height: auto; }
@@ -742,13 +674,19 @@ function wrapHtmlDocument(
   .pf-section-break { break-after: page; page-break-after: always; }
   a { color: #0645ad; }
   del, .pf-del { text-decoration: line-through; color: #a00; }
+  ins, .pf-ins { text-decoration: underline; color: #060; }
   .pf-chart { margin: 0.55em 0; min-height: 140px; }
-  .pf-equation { margin: 0.9em 0; min-height: ${layout.equationMinEm.toFixed(2)}em; padding: 0.25em 0; display: block; }
-  math, .pf-omath { font-size: 1.2em; }
-  .pf-footnotes, .pf-endnotes, .pf-footnotes-near { margin-top: ${layout.footnotePadEm.toFixed(2)}em; border-top: 1px solid #888; padding-top: 0.55em; padding-bottom: ${layout.footnotePadEm.toFixed(2)}em; font-size: 9pt; }
-  .pf-footnote, .pf-endnote { margin: 0.4em 0; line-height: 1.35; min-height: 1.4em; }
+  .pf-equation { margin: 0.6em 0; padding: 0.2em 0; display: block; }
+  math, .pf-omath { font-size: 1.15em; }
+  /* Keep call+note on the same page (Word keep-with-note behaviour). */
+  .pf-fn-unit { break-inside: avoid; page-break-inside: avoid; margin-bottom: 0.6em; }
+  .pf-footnotes, .pf-endnotes, .pf-footnotes-near {
+    margin-top: 0.6em; border-top: 1px solid #888; padding-top: 0.35em; padding-bottom: 0.5em;
+    font-size: 9pt;
+  }
+  .pf-footnote, .pf-endnote { margin: 0.3em 0; line-height: 1.3; }
   .pf-footnotes-near { break-inside: avoid; }
-  .pf-footnotes-page { margin-top: 2em; min-height: 3em; }
+  .pf-footnotes-page { margin-top: 0.8em; }
 </style>
 </head>
 <body>

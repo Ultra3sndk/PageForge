@@ -10,10 +10,10 @@
  * event may already have fired while `isLoading()` is still true (deadlock).
  */
 
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { dirname, join } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { BrowserWindow } from 'electron';
 import { PDFDocument } from 'pdf-lib';
@@ -21,6 +21,57 @@ import { PDFDocument } from 'pdf-lib';
 import { injectPdfOutlines, type OutlineEntry } from '../pdf/inject-outlines.js';
 import { resolveOutlinePagesFromPdf } from '../pdf/resolve-outline-pages.js';
 import type { PrintToPdfRequest, PrintToPdfSection } from '../shared/ipc.cjs';
+
+/**
+ * Inject Carlito (OFL, Calibri-metric — same family LibreOffice uses for
+ * Calibri substitution) so Chromium print metrics match LO/Word pagination.
+ */
+let cachedPrintFaces: string | undefined;
+function printFontFaceCss(): string {
+  if (cachedPrintFaces !== undefined) return cachedPrintFaces;
+  try {
+    const here = dirname(fileURLToPath(import.meta.url));
+    const roots = [
+      join(here, '../../../../resources/fonts'),
+      join(here, '../../../../../resources/fonts'),
+      join(process.cwd(), 'resources/fonts'),
+    ];
+    const faces: string[] = [];
+    const variants: Array<{ file: string; weight: string; style: string }> = [
+      { file: 'Carlito-Regular.ttf', weight: '400', style: 'normal' },
+      { file: 'Carlito-Bold.ttf', weight: '700', style: 'normal' },
+      { file: 'Carlito-Italic.ttf', weight: '400', style: 'italic' },
+      { file: 'Carlito-BoldItalic.ttf', weight: '700', style: 'italic' },
+    ];
+    for (const root of roots) {
+      if (!existsSync(join(root, 'Carlito-Regular.ttf'))) continue;
+      for (const v of variants) {
+        const p = join(root, v.file);
+        if (!existsSync(p)) continue;
+        const b64 = readFileSync(p).toString('base64');
+        faces.push(
+          `@font-face{font-family:"Carlito";src:url(data:font/ttf;base64,${b64}) format("truetype");` +
+            `font-weight:${v.weight};font-style:${v.style};font-display:block;}`,
+        );
+      }
+      // Alias Calibri → Carlito so docDefaults requesting Calibri resolve.
+      faces.push(`body, p, h1, h2, h3, h4, h5, h6 { font-family: Carlito, Calibri, "Noto Sans", sans-serif; }`);
+      break;
+    }
+    cachedPrintFaces = faces.length > 0 ? `<style>${faces.join('')}</style>` : '';
+    return cachedPrintFaces;
+  } catch {
+    cachedPrintFaces = '';
+    return cachedPrintFaces;
+  }
+}
+
+function injectPrintFonts(html: string): string {
+  const face = printFontFaceCss();
+  if (face.length === 0) return html;
+  if (html.includes('</head>')) return html.replace('</head>', `${face}</head>`);
+  return face + html;
+}
 
 interface MeasuredHeading {
   title: string;
@@ -31,75 +82,40 @@ interface MeasuredHeading {
 
 async function loadHtml(win: BrowserWindow, html: string, dir: string): Promise<void> {
   const htmlPath = join(dir, `print-${Date.now()}-${Math.random().toString(36).slice(2)}.html`);
-  writeFileSync(htmlPath, html, 'utf8');
+  writeFileSync(htmlPath, injectPrintFonts(html), 'utf8');
   // `loadURL` already resolves when the document is loaded — do not re-await
   // `did-finish-load` afterwards (race → permanent hang).
   await win.loadURL(pathToFileURL(htmlPath).href);
   await new Promise((r) => setTimeout(r, 120));
 }
 
-async function redistributeFootnotes(win: BrowserWindow, pageHeightPx: number): Promise<void> {
-  // Content-box height ≈ page height minus typical margins (~15%).
-  const contentPageH = Math.max(400, Math.round(pageHeightPx * 0.85));
+async function redistributeFootnotes(win: BrowserWindow, _pageHeightPx: number): Promise<void> {
+  // Keep each footnote with its call (.pf-fn-unit). Re-attach strays only.
   const script = `(() => {
-    const pageH = Math.max(1, ${JSON.stringify(contentPageH)});
-    const wraps = Array.from(document.querySelectorAll('.pf-footnotes, .pf-footnotes-near'));
     const notes = Array.from(document.querySelectorAll('.pf-footnote'));
     if (notes.length === 0) return;
     const byId = new Map();
     for (const n of notes) {
       if (n.id) byId.set(n.id, n);
     }
-    for (const w of wraps) w.remove();
-    const absTop = (el) => {
-      let y = 0;
-      let n = el;
-      while (n) { y += n.offsetTop; n = n.offsetParent; }
-      return y;
-    };
     const refs = Array.from(document.querySelectorAll('a[href^="#pf-fn-"]'));
-    const pageNotes = new Map();
     for (const ref of refs) {
       const id = (ref.getAttribute('href') || '').replace(/^#/, '');
       const note = byId.get(id);
       if (!note) continue;
-      const page = Math.max(0, Math.floor(absTop(ref) / pageH));
-      if (!pageNotes.has(page)) pageNotes.set(page, []);
-      const list = pageNotes.get(page);
-      if (!list.includes(note)) list.push(note);
-    }
-    const placed = new Set();
-    for (const list of pageNotes.values()) for (const n of list) placed.add(n);
-    const orphans = notes.filter((n) => !placed.has(n));
-    if (orphans.length > 0) {
-      const lastPage = Math.max(0, ...Array.from(pageNotes.keys()), 0);
-      if (!pageNotes.has(lastPage)) pageNotes.set(lastPage, []);
-      pageNotes.get(lastPage).push(...orphans);
-    }
-    // Already near their refs: if only one note per page group and it sits
-    // next to its ref, leave as pf-footnotes-page after the ref's paragraph.
-    const body = document.body;
-    const flow = Array.from(
-      body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, table, section, div, li'),
-    );
-    for (const [page, list] of pageNotes) {
-      const limit = (Number(page) + 1) * pageH;
-      let anchor = null;
-      for (const el of flow) {
-        if (absTop(el) < limit - 8) anchor = el;
-      }
-      if (!anchor) anchor = body.lastElementChild;
-      const wrap = document.createElement('aside');
-      wrap.className = 'pf-footnotes pf-footnotes-page';
-      wrap.setAttribute('data-page', String(page));
-      wrap.style.cssText =
-        'margin-top:0.5em;border-top:1px solid #888;padding-top:0.2em;font-size:9pt;break-inside:avoid;';
-      for (const n of list) wrap.appendChild(n);
-      if (anchor && anchor.parentNode) {
+      const unit = ref.closest('.pf-fn-unit');
+      if (unit && unit.contains(note)) continue;
+      const anchor = ref.closest('p, h1, h2, h3, h4, h5, h6') || ref.parentElement;
+      if (!anchor || !anchor.parentNode) continue;
+      let wrap = anchor.nextElementSibling;
+      if (!wrap || !wrap.classList || !wrap.classList.contains('pf-footnotes-near')) {
+        wrap = document.createElement('aside');
+        wrap.className = 'pf-footnotes pf-footnotes-near';
+        wrap.style.cssText =
+          'margin-top:0.75em;border-top:1px solid #888;padding-top:0.4em;font-size:9pt;';
         anchor.parentNode.insertBefore(wrap, anchor.nextSibling);
-      } else {
-        body.appendChild(wrap);
       }
+      wrap.appendChild(note);
     }
   })()`;
   try {
@@ -322,7 +338,8 @@ export async function htmlToPdf(request: PrintToPdfRequest): Promise<Uint8Array>
     }
 
     if (request.outline !== undefined && request.outline.length > 0) {
-      // Prefer real page indices from PDF text search (audit: no height estimation).
+      // PDF text search (token-safe) + layout measurement; prefer layout when
+      // both exist and disagree by more than one page (TOC false positives).
       const fromPdf = resolveOutlinePagesFromPdf(
         bytes,
         request.outline.map((e) => ({ title: e.title, level: e.level })),
@@ -332,11 +349,25 @@ export async function htmlToPdf(request: PrintToPdfRequest): Promise<Uint8Array>
         const pdfHit = fromPdf[i];
         const layoutHit =
           byTitle.get(e.title) ??
-          measured.find((h) => h.title.includes(e.title) || e.title.includes(h.title));
+          measured.find(
+            (h) =>
+              h.title === e.title ||
+              (h.title.startsWith(e.title) && !/\d/.test(e.title.slice(-1))),
+          );
+        let pageIndex = pdfHit?.pageIndex ?? layoutHit?.pageIndex ?? e.pageIndex ?? i;
+        if (
+          layoutHit !== undefined &&
+          pdfHit !== undefined &&
+          Math.abs(layoutHit.pageIndex - pdfHit.pageIndex) > 1
+        ) {
+          pageIndex = layoutHit.pageIndex;
+        } else if (layoutHit !== undefined && pdfHit === undefined) {
+          pageIndex = layoutHit.pageIndex;
+        }
         return {
           title: e.title,
           level: e.level ?? pdfHit?.level ?? layoutHit?.level ?? 1,
-          pageIndex: pdfHit?.pageIndex ?? layoutHit?.pageIndex ?? e.pageIndex ?? i,
+          pageIndex,
         };
       });
       bytes = new Uint8Array(await injectPdfOutlines(bytes, outline));
