@@ -12,7 +12,7 @@ et `24-compte-rendu-sections`). Les compteurs OOXML (orig vs PageForge) sont
 **égaux** — y compris `bold`, `strike`, `dstrike`, `hl`, `shd`, `numPr`,
 `sdtchk`, `media` — dans `tools/differential/test/corpus-equality.test.ts`.
 Les textes de paragraphes (python-docx) sont comparés mot à mot. Aucune règle
-de test ou de pagination ne dépend d'un préfixe de nom de fichier.
+de test ne dépend d'un préfixe de nom de fichier.
 
 | Élément | Vérification |
 | --- | --- |
@@ -34,21 +34,24 @@ de test ou de pagination ne dépend d'un préfixe de nom de fichier.
 | Graphiques `c:chart` + séries/catégories (import **et** création UI) | `word/charts/*` |
 | Métadonnées titre / auteur | `docProps/core.xml` |
 
-## PDF (chemin applicatif `htmlToPdf` → `printToPDF`)
+## PDF (chemin applicatif : docx → LibreOffice `writer_pdf_Export`)
 
-Testé via Electron en important **le vrai module**
-`apps/desktop/src/main/pdf-print.ts` (bundlé par le CLI de test — **pas** une
-copie). Plus d'attente `did-finish-load` après `await loadURL` (deadlock corrigé).
+**LibreOffice est requis** pour l’export PDF. PageForge écrit un `.docx`
+temporaire via `writeDocument`, puis appelle `soffice` headless
+(`apps/desktop/src/main/libreoffice-pdf.ts`) avec `ExportBookmarks`,
+`UseTaggedPDF`, `EmbedStandardFonts`, etc. Profil `UserInstallation` isolé
+par export.
 
 | Critère | Statut |
 | --- | --- |
-| Accents / Unicode | oui (extrait PDF strict : `é`, `café`, …) |
-| En-têtes / pieds **par section** + première page + pages paires | oui ; PAGE/NUMPAGES → classes Chromium (pas de double) |
-| Notes de bas de page | oui (unité call+note `break-inside:avoid` ; sans « No Reference ») |
-| Signets `/Outlines` hiérarchiques + destinations | oui (match token-safe + layout ; UTF-16) |
-| Paysage par section | oui (`@page` nommées, MediaBox) |
-| OMML → MathML (fraction, exposant, **Σ/∫**, **matrices**) | oui, **une seule** fois (pas de texte plat en double) |
-| Pages ≈ LibreOffice | **±1 pour tous** (métriques docDefaults/styles + Carlito ; pas de profil corpus) |
+| Accents / Unicode | oui (extrait PDF) |
+| En-têtes / pieds **par section** | oui (contenu du docx) |
+| Page N sur M (champs PAGE / NUMPAGES) | oui |
+| Notes de bas de page | oui |
+| Signets `/Outlines` si titres | oui (`ExportBookmarks`) |
+| Paysage par section | oui (MediaBox) |
+| Équations OMML | oui (rendu LibreOffice) |
+| Pages = LibreOffice direct du même docx PF | **égalité exacte** pour tout le corpus |
 
 ## Dégradé (annoncé)
 
@@ -75,7 +78,7 @@ copie). Plus d'attente `did-finish-load` après `await loadURL` (deadlock corrig
 | `.html` | oui (sous-ensemble) | oui | Scripts retirés ; **tableaux** |
 | `.rtf` | première version | oui | Texte + b/i/u + **tableaux `\trowd`** |
 | `.odt` | première version | oui | Paragraphes + titres + **`text:table`** |
-| `.pdf` | — | export | App : `htmlToPdf` (`pdf-print.ts`). Annexe Node : `pdf-lib-export.ts`. |
+| `.pdf` | — | export | LibreOffice requis (`libreoffice-pdf.ts`) |
 
 ## Correcteur
 
@@ -94,4 +97,3 @@ OMML et charts sont lus/écrits via ce DOM.
 
 - Ouverture Word : les 23 sorties PageForge s’ouvrent sans réparation ni gel (timeout test 40 s).
 - Causes corrigées : `w:t` dans `w:del` (→ `w:delText`) ; `footnotePr`/`endnotePr` sans parties notes.
-- PDF appli : nombre de pages égal à LibreOffice sur 16, 18, 20, 21 et 99.

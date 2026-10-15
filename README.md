@@ -4,12 +4,10 @@ Traitement de texte desktop pour **Windows 11, macOS et Linux**, alternative à
 Microsoft Word (sauf VBA), avec import/export `.docx` fidèle et un **rapport de
 compatibilité** honnête.
 
-> État : **audit n°8 (15 oct. 2026) corrigé** — plus de `printLayoutProfile` ni
-> d'exception par nom de fichier ; pagination PDF générique (docDefaults, styles,
-> Carlito, veuves/orphelines, keep-with-next, notes près de l'appel) ; ±1 page vs
-> LibreOffice sur **tout** le corpus ; typecheck réparé ; signets token-safe
-> (`Article 1` ≠ `Article 10`) ; corpus **25** fichiers (23–24 inclus). Voir
-> `docs/ROADMAP.md`.
+> État : **export PDF via LibreOffice** (docx → `writer_pdf_Export`) — plus de
+> moteur Chromium `printToPDF` ; pages PDF = conversion LO directe du docx
+> PageForge sur **tout** le corpus ; Word ouvre 29/29 sans réparation (audit
+> docx) ; corpus **25** fichiers. Voir `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Word à 100 % »
 
@@ -30,6 +28,11 @@ pnpm typecheck
 pnpm lint                  # ESLint TypeScript + contrôles packaging
 ```
 
+**LibreOffice est requis pour l’export PDF.** Installez-le depuis
+https://www.libreoffice.org/download/ (détecté sous
+`~/Applications/LibreOffice.app/.../soffice`, `/Applications/...`, ou
+`PAGEFORGE_SOFFICE`).
+
 Vérification corpus (25 fichiers) — LibreOffice est **activé par défaut** s'il
 est installé ; Word reste opt-in :
 
@@ -40,8 +43,7 @@ PAGEFORGE_VERIFY_WORD=1 pnpm verify:word
 pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
 ```
 
-Variables utiles : `PAGEFORGE_VERIFY_LIBREOFFICE=0` et
-`PAGEFORGE_VERIFY_PRINT_PDF=0` pour désactiver LO / printToPDF.
+Variable utile : `PAGEFORGE_VERIFY_LIBREOFFICE=0` pour désactiver les tests LO.
 
 Le test Word ne ferme **que** les documents qu'il a ouverts (par nom exact) —
 jamais `close every document`, jamais sans `saving no` sur les docs utilisateur.
@@ -57,7 +59,7 @@ Voir `docs/ARCHITECTURE.md`.
 | `@pageforge/spell` | Hunspell Node (`/node`) ; thésaurus navigateur (`/browser`) |
 | `@pageforge/formats` | txt, md, html, rtf, odt (tableaux inclus) |
 | `@pageforge/editor-ui` | Éditeur React + révisions + panneau Outils |
-| `@pageforge/desktop` | Electron : IPC spell, `htmlToPdf`, autosave |
+| `@pageforge/desktop` | Electron : IPC spell, export PDF LibreOffice, autosave |
 
 ## Documentation
 

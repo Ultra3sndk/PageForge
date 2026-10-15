@@ -19,11 +19,10 @@ import {
 import { createEmptyDocument, documentPlainText, type DocumentModel } from '@pageforge/model';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { buildPrintJob } from './document-html';
-
 type MenuCommand = PageForgeMenuCommand;
 
 const AUTOSAVE_MS = 20_000;
+const LIBREOFFICE_DOWNLOAD_URL = 'https://www.libreoffice.org/download/';
 
 function extensionOf(filePath: string): string {
   const base = filePath.split(/[/\\]/).pop() ?? '';
@@ -42,12 +41,18 @@ function decodeBytes(bytes: Uint8Array): string {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
+interface PdfExportError {
+  message: string;
+  downloadUrl?: string;
+}
+
 export function App(): ReactElement {
   const [doc, setDoc] = useState<DocumentModel>(() => newDocument('Sans titre'));
   const [path, setPath] = useState<string | undefined>();
   const [dirty, setDirty] = useState(false);
   const [zoom, setZoom] = useState(1);
   const [compat, setCompat] = useState<string | undefined>();
+  const [pdfError, setPdfError] = useState<PdfExportError | undefined>();
   const docRef = useRef(doc);
   const pathRef = useRef(path);
   const dirtyRef = useRef(dirty);
@@ -76,18 +81,23 @@ export function App(): ReactElement {
   );
 
   const exportPdf = useCallback(async (filePath: string, document: DocumentModel) => {
-    const job = buildPrintJob(document);
-    const bytes = await window.pageforge.printToPdf({
-      html: job.html,
-      headerTemplate: job.headerTemplate,
-      footerTemplate: job.footerTemplate,
-      displayHeaderFooter: job.displayHeaderFooter,
-      outline: job.outline,
-      pageWidthMicrons: job.pageWidthMicrons,
-      pageHeightMicrons: job.pageHeightMicrons,
-      sections: job.sections,
-    });
-    await window.pageforge.saveFile({ path: filePath, bytes });
+    setPdfError(undefined);
+    const { bytes: docxBytes } = writeDocument(document);
+    const result = await window.pageforge.exportPdf({ docxBytes });
+    if (!result.ok) {
+      setPdfError({
+        message:
+          result.error === 'libreoffice-missing'
+            ? 'LibreOffice est requis pour exporter en PDF.'
+            : result.message,
+        downloadUrl:
+          result.error === 'libreoffice-missing'
+            ? (result.downloadUrl ?? LIBREOFFICE_DOWNLOAD_URL)
+            : undefined,
+      });
+      return;
+    }
+    await window.pageforge.saveFile({ path: filePath, bytes: result.bytes });
   }, []);
 
   const loadBytes = useCallback(async (filePath: string, bytes: Uint8Array) => {
@@ -113,6 +123,7 @@ export function App(): ReactElement {
     setPath(filePath);
     setDirty(false);
     setCompat(summary);
+    setPdfError(undefined);
     await window.pageforge.clearRecovery();
   }, []);
 
@@ -155,6 +166,7 @@ export function App(): ReactElement {
           setPath(undefined);
           setDirty(false);
           setCompat(undefined);
+          setPdfError(undefined);
           break;
         case 'open': {
           const opened = await window.pageforge.pickOpen();
@@ -265,14 +277,32 @@ export function App(): ReactElement {
   const fileName = path?.split(/[/\\]/).pop();
 
   return (
-    <Editor
-      document={doc}
-      onChange={onChange}
-      zoom={zoom}
-      dirty={dirty}
-      fileName={fileName}
-      compatibilitySummary={compat}
-      spell={spellApi}
-    />
+    <>
+      {pdfError !== undefined ? (
+        <div className="pf-pdf-error" role="alert">
+          <span>{pdfError.message}</span>
+          {pdfError.downloadUrl !== undefined ? (
+            <>
+              {' '}
+              <a href={pdfError.downloadUrl} target="_blank" rel="noreferrer">
+                Télécharger LibreOffice
+              </a>
+            </>
+          ) : null}
+          <button type="button" onClick={() => setPdfError(undefined)} aria-label="Fermer">
+            ×
+          </button>
+        </div>
+      ) : null}
+      <Editor
+        document={doc}
+        onChange={onChange}
+        zoom={zoom}
+        dirty={dirty}
+        fileName={fileName}
+        compatibilitySummary={compat}
+        spell={spellApi}
+      />
+    </>
   );
 }

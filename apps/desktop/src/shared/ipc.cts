@@ -16,7 +16,7 @@ export const IPC = {
   clearRecovery: 'pageforge:clear-recovery',
   getRecovery: 'pageforge:get-recovery',
   print: 'pageforge:print',
-  printToPdf: 'pageforge:print-to-pdf',
+  exportPdf: 'pageforge:export-pdf',
   spellCheck: 'pageforge:spell-check',
   menuCommand: 'pageforge:menu-command',
   smokeResult: 'pageforge:smoke-result',
@@ -45,43 +45,19 @@ export interface SpellCheckResponse {
   }>;
 }
 
-export interface PrintToPdfSection {
-  html: string;
-  pageWidthMicrons: number;
-  pageHeightMicrons: number;
-  headerTemplate?: string;
-  footerTemplate?: string;
-  /** First-page header when the section uses titlePg. */
-  headerTemplateFirst?: string;
-  footerTemplateFirst?: string;
-  /** Even-page header when the section uses different odd/even. */
-  headerTemplateEven?: string;
-  footerTemplateEven?: string;
-  /** Per-section override; defaults to the request flag. */
-  displayHeaderFooter?: boolean;
+/** Docx bytes produced by `@pageforge/docx-io` `writeDocument`. */
+export interface ExportPdfRequest {
+  docxBytes: Uint8Array;
 }
 
-export interface PrintToPdfRequest {
-  html: string;
-  pageWidthMicrons?: number;
-  pageHeightMicrons?: number;
-  /** Chromium print header (supports pageNumber / totalPages classes). */
-  headerTemplate?: string;
-  /** Chromium print footer (supports pageNumber / totalPages classes). */
-  footerTemplate?: string;
-  /** When false, skip Chromium header/footer bands (saves vertical space). */
-  displayHeaderFooter?: boolean;
-  /**
-   * Heading titles for /Outlines (injected after printToPDF — Chromium outline
-   * generation is unreliable on Electron 44).
-   */
-  outline?: Array<{ title: string; level?: number; pageIndex?: number }>;
-  /**
-   * Per-section jobs: when present, `htmlToPdf` prints each section (with its
-   * own header/footer / first / even templates) and merges the PDFs.
-   */
-  sections?: PrintToPdfSection[];
-}
+export type ExportPdfResult =
+  | { ok: true; bytes: Uint8Array }
+  | {
+      ok: false;
+      error: 'libreoffice-missing' | 'timeout' | 'failed';
+      message: string;
+      downloadUrl?: string;
+    };
 
 export interface OpenedFile {
   path: string;

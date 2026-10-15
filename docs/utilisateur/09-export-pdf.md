@@ -1,32 +1,41 @@
 # Exporter en PDF
 
-Dans l’application desktop, l’export PDF utilise le module
-`apps/desktop/src/main/pdf-print.ts` (`htmlToPdf` → Chromium `printToPDF`) —
-**exactement le même code** que les tests (le CLI bundlé importe ce module,
-il ne le réimplémente pas).
+L’export PDF passe par **LibreOffice** en mode headless. PageForge enregistre
+d’abord le document avec son exporteur `.docx` (`writeDocument`), puis appelle
+`soffice` (`apps/desktop/src/main/libreoffice-pdf.ts`) avec le filtre
+`writer_pdf_Export` et les options :
 
-Fonctionnalités prouvées sur le corpus :
+- `ExportBookmarks=true`
+- `ExportNotes=false`
+- `UseTaggedPDF=true`
+- `ExportLinksRelativeFsys=false`
+- `EmbedStandardFonts=true`
 
-- polices Unicode (accents réellement présents dans le PDF extrait) ;
-- images du corps et des en-têtes ;
-- vraie pagination (sauts de page, y compris au milieu d’un paragraphe) ;
-- sections avec `@page` CSS nommées (portrait **et** paysage) ;
-- en-têtes / pieds **par section**, avec **première page** et **pages paires**
-  distinctes quand le document Word les définit ;
-- notes de bas de page **gardées avec leur appel** (sans « No Reference ») ;
-- pagination générique (styles / docDefaults / Carlito) — **±1 page vs LibreOffice**,
-  sans réglage par nom de fichier ;
-- pieds de page : champs PAGE / NUMPAGES → `pageNumber` / `totalPages` (pas de double compteur) ;
-- tableaux, liens internes (TdM, renvois) ;
-- **signets hiérarchiques** (titres → `/Outlines`, page réelle via recherche du texte PDF) ;
-- graphiques en SVG et équations en MathML (fractions, exposants, **Σ**, **∫**,
-  **matrices**) — rendues **une seule fois**.
+Chaque export utilise un profil `-env:UserInstallation` isolé (exports simultanés
+possibles) et nettoie ses fichiers temporaires.
 
-Menu Fichier → Exporter PDF.
+## Prérequis
 
-Les exports PDF répétés dans la même session utilisent un fichier HTML
-temporaire (pas une data URL), pour éviter les échecs au second export.
+LibreOffice doit être installé. Chemins détectés automatiquement (macOS :
+`~/Applications/LibreOffice.app/.../soffice` ou `/Applications/...`), ou via
+la variable d’environnement `PAGEFORGE_SOFFICE`.
 
-> Note technique : Electron 44 plante si l’on passe `pageSize` en microns ;
-> PageForge s’appuie uniquement sur `preferCSSPageSize` et les règles `@page`.
-> Ne jamais attendre `did-finish-load` *après* `await loadURL` (deadlock).
+S’il est absent, l’application affiche un message d’erreur avec un lien vers
+[le téléchargement LibreOffice](https://www.libreoffice.org/download/).
+
+## Fonctionnalités prouvées sur le corpus
+
+Pour chaque fichier de `fixtures/corpus`, le PDF PageForge a **exactement** le
+même nombre de pages que la conversion LibreOffice directe du `.docx` exporté
+(aucune règle par nom de fichier) :
+
+- accents / Unicode ;
+- signets (`/Outlines`) lorsque le document a des titres ;
+- « Page N sur M » lorsque le document définit les champs PAGE / NUMPAGES ;
+- en-têtes / pieds par section (y compris première page / pages paires) ;
+- orientation paysage ;
+- équations OMML ;
+- notes de bas de page.
+
+Menu Fichier → Exporter PDF. Les exports répétés dans la même session sont
+supportés (temporaires isolés à chaque appel).

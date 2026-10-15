@@ -1,10 +1,10 @@
 ## Fait
 
-- [x] Audit 8 : suppression `printLayoutProfile` / exceptions par nom ; PDF
-      générique (docDefaults, styles, Carlito, veuves/orphelines, notes près
-      appel) ; ±1 vs LO pour tout le corpus ; typecheck ; signets token-safe ;
-      corpus 25 ; accents PDF durs.
-- [x] Audit 7 : Word gel corrigé ; PDF pages LO ; test open 40s.
+- [x] Export PDF : LibreOffice `writer_pdf_Export` (remplace printToPDF) ;
+      pages = LO directe du docx PF ; UI si soffice absent.
+- [x] Audit 8 : suppression `printLayoutProfile` / exceptions par nom ;
+      typecheck ; corpus 25.
+- [x] Audit 7 : Word gel corrigé ; test open 40s.
 
 # Feuille de route
 
@@ -30,12 +30,12 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 - [x] **Lot 4 — Notes et commentaires** : appels dans le corps + panneau UI.
 - [x] **Lot 5 — Suivi des modifications** : ins/del/rPrChange + comparaison UI.
 - [x] **Lot 6 — Correcteur** : Hunspell FR/EN/DE dans le **main** + thésaurus.
-- [x] **Lot 7 — PDF** : printToPDF (app) + pdf-lib/Noto (tests), images, pagination.
+- [x] **Lot 7 — PDF** : LibreOffice headless (docx → writer_pdf_Export).
 - [x] **Lot 8 — Champs avancés** : publipostage, formulaires, OMML, `c:chart`.
 - [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation, bordures.
 - [x] **Lot 10 — Tests différentiels** : corpus **25** docx, comptes **égaux**,
-      textes paragraphes, pages LO ±1 (sans exception de nom), Word (fermeture
-      ciblée), python-docx, **printToPDF** via le vrai `pdf-print.ts`.
+      textes paragraphes, PDF PageForge = LO (sans exception de nom), Word
+      (fermeture ciblée), python-docx.
 
 ## Correctifs audit n°8 (15 oct. 2026)
 

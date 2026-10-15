@@ -15,6 +15,15 @@ declare global {
 
   type SpellLocale = 'fr' | 'en' | 'de';
 
+  type PageForgeExportPdfResult =
+    | { ok: true; bytes: Uint8Array }
+    | {
+        ok: false;
+        error: 'libreoffice-missing' | 'timeout' | 'failed';
+        message: string;
+        downloadUrl?: string;
+      };
+
   interface PageForgeBridge {
     pickOpen: () => Promise<{ path: string; bytes: Uint8Array } | null>;
     pickSave: (defaultPath?: string) => Promise<string | null>;
@@ -32,27 +41,7 @@ declare global {
     } | null>;
     clearRecovery: () => Promise<void>;
     print: () => Promise<void>;
-    printToPdf: (request: {
-      html: string;
-      pageWidthMicrons?: number;
-      pageHeightMicrons?: number;
-      headerTemplate?: string;
-      footerTemplate?: string;
-      displayHeaderFooter?: boolean;
-      outline?: Array<{ title: string; level?: number; pageIndex?: number }>;
-      sections?: Array<{
-        html: string;
-        pageWidthMicrons: number;
-        pageHeightMicrons: number;
-        headerTemplate?: string;
-        footerTemplate?: string;
-        headerTemplateFirst?: string;
-        footerTemplateFirst?: string;
-        headerTemplateEven?: string;
-        footerTemplateEven?: string;
-        displayHeaderFooter?: boolean;
-      }>;
-    }) => Promise<Uint8Array>;
+    exportPdf: (request: { docxBytes: Uint8Array }) => Promise<PageForgeExportPdfResult>;
     spellCheck: (request: {
       text: string;
       locale: SpellLocale;

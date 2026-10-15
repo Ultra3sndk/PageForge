@@ -7,7 +7,7 @@
                             ▲   (source de vérité)              │
                             └────── fromEditorState ◀───────────┘
 DocumentModel ──writeDocument──▶ .docx (+ CompatibilityReport)
-DocumentModel ──printToPDF / documentToPdf──▶ .pdf
+DocumentModel ──writeDocument──▶ .docx ──soffice writer_pdf_Export──▶ .pdf
 ```
 
 | Couche | Paquet | Responsabilité | Interdits |
@@ -17,7 +17,7 @@ DocumentModel ──printToPDF / documentToPdf──▶ .pdf
 | Orthographe | `@pageforge/spell` | `/node` = Hunspell ; `/browser` = thésaurus/grammaire | Renderer n'importe pas `/node` |
 | Autres formats | `@pageforge/formats` | `.txt`, `.md`, `.html`, `.rtf`, `.odt` | Connaître Electron |
 | Vue | `@pageforge/editor-ui` | Éditer, outils, révisions ; spell via callback IPC | Accès disque, `node:fs` |
-| Coque | `@pageforge/desktop` | Fenêtre, menus, disque, IPC spell, printToPDF, récupération | Décider du contenu |
+| Coque | `@pageforge/desktop` | Fenêtre, menus, disque, IPC spell, export PDF LibreOffice, récupération | Décider du contenu |
 
 **Règle de propriété.** Le modèle possède tout ce que l'éditeur ne représente
 pas encore. Une édition dans l'UI ne peut pas effacer un champ qu'elle
@@ -44,10 +44,11 @@ Images, formes, zones de texte (`wp:inline` / `wp:anchor`). Les graphiques
 
 ## Processus Electron
 
-- **Main** : disque, menus, dialogues, récupération, impression, **spell**, **printToPDF**.
-- **Preload** : pont IPC typé, sandboxé.
-- **Renderer** : React + editor-ui ; HTML d'impression pour PDF Chromium ;
-  `documentToPdf` (pdf-lib) réservé aux tests Node.
+- **Main** : disque, menus, dialogues, récupération, impression, **spell**,
+  **export PDF** (`docxBytesToPdf` → LibreOffice headless).
+- **Preload** : pont IPC injecté, sandboxé.
+- **Renderer** : React + editor-ui ; export PDF = `writeDocument` puis IPC
+  `exportPdf` (bytes docx → PDF).
 
 ## Vérification
 
@@ -58,4 +59,4 @@ Images, formes, zones de texte (`wp:inline` / `wp:anchor`). Les graphiques
 | `tools/docx-verify` | Relecture `python-docx` |
 | `tools/word` | Microsoft Word via AppleScript / LaunchServices |
 | `tools/libreoffice` | `soffice` conversion / pages PDF |
-| `tools/differential` | Corpus 15 fichiers, comptes OOXML égaux |
+| `tools/differential` | Corpus, comptes OOXML égaux, PDF PageForge = LO |

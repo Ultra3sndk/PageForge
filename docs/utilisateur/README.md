@@ -20,4 +20,4 @@ compatible Microsoft Word pour les documents du quotidien — **sans macros VBA*
 
 Chaque page décrit une fonctionnalité telle qu’elle apparaît dans l’interface.
 
-Mise à jour audit 7 : Word ouvre les 23 sorties ; PDF pages = LibreOffice sur 16/18/20/21/99.
+Export PDF : LibreOffice requis (voir [09 — Exporter en PDF](09-export-pdf.md)).

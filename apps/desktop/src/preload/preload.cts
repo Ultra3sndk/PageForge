@@ -7,9 +7,10 @@ import { contextBridge, ipcRenderer } from 'electron';
 import {
   IPC,
   type AutosaveRequest,
+  type ExportPdfRequest,
+  type ExportPdfResult,
   type MenuCommand,
   type OpenedFile,
-  type PrintToPdfRequest,
   type RecoveredDocument,
   type SaveFileRequest,
   type SaveFileResult,
@@ -28,7 +29,7 @@ export interface PageForgeBridge {
   getRecovery: () => Promise<RecoveredDocument | null>;
   clearRecovery: () => Promise<void>;
   print: () => Promise<void>;
-  printToPdf: (request: PrintToPdfRequest) => Promise<Uint8Array>;
+  exportPdf: (request: ExportPdfRequest) => Promise<ExportPdfResult>;
   spellCheck: (request: SpellCheckRequest) => Promise<SpellCheckResponse>;
   ready: () => void;
   onMenuCommand: (listener: (command: MenuCommand) => void) => () => void;
@@ -52,7 +53,7 @@ const bridge: PageForgeBridge = {
   getRecovery: () => ipcRenderer.invoke(IPC.getRecovery) as Promise<RecoveredDocument | null>,
   clearRecovery: () => ipcRenderer.invoke(IPC.clearRecovery) as Promise<void>,
   print: () => ipcRenderer.invoke(IPC.print) as Promise<void>,
-  printToPdf: (request) => ipcRenderer.invoke(IPC.printToPdf, request) as Promise<Uint8Array>,
+  exportPdf: (request) => ipcRenderer.invoke(IPC.exportPdf, request) as Promise<ExportPdfResult>,
   spellCheck: (request) => ipcRenderer.invoke(IPC.spellCheck, request) as Promise<SpellCheckResponse>,
   ready: () => ipcRenderer.send(IPC.ready),
   onMenuCommand: (listener) => subscribe<MenuCommand>(IPC.menuCommand, listener),

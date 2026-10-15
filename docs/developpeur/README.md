@@ -3,19 +3,16 @@
 ## Monorepo
 
 ```
-apps/desktop          Electron (main + renderer + htmlToPdf + IPC spell)
-  src/main/pdf-print.ts   Vrai export PDF (printToPDF + outlines)
-  src/pdf/            pdf-lib Node + inject-outlines (hors renderer)
-  scripts/print-pdf-cli.mjs   Bundle esbuild de pdf-print.ts (tests)
+apps/desktop          Electron (main + renderer + IPC spell + PDF LibreOffice)
+  src/main/libreoffice-pdf.ts   Export PDF (docx → soffice writer_pdf_Export)
 packages/model        DocumentModel pur + ommlToMathMl (nary, matrices)
 packages/docx-io      DOM OOXML + validateDocxSchema (CT_SectPr) + DrawingML
 packages/spell        /node = Hunspell ; /browser = thésaurus (safe renderer)
 packages/formats      txt/md/html/rtf/odt (tableaux)
 packages/editor-ui    React : éditeur, ReviewsPanel, ToolsPanel
-tools/*               Harnais Word (open-check) / LibreOffice (UserInstallation) / égalité
-fixtures/corpus       25 docx de non-régression (audit n°8)
-resources/fonts       Carlito (OFL, métriques Calibri) + Noto Sans
-packages/model/styles.ts  Résolution styles + métriques print
+tools/*               Harnais Word (open-check) / LibreOffice / égalité
+fixtures/corpus       25 docx de non-régression
+resources/fonts       Carlito (OFL) + Noto Sans (éditeur)
 ```
 
 ## Commandes
@@ -23,7 +20,7 @@ packages/model/styles.ts  Résolution styles + métriques print
 ```bash
 pnpm install
 pnpm setup:verify
-pnpm test              # Vitest + smoke Electron (inclut LO/printToPDF si dispo)
+pnpm test              # Vitest + smoke Electron (inclut LO PDF si soffice dispo)
 pnpm test:unit         # Vitest seul
 pnpm smoke             # Démarrage PAGEFORGE_READY
 pnpm typecheck
@@ -33,7 +30,8 @@ pnpm verify:docx
 pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
 ```
 
-Désactiver : `PAGEFORGE_VERIFY_LIBREOFFICE=0`, `PAGEFORGE_VERIFY_PRINT_PDF=0`.
+Désactiver LO : `PAGEFORGE_VERIFY_LIBREOFFICE=0`.
+Chemin soffice : `PAGEFORGE_SOFFICE=/chemin/vers/soffice`.
 Word : `PAGEFORGE_VERIFY_WORD=1` (utilise `tools/word/open-check.applescript`).
 
 ## Règles
@@ -47,15 +45,12 @@ Word : `PAGEFORGE_VERIFY_WORD=1` (utilise `tools/word/open-check.applescript`).
    les documents ouverts par le test, par nom exact, avec `saving no`.
 6. Commits locaux uniquement vers le bare `/Volumes/X/repos/pageforge.git`
    (hook `post-commit`) — jamais GitHub.
-7. Les tests PDF doivent importer **`htmlToPdf` de `pdf-print.ts`**, pas une
-   copie des options `printToPDF`.
+7. Les tests PDF doivent appeler **`docxBytesToPdf` de `libreoffice-pdf.ts`**,
+   pas une copie des arguments `soffice`.
 8. Écrire `w:sectPr` dans l’ordre CT_SectPr ; valider avec `validateDocxSchema`.
-8. **Ne pas** passer `pageSize: { width, height }` en microns à Electron 44.
-9. **Ne pas** attendre `did-finish-load` après `await loadURL` (l’événement
-   peut déjà être passé → hang infini).
-10. **Interdit** de calibrer la pagination PDF sur le corpus : pas de
-    `printLayoutProfile`, pas d’exception / seuil / regex sur un nom de fichier
-    (`16-`, `18-`, …). Métriques = docDefaults + styles + Carlito.
+9. **Interdit** de calibrer les tests PDF sur le corpus : pas d’exception /
+   seuil / regex sur un nom de fichier. Assertions = contenu du modèle
+   (titres, HF, PAGE/NUMPAGES, paysage, accents, équations, notes).
 
 ## Parseur OOXML
 
@@ -66,10 +61,11 @@ notes, commentaires, champs mixtes, OMML, tabs, vertAlign, smallCaps, sauts.
 
 ## PDF
 
-`document-html.ts` → `buildPrintJob` (sections + HF first/even) → IPC
-`printToPdf` → `pdf-print.ts` (`htmlToPdf` : print par section, weave
-odd/even, first page, `injectPdfOutlines`). CLI de test :
-`apps/desktop/scripts/print-pdf-cli.mjs` (esbuild du même module).
+`writeDocument` (docx) → IPC `exportPdf` → `libreoffice-pdf.ts`
+(`docxBytesToPdf` : temp + `UserInstallation` isolé + filtre
+`writer_pdf_Export` avec ExportBookmarks / UseTaggedPDF / EmbedStandardFonts).
+LibreOffice **requis** ; UI : bandeau d’erreur + lien de téléchargement si
+absent. Timeout et nettoyage des temporaires à chaque export.
 
 ## Correcteur
 
@@ -79,7 +75,5 @@ main (`ensureDictionaries`). Thésaurus dans `@pageforge/spell/browser`.
 ## Corpus d’audit
 
 `tools/differential/test/corpus-equality.test.ts` : égalité des compteurs
-OOXML + textes paragraphes + **vrai** printToPDF (signets hiérarchiques,
-MediaBox paysage, HF par page, notes sans parasite) + pages LibreOffice.
-
-Mise à jour audit 7 : Word ouvre les 23 sorties ; PDF pages = LibreOffice sur 16/18/20/21/99.
+OOXML + textes paragraphes + PDF PageForge (pages = LO directe du même docx,
+signets si titres, Page N sur M, HF, paysage, accents, équations, notes).

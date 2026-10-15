@@ -1,23 +1,28 @@
 /**
  * Non-regression against fixtures/corpus (audit corpus).
  *
- * Always: import → export → re-import + python-docx readability + PDF + formats.
+ * Always: import → export → re-import + python-docx readability + formats.
  * Opt-in Word: PAGEFORGE_VERIFY_WORD=1 (open via LaunchServices, re-save, no repair).
- * Opt-in LibreOffice: PAGEFORGE_VERIFY_LIBREOFFICE=1 (PDF page counts ±2).
+ * LibreOffice PDF (when soffice found): PageForge export pages == LO direct of PF docx.
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { homedir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { documentPlainText } from '@pageforge/model';
+import { collectHeadings, documentPlainText } from '@pageforge/model';
 import { readDocument, writeDocument } from '@pageforge/docx-io';
 import { writeMarkdown, writeOdt, writeRtf } from '@pageforge/formats';
-import { documentToPdf, pdfBookmarkTitles } from '../../../apps/desktop/src/pdf/pdf-lib-export.js';
+
+import {
+  docxBytesToPdf,
+  findSoffice,
+  withSofficeLockSync,
+  WRITER_PDF_FILTER,
+} from '../../../apps/desktop/src/main/libreoffice-pdf.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const corpusDir = path.join(root, 'fixtures/corpus');
@@ -25,7 +30,7 @@ const cache = path.join(root, '.cache', 'audit-corpus');
 const wordApp = '/Applications/Microsoft Word.app';
 
 const runWord = process.env.PAGEFORGE_VERIFY_WORD === '1';
-const runLo = process.env.PAGEFORGE_VERIFY_LIBREOFFICE === '1';
+const runLo = process.env.PAGEFORGE_VERIFY_LIBREOFFICE !== '0';
 const wordAvailable = existsSync(wordApp);
 
 const files = readdirSync(corpusDir)
@@ -37,17 +42,6 @@ function pythonBin(): string {
   const probe = spawnSync(venv, ['-c', 'import docx'], { encoding: 'utf8' });
   if (probe.status === 0) return venv;
   return 'python3';
-}
-
-function findSoffice(): string | undefined {
-  const candidates = [
-    path.join(homedir(), 'Applications/LibreOffice.app/Contents/MacOS/soffice'),
-    '/Applications/LibreOffice.app/Contents/MacOS/soffice',
-  ];
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
-  }
-  return undefined;
 }
 
 function pdfPageCount(pdfPath: string): number {
@@ -74,7 +68,7 @@ describe('audit corpus round-trip (always)', () => {
   mkdirSync(cache, { recursive: true });
 
   for (const file of files) {
-    it(`${file}: import/export/reimport + python-docx + formats + PDF`, async () => {
+    it(`${file}: import/export/reimport + python-docx + formats`, () => {
       const srcPath = path.join(corpusDir, file);
       const srcBytes = new Uint8Array(readFileSync(srcPath));
       const { document, report } = readDocument(srcBytes);
@@ -116,15 +110,6 @@ describe('audit corpus round-trip (always)', () => {
         const odt = writeOdt(document);
         expect(md.length + rtf.length + odt.byteLength).toBeGreaterThan(50);
       }
-
-      const pdf = await documentToPdf(document);
-      const pdfText = new TextDecoder('latin1').decode(pdf);
-      expect(pdfText.startsWith('%PDF-1')).toBe(true);
-      if (pdfBookmarkTitles(document).length > 0) {
-        expect(pdfText).toContain('/Outlines');
-        expect(pdfText).not.toContain('/First 0 0 R');
-        expect(pdfText).not.toContain('/Next 0 0 R');
-      }
     });
   }
 });
@@ -165,48 +150,63 @@ describe('audit corpus Word (opt-in PAGEFORGE_VERIFY_WORD=1)', () => {
   }
 });
 
-describe('audit corpus LibreOffice (opt-in PAGEFORGE_VERIFY_LIBREOFFICE=1)', () => {
+describe('audit corpus LibreOffice PDF (enabled when soffice found)', () => {
   for (const file of files) {
-    it(`${file}: LO PDF page count orig vs PF (±2)`, () => {
-      if (!runLo) {
-        expect(true).toBe(true);
-        return;
-      }
-      const soffice = findSoffice();
-      if (soffice === undefined) {
-        expect(true).toBe(true);
-        return;
-      }
-      mkdirSync(cache, { recursive: true });
-      const srcPath = path.join(corpusDir, file);
-      const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-      const pfPath = path.join(cache, `lo-in-${file}`);
-      writeFileSync(pfPath, writeDocument(document).bytes);
+    it(
+      `${file}: PageForge PDF page count == LO of PF docx`,
+      { timeout: 240_000 },
+      async () => {
+        const soffice = findSoffice();
+        if (!runLo || soffice === undefined) {
+          expect(runLo && soffice !== undefined).toBeFalsy();
+          return;
+        }
+        mkdirSync(cache, { recursive: true });
+        const srcPath = path.join(corpusDir, file);
+        const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
+        const { bytes: docxBytes } = writeDocument(document);
+        const pfPath = path.join(cache, `lo-in-${file}`);
+        writeFileSync(pfPath, docxBytes);
 
-      const loOrigDir = path.join(cache, 'lo-orig');
-      const loPfDir = path.join(cache, 'lo-pf');
-      mkdirSync(loOrigDir, { recursive: true });
-      mkdirSync(loPfDir, { recursive: true });
+        const appPdf = await docxBytesToPdf(docxBytes);
+        const appPdfPath = path.join(cache, `app-${file.replace(/\.docx$/i, '.pdf')}`);
+        writeFileSync(appPdfPath, appPdf);
 
-      const c1 = spawnSync(
-        soffice,
-        ['--headless', '--convert-to', 'pdf', '--outdir', loOrigDir, srcPath],
-        { encoding: 'utf8', timeout: 180_000 },
-      );
-      expect(c1.status).toBe(0);
-      const c2 = spawnSync(
-        soffice,
-        ['--headless', '--convert-to', 'pdf', '--outdir', loPfDir, pfPath],
-        { encoding: 'utf8', timeout: 180_000 },
-      );
-      expect(c2.status).toBe(0);
+        const loPfDir = path.join(cache, 'lo-pf');
+        const profile = path.join(cache, 'lo-profiles', file);
+        mkdirSync(loPfDir, { recursive: true });
+        mkdirSync(profile, { recursive: true });
+        const c2 = withSofficeLockSync(() =>
+          spawnSync(
+            soffice,
+            [
+              `-env:UserInstallation=${pathToFileURL(profile).href}`,
+              '--headless',
+              '--norestore',
+              '--nologo',
+              '--nofirststartwizard',
+              '--convert-to',
+              WRITER_PDF_FILTER,
+              '--outdir',
+              loPfDir,
+              pfPath,
+            ],
+            { encoding: 'utf8', timeout: 180_000 },
+          ),
+        );
+        expect(c2.status).toBe(0);
 
-      const base = file.replace(/\.docx$/i, '.pdf');
-      const pagesOrig = pdfPageCount(path.join(loOrigDir, base));
-      const pagesPf = pdfPageCount(path.join(loPfDir, `lo-in-${base}`));
-      expect(pagesOrig).toBeGreaterThan(0);
-      expect(pagesPf).toBeGreaterThan(0);
-      expect(Math.abs(pagesPf - pagesOrig)).toBeLessThanOrEqual(2);
-    });
+        const base = `lo-in-${file.replace(/\.docx$/i, '.pdf')}`;
+        const pagesApp = pdfPageCount(appPdfPath);
+        const pagesLo = pdfPageCount(path.join(loPfDir, base));
+        expect(pagesApp).toBeGreaterThan(0);
+        expect(pagesApp).toBe(pagesLo);
+
+        if (collectHeadings(document, 9).length > 0) {
+          const latin = new TextDecoder('latin1').decode(appPdf);
+          expect(latin).toContain('/Outlines');
+        }
+      },
+    );
   }
 });

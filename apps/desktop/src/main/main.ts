@@ -12,15 +12,21 @@ import { checkText } from '@pageforge/spell/node';
 import {
   IPC,
   type AutosaveRequest,
-  type PrintToPdfRequest,
+  type ExportPdfRequest,
+  type ExportPdfResult,
   type SaveFileRequest,
   type SaveTextRequest,
   type SpellCheckRequest,
 } from '../shared/ipc.cjs';
 import { readFileBytes, writeFileAtomic, writeTextFile } from './files.js';
 import { installApplicationMenu } from './menu.js';
+import {
+  docxBytesToPdf,
+  LIBREOFFICE_DOWNLOAD_URL,
+  LibreOfficeExportError,
+  LibreOfficeMissingError,
+} from './libreoffice-pdf.js';
 import { clearRecovery, readRecovery, writeRecovery } from './recovery.js';
-import { htmlToPdf } from './pdf-print.js';
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const preloadPath = path.join(currentDirectory, '..', 'preload', 'preload.cjs');
@@ -142,9 +148,29 @@ function registerIpc(): void {
     await win.webContents.print({ silent: false });
   });
 
-  ipcMain.handle(IPC.printToPdf, async (_event, request: PrintToPdfRequest) => {
-    const bytes = await htmlToPdf(request);
-    return bytes;
+  ipcMain.handle(IPC.exportPdf, async (_event, request: ExportPdfRequest): Promise<ExportPdfResult> => {
+    try {
+      const bytes = await docxBytesToPdf(request.docxBytes);
+      return { ok: true, bytes };
+    } catch (err) {
+      if (err instanceof LibreOfficeMissingError) {
+        return {
+          ok: false,
+          error: 'libreoffice-missing',
+          message: err.message,
+          downloadUrl: err.downloadUrl || LIBREOFFICE_DOWNLOAD_URL,
+        };
+      }
+      if (err instanceof LibreOfficeExportError) {
+        return {
+          ok: false,
+          error: err.code === 'TIMEOUT' ? 'timeout' : 'failed',
+          message: err.message,
+        };
+      }
+      const message = err instanceof Error ? err.message : String(err);
+      return { ok: false, error: 'failed', message };
+    }
   });
 
   ipcMain.handle(IPC.spellCheck, async (_event, request: SpellCheckRequest) => {

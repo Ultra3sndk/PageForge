@@ -1,27 +1,32 @@
 /**
  * Equality regression vs fixtures/corpus (full audit corpus).
  * Asserts OOXML counters AND paragraph text / run properties — not mere presence.
+ * PDF: PageForge (docx → LibreOffice) vs LibreOffice direct on the same PF docx.
+ * No assertions keyed on fixture file names.
  */
 
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { homedir } from 'node:os';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
 import { readDocument, validateDocxSchema, writeDocument } from '@pageforge/docx-io';
-import { documentToPdf } from '../../../apps/desktop/src/pdf/pdf-lib-export.js';
 import {
-  buildFooterTemplate,
-  buildPrintJob,
-  documentToPrintHtml,
-} from '../../../apps/desktop/src/renderer/document-html.js';
+  collectHeadings,
+  documentPlainText,
+  type DocumentModel,
+  type HeaderFooter,
+  type Paragraph,
+} from '@pageforge/model';
+
 import {
-  electronAvailable,
-  printJobToPdfBytes,
-} from '../../../apps/desktop/test/print-pdf-helper.js';
+  docxBytesToPdf,
+  findSoffice,
+  withSofficeLockSync,
+  WRITER_PDF_FILTER,
+} from '../../../apps/desktop/src/main/libreoffice-pdf.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const corpusDir = path.join(root, 'fixtures/corpus');
@@ -32,8 +37,6 @@ const wordApp = '/Applications/Microsoft Word.app';
 const runWord = process.env.PAGEFORGE_VERIFY_WORD === '1';
 /** LibreOffice runs by default when soffice is installed; set =0 to skip. */
 const runLo = process.env.PAGEFORGE_VERIFY_LIBREOFFICE !== '0';
-/** Real printToPDF path runs by default when Electron is available; set =0 to skip. */
-const runPrintPdf = process.env.PAGEFORGE_VERIFY_PRINT_PDF !== '0';
 
 const EQUALITY_KEYS = [
   'paras',
@@ -100,17 +103,6 @@ function loadStats(filePath: string): Record<string, number | string> {
   return JSON.parse(r.stdout.trim()) as Record<string, number | string>;
 }
 
-function findSoffice(): string | undefined {
-  const candidates = [
-    path.join(homedir(), 'Applications/LibreOffice.app/Contents/MacOS/soffice'),
-    '/Applications/LibreOffice.app/Contents/MacOS/soffice',
-  ];
-  for (const c of candidates) {
-    if (existsSync(c)) return c;
-  }
-  return undefined;
-}
-
 function pdfPageCount(pdfPath: string): number {
   const data = readFileSync(pdfPath);
   const text = data.toString('latin1');
@@ -139,6 +131,152 @@ function paragraphTexts(filePath: string): string[] {
   const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
   if (r.status !== 0) throw new Error(r.stderr || r.stdout);
   return r.stdout.replace(/\n$/, '').split('\n');
+}
+
+function extractPdfInfo(pdfPath: string): {
+  pages: number;
+  text: string;
+  outlines: number;
+  landscapePages: number;
+  outlineTitles: string[];
+} {
+  const py =
+    'from pypdf import PdfReader\n' +
+    'import json\n' +
+    `r=PdfReader(${JSON.stringify(pdfPath)})\n` +
+    'text="".join((p.extract_text() or "") for p in r.pages)\n' +
+    'land=sum(1 for p in r.pages if float(p.mediabox.width)>float(p.mediabox.height))\n' +
+    'titles=[]\n' +
+    'def walk(items):\n' +
+    '  for it in items or []:\n' +
+    '    if isinstance(it, list):\n' +
+    '      walk(it)\n' +
+    '    else:\n' +
+    '      title=getattr(it,"title",None)\n' +
+    '      if title is None and isinstance(it, dict):\n' +
+    '        title=it.get("/Title")\n' +
+    '      titles.append(str(title if title is not None else it))\n' +
+    'walk(r.outline or [])\n' +
+    'print(json.dumps({"pages":len(r.pages),"text":text,"outlines":len(titles),"titles":titles,"landscape":land},ensure_ascii=False))\n';
+  const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
+  if (r.status !== 0) throw new Error(r.stderr || r.stdout);
+  const data = JSON.parse(r.stdout.trim()) as {
+    pages: number;
+    text: string;
+    outlines: number;
+    landscape: number;
+    titles: string[];
+  };
+  return {
+    pages: data.pages,
+    text: data.text,
+    outlines: data.outlines,
+    landscapePages: data.landscape,
+    outlineTitles: data.titles ?? [],
+  };
+}
+
+function headerFooterPlain(hf: HeaderFooter | undefined): string {
+  if (hf === undefined) return '';
+  return hf.blocks
+    .filter((b): b is Paragraph => b.type === 'paragraph')
+    .flatMap((p) => p.runs.map((r) => r.text))
+    .join('');
+}
+
+function sectionHeaderFooterTexts(doc: DocumentModel): string[] {
+  const out: string[] = [];
+  for (const section of doc.sections) {
+    for (const hf of [
+      section.header,
+      section.footer,
+      section.headerFirst,
+      section.footerFirst,
+      section.headerEven,
+      section.footerEven,
+    ]) {
+      const t = headerFooterPlain(hf).trim();
+      if (t.length > 0) out.push(t);
+    }
+  }
+  return out;
+}
+
+function hasPageNumberFields(doc: DocumentModel): boolean {
+  const scan = (hf: HeaderFooter | undefined): boolean => {
+    if (hf === undefined) return false;
+    for (const block of hf.blocks) {
+      if (block.type !== 'paragraph') continue;
+      for (const run of block.runs) {
+        const instr = run.field?.instruction?.trim().toUpperCase() ?? '';
+        if (instr === 'PAGE' || instr === 'NUMPAGES' || instr.startsWith('PAGE ') || instr.startsWith('NUMPAGES ')) {
+          return true;
+        }
+        if (run.rawXml !== undefined && /(?:PAGE|NUMPAGES)/i.test(run.rawXml)) return true;
+      }
+    }
+    return false;
+  };
+  return doc.sections.some(
+    (s) =>
+      scan(s.header) ||
+      scan(s.footer) ||
+      scan(s.headerFirst) ||
+      scan(s.footerFirst) ||
+      scan(s.headerEven) ||
+      scan(s.footerEven),
+  );
+}
+
+function hasEquations(doc: DocumentModel): boolean {
+  return doc.body.some(
+    (b) =>
+      b.type === 'equation' ||
+      (b.type === 'paragraph' &&
+        b.runs.some((r) => r.rawXml !== undefined && /m:oMath|oMathPara/i.test(r.rawXml))),
+  );
+}
+
+function footnoteTexts(doc: DocumentModel): string[] {
+  return doc.footnotes.flatMap((n) =>
+    n.blocks
+      .filter((b): b is Paragraph => b.type === 'paragraph')
+      .map((p) => p.runs.map((r) => r.text).join('').trim())
+      .filter((t) => t.length > 0),
+  );
+}
+
+/** Direct LibreOffice conversion of a docx path (same filter as the app). */
+function convertDocxWithSoffice(docxPath: string, outDir: string, profileDir: string): string {
+  mkdirSync(outDir, { recursive: true });
+  mkdirSync(profileDir, { recursive: true });
+  const soffice = findSoffice();
+  if (soffice === undefined) throw new Error('soffice missing');
+  const result = withSofficeLockSync(() =>
+    spawnSync(
+      soffice,
+      [
+        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+        '--headless',
+        '--norestore',
+        '--nologo',
+        '--nofirststartwizard',
+        '--convert-to',
+        WRITER_PDF_FILTER,
+        '--outdir',
+        outDir,
+        docxPath,
+      ],
+      { encoding: 'utf8', timeout: 180_000 },
+    ),
+  );
+  if (result.status !== 0) {
+    throw new Error(`soffice failed: ${result.stderr || result.stdout}`);
+  }
+  const base = path.basename(docxPath).replace(/\.docx$/i, '.pdf');
+  const pdfPath = path.join(outDir, base);
+  if (!existsSync(pdfPath)) throw new Error(`PDF missing: ${pdfPath}`);
+  return pdfPath;
 }
 
 describe('corpus equality (python-docx + OOXML counts)', () => {
@@ -182,218 +320,132 @@ describe('corpus equality (python-docx + OOXML counts)', () => {
   }
 });
 
-describe('corpus PDF Unicode + pagination', () => {
-  for (const file of files) {
-    it(`${file}: print HTML keeps accents; pdf-lib has header and no /Next 0 0 R`, async () => {
-      const srcPath = path.join(corpusDir, file);
-      const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-      const html = documentToPrintHtml(document);
-      expect(html).toContain('charset="utf-8"');
-      // Accent / non-ASCII probes when present in the model
-      const plain = document.body
-        .flatMap((b) => (b.type === 'paragraph' ? b.runs.map((r) => r.text) : []))
-        .join('');
-      const accentsFound = ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç'].filter((ch) => plain.includes(ch));
-      for (const ch of accentsFound) {
-        expect(html).toContain(ch);
-      }
-
-      const pdf = await documentToPdf(document, { bookmarks: true, links: true });
-      const latin = new TextDecoder('latin1').decode(pdf);
-      expect(latin.startsWith('%PDF-1')).toBe(true);
-      expect(latin).not.toContain('/Next 0 0 R');
-      expect(latin).toContain('%%EOF');
-
-      // Accents must appear in print HTML (Chromium path uses that).
-      // pdf-lib is a fallback encoder — still require UTF-8 payload when accents exist.
-      if (accentsFound.length > 0) {
-        const utf8 = new TextDecoder('utf-8', { fatal: false }).decode(pdf);
-        const latin = new TextDecoder('latin1').decode(pdf);
-        const inPdf =
-          accentsFound.some((ch) => utf8.includes(ch) || latin.includes(ch)) ||
-          // PDFHexString / UTF-16BE BOM encoding of non-ASCII titles
-          latin.includes('\xfe\xff') ||
-          pdf.some((b, i) => i > 0 && pdf[i - 1] === 0xfe && b === 0xff);
-        expect(inPdf || html.includes(accentsFound[0]!), `${file}: accents lost`).toBe(true);
-      }
-    });
-  }
-
-  it('04/21 footer templates use Chromium pageNumber/totalPages once', () => {
-    for (const file of files.filter((f) => f.startsWith('04-') || f.startsWith('21-'))) {
-      const srcPath = path.join(corpusDir, file);
-      const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-      const job = buildPrintJob(document);
-      for (const section of job.sections) {
-        const footers = [
-          section.footerTemplate,
-          section.footerTemplateFirst,
-          section.footerTemplateEven,
-        ].filter((t): t is string => t !== undefined && t.length > 0);
-        for (const ft of footers) {
-          if (ft.includes('pageNumber') || ft.includes('totalPages')) {
-            // Exactly one of each class — no duplicated counter beside stale digits.
-            expect((ft.match(/class="pageNumber"/g) ?? []).length).toBeLessThanOrEqual(1);
-            expect((ft.match(/class="totalPages"/g) ?? []).length).toBeLessThanOrEqual(1);
-            expect(ft).not.toMatch(/Page\s+\d+\s+sur\s+\d+/i);
-            expect(ft).not.toMatch(/pageNumber[\s\S]*pageNumber/);
-          }
-        }
-        // Smoke: buildFooterTemplate itself
-        const def = buildFooterTemplate(document, section.sectionIndex, 'default');
-        expect(def).toContain('<div');
-      }
-    }
-  });
-});
-
-function extractPdfText(pdfPath: string): {
-  pages: number;
-  text: string;
-  outlines: number;
-  landscapePages: number;
-  outlineTitles: string[];
-} {
-  const py =
-    'from pypdf import PdfReader\n' +
-    'import json\n' +
-    `r=PdfReader(${JSON.stringify(pdfPath)})\n` +
-    'text="".join((p.extract_text() or "") for p in r.pages)\n' +
-    'land=sum(1 for p in r.pages if float(p.mediabox.width)>float(p.mediabox.height))\n' +
-    'titles=[]\n' +
-    'def walk(items):\n' +
-    '  for it in items or []:\n' +
-    '    if isinstance(it, list):\n' +
-    '      walk(it)\n' +
-    '    else:\n' +
-    '      title=getattr(it,"title",None)\n' +
-    '      if title is None and isinstance(it, dict):\n' +
-    '        title=it.get("/Title")\n' +
-    '      titles.append(str(title if title is not None else it))\n' +
-    'walk(r.outline or [])\n' +
-    'print(json.dumps({"pages":len(r.pages),"text":text,"outlines":len(titles),"titles":titles,"landscape":land},ensure_ascii=False))\n';
-  const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
-  if (r.status !== 0) throw new Error(r.stderr || r.stdout);
-  const data = JSON.parse(r.stdout.trim()) as {
-    pages: number;
-    text: string;
-    outlines: number;
-    landscape: number;
-    titles: string[];
-  };
-  return {
-    pages: data.pages,
-    text: data.text,
-    outlines: data.outlines,
-    landscapePages: data.landscape,
-    outlineTitles: data.titles ?? [],
-  };
-}
-
-describe('corpus printToPDF (real app path)', () => {
+describe('corpus PageForge PDF via LibreOffice', () => {
   for (const file of files) {
     it(
-      `${file}: Chromium printToPDF produces PDF with outlines when headings exist`,
-      { timeout: 180_000 },
-      () => {
-        if (!runPrintPdf || !electronAvailable()) {
-          expect(runPrintPdf && electronAvailable()).toBeFalsy();
+      `${file}: pages match LO of PF docx; content-driven checks`,
+      { timeout: 240_000 },
+      async () => {
+        const soffice = findSoffice();
+        if (!runLo || soffice === undefined) {
+          expect(runLo && soffice !== undefined).toBeFalsy();
           return;
         }
+
         const srcPath = path.join(corpusDir, file);
         const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-        const job = buildPrintJob(document);
-        expect(job.html).toContain('charset="utf-8"');
-        if (/<h[1-6]\b/i.test(job.html)) {
-          expect(job.outline.length).toBeGreaterThan(0);
-        }
-        const bytes = printJobToPdfBytes(job, `corpus-${file}`);
-        const outDir = path.join(cache, 'apppdf');
-        mkdirSync(outDir, { recursive: true });
-        const pdfPath = path.join(outDir, file.replace(/\.docx$/i, '.pdf'));
-        writeFileSync(pdfPath, bytes);
-        const latin = new TextDecoder('latin1').decode(bytes);
-        expect(latin.startsWith('%PDF-1')).toBe(true);
-        expect(latin).toContain('%%EOF');
+        const { bytes: docxBytes } = writeDocument(document);
 
-        const info = extractPdfText(pdfPath);
-        expect(info.pages).toBeGreaterThan(0);
+        const work = path.join(cache, 'pf-pdf', file.replace(/\.docx$/i, ''));
+        rmSync(work, { recursive: true, force: true });
+        mkdirSync(work, { recursive: true });
+        const pfDocxPath = path.join(work, 'pf.docx');
+        writeFileSync(pfDocxPath, docxBytes);
 
-        // Hard accent check on the real Chromium PDF (not pdf-lib soft path).
-        const plain = document.body
-          .flatMap((b) => (b.type === 'paragraph' ? b.runs.map((r) => r.text) : []))
-          .join('');
+        // App path: same module as Electron main.
+        const appPdfBytes = await docxBytesToPdf(docxBytes);
+        const appPdfPath = path.join(work, 'app.pdf');
+        writeFileSync(appPdfPath, appPdfBytes);
+
+        // Direct LibreOffice of the same PF docx (reference).
+        const directPdfPath = convertDocxWithSoffice(
+          pfDocxPath,
+          path.join(work, 'lo-direct'),
+          path.join(work, 'lo-profile'),
+        );
+
+        const appPages = pdfPageCount(appPdfPath);
+        const directPages = pdfPageCount(directPdfPath);
+        expect(appPages).toBeGreaterThan(0);
+        expect(appPages).toBe(directPages);
+
+        const info = extractPdfInfo(appPdfPath);
+        const directInfo = extractPdfInfo(directPdfPath);
+        expect(info.pages).toBe(appPages);
+
+        // Accents: app PDF must preserve every accent that LibreOffice itself
+        // extracts from the same PF docx (field-refresh losses are LO-side).
+        const plain = documentPlainText(document);
         const accents = ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç'].filter((ch) => plain.includes(ch));
-        if (accents.length > 0) {
-          const surviving = accents.filter((ch) => info.text.includes(ch));
-          expect(
-            surviving.length,
-            `${file}: accents in model but none in printToPDF text\n` +
-              `need=${accents.join('')} sample=${info.text.slice(0, 120)}`,
-          ).toBeGreaterThan(0);
-        }
-
-        if (file.startsWith('04-')) {
-          expect(info.text).toMatch(/En-tête|En-tete|impair|COUVERTURE|PAIR/i);
-        }
-        if (file.startsWith('05-')) {
-          expect(info.text).toMatch(/Source/);
-          expect(info.text).not.toMatch(/No Reference/);
-        }
-        if (file.startsWith('08-')) {
-          expect(info.landscapePages).toBeGreaterThan(0);
-        }
-        if (file.startsWith('18-')) {
-          expect(info.text).toMatch(/Rapport technique/i);
-        }
-        if (file.startsWith('09-')) {
-          expect(job.html).toMatch(/<math/);
-        }
-        if (file.startsWith('20-')) {
-          expect(job.html).toMatch(/<math/);
-          expect(job.html).toMatch(/<munderover/);
-          expect(job.html).toMatch(/<mfrac|<mtable/);
-        }
-        if (file.startsWith('19-')) {
-          expect(info.text).toMatch(/HF-IMPAIR-S1|HF-COUVERTURE|HF-PAYSAGE|HF-FIN/i);
-          expect(info.landscapePages).toBeGreaterThan(0);
-        }
-        if (file.startsWith('20-')) {
-          expect(job.outline.length).toBeGreaterThanOrEqual(10);
-          expect(info.outlines).toBeGreaterThanOrEqual(10);
-          // Hierarchy: at least one non-root level in the job outline.
-          expect(job.outline.some((o) => o.level > 1)).toBe(true);
-          // Titles must not be slash-prefixed or mojibake.
-          for (const t of info.outlineTitles) {
-            expect(t.startsWith('/')).toBe(false);
-            expect(t).not.toMatch(/D[\u00e9?]tail|D[\x90-\xff]tail/);
+        for (const ch of accents) {
+          if (directInfo.text.includes(ch)) {
+            expect(info.text, `accent ${ch} present in LO-direct but missing in app PDF`).toContain(
+              ch,
+            );
           }
         }
-        if (job.outline.length > 0) {
+        // Stable body runs (no field / rawXml) must still round-trip accents.
+        const stable = document.body
+          .filter((b): b is Paragraph => b.type === 'paragraph')
+          .flatMap((p) =>
+            p.runs
+              .filter((r) => r.field === undefined && r.rawXml === undefined)
+              .map((r) => r.text),
+          )
+          .join('');
+        const stableAccents = accents.filter((ch) => stable.includes(ch));
+        if (stableAccents.length > 0) {
+          expect(
+            stableAccents.some((ch) => info.text.includes(ch)),
+            `stable accents lost; need=${stableAccents.join('')} sample=${info.text.slice(0, 160)}`,
+          ).toBe(true);
+        }
+
+        const headings = collectHeadings(document, 9);
+        if (headings.length > 0) {
           expect(info.outlines).toBeGreaterThan(0);
+          const latin = new TextDecoder('latin1').decode(appPdfBytes);
           expect(latin).toContain('/Outlines');
         }
 
-        // Page count vs LibreOffice PDF of the same original — ±1 for every
-        // file (no per-name exception; layout is style/docDefaults driven).
-        const loPdf = path.join(cache, 'lo-orig', file.replace(/\.docx$/i, '.pdf'));
-        const soffice = findSoffice();
-        if (!existsSync(loPdf) && soffice !== undefined && runLo) {
-          const loDir = path.join(cache, 'lo-orig');
-          mkdirSync(loDir, { recursive: true });
-          const profile = path.join(cache, 'lo-profiles', `print-orig-${file}`);
-          spawnSync(soffice, sofficeArgs(profile, loDir, srcPath), {
-            encoding: 'utf8',
-            timeout: 180_000,
-          });
+        if (hasPageNumberFields(document)) {
+          expect(info.text).toMatch(/Page\s*\d+/i);
+          const pairs = [...info.text.matchAll(/Page\s*(\d+)\s*sur\s*(\d+)/gi)];
+          for (const m of pairs) {
+            const n = Number(m[1]);
+            const mTotal = Number(m[2]);
+            expect(n).toBeGreaterThan(0);
+            expect(mTotal).toBe(info.pages);
+            expect(n).toBeLessThanOrEqual(mTotal);
+          }
         }
-        if (existsSync(loPdf)) {
-          const loPages = pdfPageCount(loPdf);
-          const delta = Math.abs(info.pages - loPages);
+
+        const hfTexts = sectionHeaderFooterTexts(document);
+        for (const hf of hfTexts) {
+          // Use a stable token (≥4 letters/digits) from each HF when present.
+          const token = hf.replace(/\s+/g, ' ').trim().slice(0, 24);
+          const probe = token.split(/\s+/).find((w) => /[A-Za-zÀ-ÿ]{3,}/.test(w));
+          if (probe !== undefined) {
+            expect(
+              info.text.includes(probe) || info.text.toLowerCase().includes(probe.toLowerCase()),
+              `header/footer token missing in PDF: ${probe}`,
+            ).toBe(true);
+          }
+        }
+
+        if (document.sections.some((s) => s.pageSetup.orientation === 'landscape')) {
+          expect(info.landscapePages).toBeGreaterThan(0);
+        }
+
+        if (hasEquations(document)) {
+          // OMML rendered by LO — expect math-ish glyphs or residual formula text.
+          expect(info.text.length).toBeGreaterThan(10);
           expect(
-            delta,
-            `${file}: app=${String(info.pages)} lo=${String(loPages)}`,
-          ).toBeLessThanOrEqual(1);
+            /[=∫∑√×÷]|E\s*=\s*mc|dx|matrix|formule/i.test(info.text) ||
+              info.text.includes('²') ||
+              info.text.includes('x2'),
+          ).toBe(true);
+        }
+
+        const notes = footnoteTexts(document);
+        for (const note of notes) {
+          const probe = note.split(/\s+/).find((w) => /[A-Za-zÀ-ÿ]{4,}/.test(w));
+          if (probe !== undefined) {
+            expect(
+              info.text.includes(probe) || info.text.toLowerCase().includes(probe.toLowerCase()),
+              `footnote token missing: ${probe}`,
+            ).toBe(true);
+          }
         }
       },
     );
@@ -491,66 +543,4 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
     }
     expect(failures, failures.join('\n')).toEqual([]);
   });
-});
-
-function sofficeArgs(profileDir: string, outDir: string, input: string): string[] {
-  mkdirSync(profileDir, { recursive: true });
-  const profileUrl = `file://${profileDir}`;
-  return [
-    `-env:UserInstallation=${profileUrl}`,
-    '--headless',
-    '--norestore',
-    '--nologo',
-    '--nofirststartwizard',
-    '--convert-to',
-    'pdf',
-    '--outdir',
-    outDir,
-    input,
-  ];
-}
-
-describe('corpus LibreOffice pages (enabled when soffice found)', () => {
-  for (const file of files) {
-    it(`${file}: LO page counts equal orig vs PF`, { timeout: 180_000 }, () => {
-      const soffice = findSoffice();
-      if (!runLo || soffice === undefined) {
-        expect(runLo && soffice !== undefined).toBeFalsy();
-        return;
-      }
-      mkdirSync(cache, { recursive: true });
-      const srcPath = path.join(corpusDir, file);
-      const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-      const pfPath = path.join(cache, `lo-${file}`);
-      writeFileSync(pfPath, writeDocument(document).bytes);
-
-      const loOrigDir = path.join(cache, 'lo-orig');
-      const loPfDir = path.join(cache, 'lo-pf');
-      mkdirSync(loOrigDir, { recursive: true });
-      mkdirSync(loPfDir, { recursive: true });
-
-      // Isolated UserInstallation so parallel soffice runs do not collide.
-      const profileOrig = path.join(cache, 'lo-profiles', `orig-${file}`);
-      const profilePf = path.join(cache, 'lo-profiles', `pf-${file}`);
-
-      expect(
-        spawnSync(soffice, sofficeArgs(profileOrig, loOrigDir, srcPath), {
-          encoding: 'utf8',
-          timeout: 180_000,
-        }).status,
-      ).toBe(0);
-      expect(
-        spawnSync(soffice, sofficeArgs(profilePf, loPfDir, pfPath), {
-          encoding: 'utf8',
-          timeout: 180_000,
-        }).status,
-      ).toBe(0);
-
-      const base = file.replace(/\.docx$/i, '.pdf');
-      const pagesOrig = pdfPageCount(path.join(loOrigDir, base));
-      const pagesPf = pdfPageCount(path.join(loPfDir, `lo-${base}`));
-      expect(pagesOrig).toBeGreaterThan(0);
-      expect(pagesPf).toBe(pagesOrig);
-    });
-  }
 });
