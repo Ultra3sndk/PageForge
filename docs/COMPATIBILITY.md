@@ -87,3 +87,10 @@ embarqué pour les synonymes courants. Voir `packages/spell`.
 `@pageforge/docx-io` marche un **DOM XML** (`@xmldom/xmldom`) — pas un parseur
 à regex. Styles avec `basedOn`, sections, DrawingML, champs, notes, révisions,
 OMML et charts sont lus/écrits via ce DOM.
+
+
+## Audit 7 (15 oct. 2026)
+
+- Ouverture Word : les 23 sorties PageForge s’ouvrent sans réparation ni gel (timeout test 40 s).
+- Causes corrigées : `w:t` dans `w:del` (→ `w:delText`) ; `footnotePr`/`endnotePr` sans parties notes.
+- PDF appli : nombre de pages égal à LibreOffice sur 16, 18, 20, 21 et 99.

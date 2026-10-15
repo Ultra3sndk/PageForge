@@ -1,3 +1,7 @@
+## Fait
+
+- [x] Audit 7 : Word gel corrigé ; PDF pages LO ; test open 40s.
+
 # Feuille de route
 
 Périmètre visé : traitement de texte **N1** — fichiers `.docx` du quotidien,

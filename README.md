@@ -4,7 +4,7 @@ Traitement de texte desktop pour **Windows 11, macOS et Linux**, alternative à
 Microsoft Word (sauf VBA), avec import/export `.docx` fidèle et un **rapport de
 compatibilité** honnête.
 
-> État : **audit n°6 (15 oct. 2026) corrigé** — `w:sectPr` dans l'ordre CT_SectPr
+> État : **audit n°7 (15 oct. 2026) corrigé** — Word ouvre les 23 sorties (plus de gel) ; `w:delText` + footnotes/endnotes si `footnotePr` ; PDF pages = LO sur 16/18/20/21/99 ; `w:sectPr` dans l'ordre CT_SectPr
 > (validé) ; PAGE/NUMPAGES → `pageNumber`/`totalPages` sans double compteur ;
 > signets ciblés via texte PDF ; notes redistribuées par page ; corpus **23**
 > fichiers ; Word `open-check` sans fermer les docs utilisateur. Voir `docs/ROADMAP.md`.

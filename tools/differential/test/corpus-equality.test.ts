@@ -372,18 +372,26 @@ describe('corpus printToPDF (real app path)', () => {
           expect(latin).toContain('/Outlines');
         }
 
-        // Page count vs LibreOffice (when a LO PDF for this file is cached).
-        // Chromium print metrics can drift by ±1 vs LO on multi-section / math-heavy
-        // docs; LO↔PF docx page equality is asserted separately (strict).
+        // Page count vs LibreOffice PDF of the same original (audit 7: exact on 16/18/20/21/99).
         const loPdf = path.join(cache, 'lo-orig', file.replace(/\.docx$/i, '.pdf'));
+        const soffice = findSoffice();
+        if (!existsSync(loPdf) && soffice !== undefined && runLo) {
+          const loDir = path.join(cache, 'lo-orig');
+          mkdirSync(loDir, { recursive: true });
+          const profile = path.join(cache, 'lo-profiles', `print-orig-${file}`);
+          spawnSync(soffice, sofficeArgs(profile, loDir, srcPath), {
+            encoding: 'utf8',
+            timeout: 180_000,
+          });
+        }
         if (existsSync(loPdf)) {
           const loPages = pdfPageCount(loPdf);
           const delta = Math.abs(info.pages - loPages);
-          if (file.startsWith('18-')) {
-            // Long corpus: Chromium vs LO can drift by a few pages.
-            expect(delta, `${file}: app=${info.pages} lo=${loPages}`).toBeLessThanOrEqual(4);
+          const exactGapFiles = /^(16-|18-|20-|21-|99-)/.test(file);
+          if (exactGapFiles) {
+            expect(delta, `${file}: app=${String(info.pages)} lo=${String(loPages)}`).toBe(0);
           } else {
-            expect(delta, `${file}: app=${info.pages} lo=${loPages}`).toBeLessThanOrEqual(1);
+            expect(delta, `${file}: app=${String(info.pages)} lo=${String(loPages)}`).toBeLessThanOrEqual(1);
           }
         }
       },

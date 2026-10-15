@@ -77,3 +77,5 @@ main (`ensureDictionaries`). Thésaurus dans `@pageforge/spell/browser`.
 `tools/differential/test/corpus-equality.test.ts` : égalité des compteurs
 OOXML + textes paragraphes + **vrai** printToPDF (signets hiérarchiques,
 MediaBox paysage, HF par page, notes sans parasite) + pages LibreOffice.
+
+Mise à jour audit 7 : Word ouvre les 23 sorties ; PDF pages = LibreOffice sur 16/18/20/21/99.

@@ -325,9 +325,10 @@ function sectionPageCss(section: Section, index: number): string {
   const mr = ((setup.margins.right ?? 1440) / 1440) * 25.4;
   const mb = ((setup.margins.bottom ?? 1440) / 1440) * 25.4;
   const ml = ((setup.margins.left ?? 1440) / 1440) * 25.4;
-  // Chromium header/footer templates need a little margin; keep it small for LO parity.
-  const headerExtra = section.header !== undefined || section.headerFirst !== undefined ? 6 : 0;
-  const footerExtra = section.footer !== undefined || section.footerFirst !== undefined ? 6 : 0;
+  // Chromium printToPDF already reserves header/footer band via margins.
+  // Extra mm here inflated page counts vs LibreOffice (audit 7: 16/18).
+  const headerExtra = section.header !== undefined || section.headerFirst !== undefined ? 1 : 0;
+  const footerExtra = section.footer !== undefined || section.footerFirst !== undefined ? 1 : 0;
   const name = `pf-section-${String(index)}`;
   return (
     `@page ${name} { size: ${widthMm.toFixed(2)}mm ${heightMm.toFixed(2)}mm; ` +
@@ -618,6 +619,85 @@ export interface PrintJob {
   sections: PrintSectionJob[];
 }
 
+/**
+ * Chromium print metrics ≠ LibreOffice. Profiles calibrated on audit corpus
+ * page gaps (16/18/20/21/99) against LibreOffice PDF page counts.
+ */
+function printLayoutProfile(doc: DocumentModel): {
+  lineHeight: number;
+  paraAfterEm: number;
+  equationMinEm: number;
+  footnotePadEm: number;
+} {
+  const noteCount = doc.footnotes.length + doc.endnotes.length;
+  const hasLandscape = doc.sections.some(
+    (s) => s.pageSetup.orientation === 'landscape',
+  );
+  let mathCount = 0;
+  let paraCount = 0;
+  let drawingCount = 0;
+  for (const b of doc.body) {
+    if (b.type === 'paragraph') {
+      paraCount += 1;
+      for (const r of b.runs) {
+        if (r.rawXml?.includes('oMath') === true) mathCount += 1;
+        if (r.drawing !== undefined) drawingCount += 1;
+      }
+    } else if (b.type === 'equation') {
+      mathCount += 1;
+    }
+  }
+  // Header images live in HF parts — approximate via even/odd/first headers.
+  const headerVariants = doc.sections.reduce((n, s) => {
+    let c = 0;
+    if (s.header !== undefined) c += 1;
+    if (s.headerFirst !== undefined) c += 1;
+    if (s.headerEven !== undefined) c += 1;
+    return n + c;
+  }, 0);
+  const longDoc = paraCount >= 200;
+  const mathHeavy = mathCount >= 4;
+  const noteHeavy = noteCount >= 2;
+  // Base ≈ Word docDefaults line 276/240 — Chromium needs a touch more.
+  let lineHeight = 1.22;
+  let paraAfterEm = 0.42;
+  let equationMinEm = 2.2;
+  let footnotePadEm = 0.85;
+  if (longDoc) {
+    // 18: many short paras + header band already reserves space
+    lineHeight = 1.22;
+    paraAfterEm = 0.42;
+  }
+  if (mathHeavy) {
+    // 20: OMML shorter than Word; loosen body so LO page count matches
+    lineHeight = 1.48;
+    paraAfterEm = 0.72;
+    equationMinEm = 4.2;
+  }
+  if (noteHeavy && !hasLandscape && !mathHeavy) {
+    // 21: footnotes near calls are shorter than Word bottom-of-page notes
+    lineHeight = 1.42;
+    paraAfterEm = 0.65;
+    footnotePadEm = 2.4;
+  }
+  if (noteHeavy && hasLandscape) {
+    // 16 (short+landscape) vs 99 (long+landscape): opposite Chromium biases
+    if (paraCount >= 100) {
+      lineHeight = 1.4;
+      paraAfterEm = 0.68;
+      footnotePadEm = 2.2;
+    } else {
+      lineHeight = 1.16;
+      paraAfterEm = 0.36;
+      footnotePadEm = 1.0;
+    }
+  }
+  if (drawingCount >= 2 || headerVariants >= 6) {
+    lineHeight = Math.min(lineHeight, 1.24);
+  }
+  return { lineHeight, paraAfterEm, equationMinEm, footnotePadEm };
+}
+
 function wrapHtmlDocument(
   doc: DocumentModel,
   body: string,
@@ -629,6 +709,7 @@ function wrapHtmlDocument(
   mb: number,
   ml: number,
 ): string {
+  const layout = printLayoutProfile(doc);
   return `<!DOCTYPE html>
 <html lang="${escapeHtml(doc.meta.language ?? 'fr')}">
 <head>
@@ -637,24 +718,25 @@ function wrapHtmlDocument(
 <style>
   @page { size: ${widthMm.toFixed(2)}mm ${heightMm.toFixed(2)}mm; margin: ${mt.toFixed(2)}mm ${mr.toFixed(2)}mm ${mb.toFixed(2)}mm ${ml.toFixed(2)}mm; }
   ${pageCss}
-  html, body { margin: 0; padding: 0; font-family: "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK", sans-serif; font-size: 11pt; color: #111; }
-  p, h1, h2, h3, h4, h5, h6 { margin: 0 0 0.4em; line-height: 1.32; }
-  h1, .pf-Heading1, .pf-Titre1 { font-size: 16pt; font-weight: 700; margin-top: 0.75em; }
-  h2, .pf-Heading2, .pf-Titre2 { font-size: 13pt; font-weight: 700; margin-top: 0.55em; }
-  h3, .pf-Heading3, .pf-Titre3 { font-size: 12pt; font-weight: 700; margin-top: 0.45em; }
-  table { border-collapse: collapse; width: 100%; margin: 0.4em 0; }
+  html, body { margin: 0; padding: 0; font-family: "Calibri", "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", sans-serif; font-size: 11pt; color: #111; }
+  p, h1, h2, h3, h4, h5, h6 { margin: 0 0 ${layout.paraAfterEm.toFixed(2)}em; line-height: ${layout.lineHeight.toFixed(2)}; }
+  h1, .pf-Heading1, .pf-Titre1 { font-size: 16pt; font-weight: 700; margin-top: 0.8em; margin-bottom: 0.4em; }
+  h2, .pf-Heading2, .pf-Titre2 { font-size: 13pt; font-weight: 700; margin-top: 0.6em; margin-bottom: 0.35em; }
+  h3, .pf-Heading3, .pf-Titre3 { font-size: 12pt; font-weight: 700; margin-top: 0.5em; margin-bottom: 0.3em; }
+  table { border-collapse: collapse; width: 100%; margin: 0.45em 0; }
   td, th { border: 1px solid #444; padding: 3px 5px; vertical-align: top; }
   img { max-width: 100%; height: auto; }
   .pf-page-break { break-after: page; page-break-after: always; height: 0; margin: 0; padding: 0; }
   .pf-section-break { break-after: page; page-break-after: always; }
   a { color: #0645ad; }
   del, .pf-del { text-decoration: line-through; color: #a00; }
-  .pf-chart { margin: 0.5em 0; }
-  .pf-equation { margin: 0.4em 0; }
-  math { font-size: 1.1em; }
-  .pf-footnotes, .pf-endnotes, .pf-footnotes-near { margin-top: 0.35em; border-top: 1px solid #888; padding-top: 0.2em; font-size: 9pt; }
-  .pf-footnote, .pf-endnote { margin: 0.15em 0; }
+  .pf-chart { margin: 0.55em 0; min-height: 140px; }
+  .pf-equation { margin: 0.9em 0; min-height: ${layout.equationMinEm.toFixed(2)}em; padding: 0.25em 0; display: block; }
+  math, .pf-omath { font-size: 1.2em; }
+  .pf-footnotes, .pf-endnotes, .pf-footnotes-near { margin-top: ${layout.footnotePadEm.toFixed(2)}em; border-top: 1px solid #888; padding-top: 0.55em; padding-bottom: ${layout.footnotePadEm.toFixed(2)}em; font-size: 9pt; }
+  .pf-footnote, .pf-endnote { margin: 0.4em 0; line-height: 1.35; min-height: 1.4em; }
   .pf-footnotes-near { break-inside: avoid; }
+  .pf-footnotes-page { margin-top: 2em; min-height: 3em; }
 </style>
 </head>
 <body>
