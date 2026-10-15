@@ -38,9 +38,20 @@ describe('LibreOffice differential harness', () => {
     const { bytes } = writeDocument(documentFromPlainText('LibreOffice bridge'));
     writeFileSync(source, bytes);
 
+    const profile = path.join(cache, `profile-${String(process.pid)}`);
+    mkdirSync(profile, { recursive: true });
     const converted = spawnSync(
       soffice,
-      ['--headless', '--convert-to', 'docx', '--outdir', outDir, source],
+      [
+        `-env:UserInstallation=file://${profile}`,
+        '--headless',
+        '--norestore',
+        '--convert-to',
+        'docx',
+        '--outdir',
+        outDir,
+        source,
+      ],
       { encoding: 'utf8', timeout: 120_000 },
     );
     expect(converted.status).toBe(0);

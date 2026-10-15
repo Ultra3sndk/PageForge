@@ -146,7 +146,7 @@ describe('PDF export with bookmarks and links', () => {
                 type: 'paragraph',
                 runs: [
                   { text: 'Page ', field: { instruction: 'PAGE', result: '1' } },
-                  { text: '1' },
+                  { text: ' sur ', field: { instruction: 'NUMPAGES', result: '1' } },
                 ],
               },
             ],
@@ -165,6 +165,13 @@ describe('PDF export with bookmarks and links', () => {
     expect(job.displayHeaderFooter).toBe(true);
     expect(job.headerTemplate).toContain('En-tête');
     expect(job.footerTemplate).toContain('pageNumber');
+    expect(job.footerTemplate).toContain('totalPages');
+    expect(job.footerTemplate).toContain('Page ');
+    expect(job.footerTemplate).toContain('sur ');
+    // No stale digits and no duplicated Chromium counters.
+    expect(job.footerTemplate).not.toMatch(/Page\s+\d/);
+    expect((job.footerTemplate.match(/class="pageNumber"/g) ?? []).length).toBe(1);
+    expect((job.footerTemplate.match(/class="totalPages"/g) ?? []).length).toBe(1);
   });
 
   it(

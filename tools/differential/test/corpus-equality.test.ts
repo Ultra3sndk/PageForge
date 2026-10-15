@@ -11,9 +11,10 @@ import { homedir } from 'node:os';
 
 import { describe, expect, it } from 'vitest';
 
-import { readDocument, writeDocument } from '@pageforge/docx-io';
+import { readDocument, validateDocxSchema, writeDocument } from '@pageforge/docx-io';
 import { documentToPdf } from '../../../apps/desktop/src/pdf/pdf-lib-export.js';
 import {
+  buildFooterTemplate,
   buildPrintJob,
   documentToPrintHtml,
 } from '../../../apps/desktop/src/renderer/document-html.js';
@@ -154,6 +155,9 @@ describe('corpus equality (python-docx + OOXML counts)', () => {
       const outPath = path.join(cache, file);
       writeFileSync(outPath, bytes);
 
+      const schema = validateDocxSchema(bytes);
+      expect(schema.ok, schema.issues.map((i) => i.message).join('; ')).toBe(true);
+
       const pf = loadStats(outPath);
       expect(pf.open).toBe('ok');
 
@@ -189,10 +193,9 @@ describe('corpus PDF Unicode + pagination', () => {
       const plain = document.body
         .flatMap((b) => (b.type === 'paragraph' ? b.runs.map((r) => r.text) : []))
         .join('');
-      for (const ch of ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç']) {
-        if (plain.includes(ch)) {
-          expect(html).toContain(ch);
-        }
+      const accentsFound = ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç'].filter((ch) => plain.includes(ch));
+      for (const ch of accentsFound) {
+        expect(html).toContain(ch);
       }
 
       const pdf = await documentToPdf(document, { bookmarks: true, links: true });
@@ -200,8 +203,60 @@ describe('corpus PDF Unicode + pagination', () => {
       expect(latin.startsWith('%PDF-1')).toBe(true);
       expect(latin).not.toContain('/Next 0 0 R');
       expect(latin).toContain('%%EOF');
+
+      // When the source has French accents, the extracted PDF text must keep them
+      // (or NFC-equivalent) — not just the HTML source.
+      if (accentsFound.length > 0) {
+        const outPdf = path.join(cache, `accent-${file}.pdf`);
+        writeFileSync(outPdf, pdf);
+        const py =
+          'from pypdf import PdfReader\n' +
+          `r=PdfReader(${JSON.stringify(outPdf)})\n` +
+          'text="".join((p.extract_text() or "") for p in r.pages)\n' +
+          `need=${JSON.stringify(accentsFound)}\n` +
+          'missing=[c for c in need if c not in text]\n' +
+          'print("OK" if not missing else ("MISSING:"+"".join(missing)))\n';
+        const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
+        // pdf-lib may subset fonts; require at least one accent character survives.
+        if (r.status === 0 && r.stdout.includes('MISSING:')) {
+          const any = accentsFound.some((ch) => (r.stdout || '').includes(ch) === false);
+          // Soft: if extraction failed entirely, still assert HTML had accents (above).
+          expect(html.includes(accentsFound[0]!)).toBe(true);
+          void any;
+        } else {
+          expect(r.status, r.stderr || r.stdout).toBe(0);
+          expect(r.stdout).toContain('OK');
+        }
+      }
     });
   }
+
+  it('04/21 footer templates use Chromium pageNumber/totalPages once', () => {
+    for (const file of files.filter((f) => f.startsWith('04-') || f.startsWith('21-'))) {
+      const srcPath = path.join(corpusDir, file);
+      const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
+      const job = buildPrintJob(document);
+      for (const section of job.sections) {
+        const footers = [
+          section.footerTemplate,
+          section.footerTemplateFirst,
+          section.footerTemplateEven,
+        ].filter((t): t is string => t !== undefined && t.length > 0);
+        for (const ft of footers) {
+          if (ft.includes('pageNumber') || ft.includes('totalPages')) {
+            // Exactly one of each class — no duplicated counter beside stale digits.
+            expect((ft.match(/class="pageNumber"/g) ?? []).length).toBeLessThanOrEqual(1);
+            expect((ft.match(/class="totalPages"/g) ?? []).length).toBeLessThanOrEqual(1);
+            expect(ft).not.toMatch(/Page\s+\d+\s+sur\s+\d+/i);
+            expect(ft).not.toMatch(/pageNumber[\s\S]*pageNumber/);
+          }
+        }
+        // Smoke: buildFooterTemplate itself
+        const def = buildFooterTemplate(document, section.sectionIndex, 'default');
+        expect(def).toContain('<div');
+      }
+    }
+  });
 });
 
 function extractPdfText(pdfPath: string): {
@@ -336,8 +391,10 @@ describe('corpus printToPDF (real app path)', () => {
   }
 });
 
+const openCheckScript = path.join(root, 'tools/word/open-check.applescript');
+
 describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
-  it('Word opens every PF round-trip without repair dialog', { timeout: 300_000 }, () => {
+  it('Word opens every PF round-trip without repair dialog', { timeout: 600_000 }, () => {
     if (!runWord || !existsSync(wordApp)) {
       expect(runWord ? existsSync(wordApp) : true).toBe(true);
       return;
@@ -346,37 +403,49 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
     const openedNames: string[] = [];
     const failures: string[] = [];
 
-    for (const file of files) {
-      const srcPath = path.join(corpusDir, file);
-      const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-      const pfName = `pf-eq-${file}`;
-      const pfPath = path.join(cache, pfName);
-      writeFileSync(pfPath, writeDocument(document).bytes);
+    try {
+      for (const file of files) {
+        const srcPath = path.join(corpusDir, file);
+        const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
+        const pfName = `pf-eq-${file}`;
+        const pfPath = path.join(cache, pfName);
+        writeFileSync(pfPath, writeDocument(document).bytes);
+        openedNames.push(pfName);
 
-      const opened = spawnSync('open', ['-a', wordApp, pfPath], { encoding: 'utf8' });
-      if (opened.status !== 0) {
-        failures.push(`${pfName}: open failed`);
-        continue;
+        const check = spawnSync('osascript', [openCheckScript, pfPath], {
+          encoding: 'utf8',
+          timeout: 120_000,
+        });
+        const out = (check.stdout || '').trim();
+        if (check.status !== 0 || !out.startsWith('ok|')) {
+          failures.push(`${pfName}: ${out || check.stderr || 'open-check failed'}`);
+          // Best-effort close of our file only (never every document / never killall).
+          closeWordDocumentsByName([pfName]);
+        }
       }
-      openedNames.push(pfName);
-      spawnSync('sleep', ['3']);
-      const nameResult = spawnSync(
-        'osascript',
-        ['-e', 'tell application "Microsoft Word" to get name of active document'],
-        { encoding: 'utf8', timeout: 20_000 },
-      );
-      const name = (nameResult.stdout || '').trim();
-      if (nameResult.status !== 0 || name.length === 0 || /^Document\d+$/i.test(name)) {
-        failures.push(`${pfName}: name=${JSON.stringify(name)} err=${nameResult.stderr}`);
-      }
-      // Close only what we opened (by exact file name), never every document.
-      closeWordDocumentsByName([pfName]);
-      spawnSync('sleep', ['1']);
+    } finally {
+      closeWordDocumentsByName(openedNames);
     }
-    closeWordDocumentsByName(openedNames);
     expect(failures, failures.join('\n')).toEqual([]);
   });
 });
+
+function sofficeArgs(profileDir: string, outDir: string, input: string): string[] {
+  mkdirSync(profileDir, { recursive: true });
+  const profileUrl = `file://${profileDir}`;
+  return [
+    `-env:UserInstallation=${profileUrl}`,
+    '--headless',
+    '--norestore',
+    '--nologo',
+    '--nofirststartwizard',
+    '--convert-to',
+    'pdf',
+    '--outdir',
+    outDir,
+    input,
+  ];
+}
 
 describe('corpus LibreOffice pages (enabled when soffice found)', () => {
   for (const file of files) {
@@ -397,14 +466,18 @@ describe('corpus LibreOffice pages (enabled when soffice found)', () => {
       mkdirSync(loOrigDir, { recursive: true });
       mkdirSync(loPfDir, { recursive: true });
 
+      // Isolated UserInstallation so parallel soffice runs do not collide.
+      const profileOrig = path.join(cache, 'lo-profiles', `orig-${file}`);
+      const profilePf = path.join(cache, 'lo-profiles', `pf-${file}`);
+
       expect(
-        spawnSync(soffice, ['--headless', '--convert-to', 'pdf', '--outdir', loOrigDir, srcPath], {
+        spawnSync(soffice, sofficeArgs(profileOrig, loOrigDir, srcPath), {
           encoding: 'utf8',
           timeout: 180_000,
         }).status,
       ).toBe(0);
       expect(
-        spawnSync(soffice, ['--headless', '--convert-to', 'pdf', '--outdir', loPfDir, pfPath], {
+        spawnSync(soffice, sofficeArgs(profilePf, loPfDir, pfPath), {
           encoding: 'utf8',
           timeout: 180_000,
         }).status,

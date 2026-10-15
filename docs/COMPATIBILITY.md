@@ -7,8 +7,8 @@ et chaque écriture produit un `CompatibilityReport` (`preserved`, `degraded`,
 
 ## Préservé à l'aller-retour (prouvé par tests d'égalité)
 
-Corpus : `fixtures/corpus/*.docx` (**21** fichiers, dont `19-multi-sections-hf`
-et `20-formules-signets`). Les compteurs OOXML (orig vs PageForge) sont **égaux**
+Corpus : `fixtures/corpus/*.docx` (**23** fichiers, dont `21-notes-pages`
+et `22-structure-profonde`). Les compteurs OOXML (orig vs PageForge) sont **égaux**
 — y compris `bold`, `strike`, `dstrike`, `hl`, `shd`, `numPr`, `sdtchk`, `media`
 (images d'en-tête) — dans `tools/differential/test/corpus-equality.test.ts`.
 Les textes de paragraphes (python-docx) sont comparés mot à mot.
@@ -20,7 +20,7 @@ Les textes de paragraphes (python-docx) sont comparés mot à mot.
 | Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` | `styles.xml` |
 | Alignement, retraits, interligne, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `spacing`, `numPr` |
 | Tableaux : `gridSpan`, `vMerge`, trames, largeurs, **tableaux imbriqués** | `tbl` / `tcPr` |
-| Sections multiples : colonnes, paysage, bordures, `pgNumType` | `sectPr` inline |
+| Sections multiples : colonnes, paysage, bordures, `pgNumType` | `sectPr` inline, **ordre CT_SectPr** validé |
 | Images DrawingML (corps **et** en-têtes/pieds via `headerN.xml.rels`) | runs + `drawing` |
 | Formes / zones de texte (y compris `mc:AlternateContent`) | DrawingML |
 | Hyperliens (anchor + relations externes) | `w:hyperlink` |
@@ -42,9 +42,9 @@ copie). Plus d'attente `did-finish-load` après `await loadURL` (deadlock corrig
 | Critère | Statut |
 | --- | --- |
 | Accents / Unicode | oui (extrait PDF strict : `é`, `café`, …) |
-| En-têtes / pieds **par section** + première page + pages paires | oui (PDF par section + weave odd/even + first) |
-| Notes de bas de page | oui (fin de section ; sans « No Reference ») |
-| Signets `/Outlines` hiérarchiques + destinations mesurées | oui (UTF-16 `PDFHexString`, niveaux) |
+| En-têtes / pieds **par section** + première page + pages paires | oui ; PAGE/NUMPAGES → classes Chromium (pas de double) |
+| Notes de bas de page | oui (redistribuées par page à l'export PDF ; sans « No Reference ») |
+| Signets `/Outlines` hiérarchiques + destinations | oui (recherche texte par page du PDF + UTF-16) |
 | Paysage par section | oui (`@page` nommées, MediaBox) |
 | OMML → MathML (fraction, exposant, **Σ/∫**, **matrices**) | oui, **une seule** fois (pas de texte plat en double) |
 | Pages ≈ LibreOffice | ±1 (Chromium) ; ±4 sur `18-long` ; LO↔PF docx strict |

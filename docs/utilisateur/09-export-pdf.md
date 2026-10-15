@@ -13,9 +13,10 @@ Fonctionnalités prouvées sur le corpus :
 - sections avec `@page` CSS nommées (portrait **et** paysage) ;
 - en-têtes / pieds **par section**, avec **première page** et **pages paires**
   distinctes quand le document Word les définit ;
-- notes de bas de page en fin de section (sans entrée parasite « No Reference ») ;
+- notes de bas de page **redistribuées en bas de leur page** (sans « No Reference ») ;
+- pieds de page : champs PAGE / NUMPAGES → `pageNumber` / `totalPages` (pas de double compteur) ;
 - tableaux, liens internes (TdM, renvois) ;
-- **signets hiérarchiques** (titres → `/Outlines`, destinations et niveaux) ;
+- **signets hiérarchiques** (titres → `/Outlines`, page réelle via recherche du texte PDF) ;
 - graphiques en SVG et équations en MathML (fractions, exposants, **Σ**, **∫**,
   **matrices**) — rendues **une seule fois**.
 

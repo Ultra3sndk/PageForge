@@ -178,6 +178,36 @@ function runHtml(
   return parts.join('');
 }
 
+/** Footnote asides placed immediately after the paragraph that references them. */
+function footnotesAfterParagraph(
+  p: Paragraph,
+  media: DocumentModel['media'],
+  bookmarks: Set<string>,
+  doc: DocumentModel,
+): string {
+  const ids: string[] = [];
+  for (const r of p.runs) {
+    if (r.noteRef?.kind === 'footnote' && !ids.includes(r.noteRef.id)) {
+      ids.push(r.noteRef.id);
+    }
+  }
+  if (ids.length === 0) return '';
+  const live = doc.footnotes.filter((n) => !isParasiticNote(n.blocks));
+  const parts: string[] = [];
+  for (const id of ids) {
+    const note = doc.footnotes.find((n) => n.id === id);
+    if (note === undefined || isParasiticNote(note.blocks)) continue;
+    const num = live.findIndex((n) => n.id === id) + 1;
+    const body = note.blocks.map((b) => blockHtml(b, media, bookmarks, doc)).join('');
+    parts.push(
+      `<aside id="pf-fn-${escapeHtml(id)}" class="pf-footnote" data-fn="${String(Math.max(1, num))}">` +
+        `<sup>${String(Math.max(1, num))}</sup> ${body}</aside>`,
+    );
+  }
+  if (parts.length === 0) return '';
+  return `<aside class="pf-footnotes pf-footnotes-near">${parts.join('')}</aside>`;
+}
+
 function paragraphHtml(
   p: Paragraph,
   media: DocumentModel['media'],
@@ -191,7 +221,9 @@ function paragraphHtml(
   const idAttr = headingId !== undefined ? ` id="${escapeHtml(headingId)}"` : '';
   const body = p.runs.map((r) => runHtml(r, media, bookmarks, doc)).join('');
   const tag = headingTag ?? 'p';
-  return `<${tag}${idAttr}${cls}${align}>${body}</${tag}>`;
+  const para = `<${tag}${idAttr}${cls}${align}>${body}</${tag}>`;
+  if (doc === undefined) return para;
+  return para + footnotesAfterParagraph(p, media, bookmarks, doc);
 }
 
 function tableHtml(
@@ -369,6 +401,11 @@ function collectNoteIds(blocks: Block[]): { footnotes: Set<string>; endnotes: Se
   return { footnotes, endnotes };
 }
 
+/**
+ * End-of-section notes only. Footnotes are emitted next to their reference
+ * paragraph (see footnotesAfterParagraph) so they stay near the callout page;
+ * a print-time script may still gather them to the page bottom.
+ */
 function notesHtmlForBlocks(
   doc: DocumentModel,
   blocks: Block[],
@@ -376,35 +413,21 @@ function notesHtmlForBlocks(
   bookmarks: Set<string>,
   opts: { includeEndnotes: boolean },
 ): string {
+  if (!opts.includeEndnotes) return '';
   const refs = collectNoteIds(blocks);
   const parts: string[] = [];
-  const fns = doc.footnotes.filter(
-    (n) => refs.footnotes.has(n.id) && !isParasiticNote(n.blocks),
+  const ens = doc.endnotes.filter(
+    (n) => refs.endnotes.has(n.id) && !isParasiticNote(n.blocks),
   );
-  if (fns.length > 0) {
-    parts.push('<section class="pf-footnotes">');
-    fns.forEach((note, i) => {
+  if (ens.length > 0) {
+    parts.push('<section class="pf-endnotes">');
+    ens.forEach((note, i) => {
       const body = note.blocks.map((b) => blockHtml(b, media, bookmarks, doc)).join('');
       parts.push(
-        `<aside id="pf-fn-${escapeHtml(note.id)}" class="pf-footnote"><sup>${String(i + 1)}</sup> ${body}</aside>`,
+        `<aside id="pf-en-${escapeHtml(note.id)}" class="pf-endnote"><sup>${String(i + 1)}</sup> ${body}</aside>`,
       );
     });
     parts.push('</section>');
-  }
-  if (opts.includeEndnotes) {
-    const ens = doc.endnotes.filter(
-      (n) => refs.endnotes.has(n.id) && !isParasiticNote(n.blocks),
-    );
-    if (ens.length > 0) {
-      parts.push('<section class="pf-endnotes">');
-      ens.forEach((note, i) => {
-        const body = note.blocks.map((b) => blockHtml(b, media, bookmarks, doc)).join('');
-        parts.push(
-          `<aside id="pf-en-${escapeHtml(note.id)}" class="pf-endnote"><sup>${String(i + 1)}</sup> ${body}</aside>`,
-        );
-      });
-      parts.push('</section>');
-    }
   }
   return parts.join('\n');
 }
@@ -483,6 +506,63 @@ export function buildHeaderTemplate(
   );
 }
 
+/**
+ * Render footer runs for Chromium header/footer templates.
+ * PAGE → class="pageNumber", NUMPAGES → class="totalPages" (never stale digits,
+ * never a second counter appended beside the field text).
+ */
+function isPageInstr(instr: string): boolean {
+  return instr === 'PAGE' || /^PAGE(\s|$)/.test(instr);
+}
+
+function isNumPagesInstr(instr: string): boolean {
+  return instr === 'NUMPAGES' || /^NUMPAGES(\s|$)/.test(instr);
+}
+
+function footerRunsHtml(blocks: Block[]): string {
+  const parts: string[] = [];
+  for (const b of blocks) {
+    if (b.type !== 'paragraph') continue;
+    for (const r of b.runs) {
+      const instr = (r.field?.instruction ?? '').trim().toUpperCase();
+      if (isPageInstr(instr)) {
+        // Keep non-digit prefix on the same run ("Page "), drop evaluated digits.
+        const prefix = r.text.replace(/\d+/g, '');
+        if (prefix.trim().length > 0) parts.push(escapeHtml(prefix));
+        parts.push('<span class="pageNumber"></span>');
+        continue;
+      }
+      if (isNumPagesInstr(instr)) {
+        const prefix = r.text.replace(/\d+/g, '');
+        if (prefix.trim().length > 0) parts.push(escapeHtml(prefix));
+        parts.push('<span class="totalPages"></span>');
+        continue;
+      }
+      // Skip orphan digit-only runs (stale PAGE/NUMPAGES results outside fldChar).
+      if (/^\d+$/.test(r.text.trim()) && footerHasPageFields([b])) {
+        continue;
+      }
+      if (r.text.length > 0) {
+        parts.push(escapeHtml(r.text));
+      } else if (r.field?.result !== undefined && r.field.result.length > 0) {
+        parts.push(escapeHtml(r.field.result));
+      }
+    }
+  }
+  return parts.join('');
+}
+
+function footerHasPageFields(blocks: Block[]): boolean {
+  return blocks.some(
+    (b) =>
+      b.type === 'paragraph' &&
+      b.runs.some((r) => {
+        const instr = (r.field?.instruction ?? '').trim().toUpperCase();
+        return isPageInstr(instr) || isNumPagesInstr(instr);
+      }),
+  );
+}
+
 /** Build Chromium footerTemplate; page numbers only when the section has a footer. */
 export function buildFooterTemplate(
   doc: DocumentModel,
@@ -494,21 +574,18 @@ export function buildFooterTemplate(
   if (hf === undefined) {
     return '<div style="font-size:9px;width:100%;padding:0 16px;"></div>';
   }
-  let text = blocksPlainText(hf.blocks);
-  text = text.replace(/\bPage\s+\d+\b/i, 'Page ').trim();
-  const hasPageField =
-    hf.blocks.some(
-      (b) =>
-        b.type === 'paragraph' &&
-        b.runs.some((r) => r.field?.instruction.toUpperCase().includes('PAGE')),
-    ) || /\bpage\b/i.test(text);
-  const safe = escapeHtml(text);
-  const pageBit = hasPageField
-    ? `<span><span class="pageNumber"></span> / <span class="totalPages"></span></span>`
-    : '';
+  if (footerHasPageFields(hf.blocks)) {
+    const inner = footerRunsHtml(hf.blocks);
+    return (
+      `<div style="font-size:9px;width:100%;padding:0 16px;color:#222;font-family:Helvetica,Arial,sans-serif;">` +
+      `<span>${inner}</span></div>`
+    );
+  }
+  // No PAGE/NUMPAGES field: plain text only (do not invent a counter).
+  const safe = escapeHtml(blocksPlainText(hf.blocks));
   return (
-    `<div style="font-size:9px;width:100%;padding:0 16px;color:#222;font-family:Helvetica,Arial,sans-serif;display:flex;justify-content:space-between;">` +
-    `<span>${safe}</span>${pageBit}</div>`
+    `<div style="font-size:9px;width:100%;padding:0 16px;color:#222;font-family:Helvetica,Arial,sans-serif;">` +
+    `<span>${safe}</span></div>`
   );
 }
 
@@ -575,8 +652,9 @@ function wrapHtmlDocument(
   .pf-chart { margin: 0.5em 0; }
   .pf-equation { margin: 0.4em 0; }
   math { font-size: 1.1em; }
-  .pf-footnotes, .pf-endnotes { margin-top: 0.8em; border-top: 1px solid #888; padding-top: 0.3em; font-size: 9pt; }
+  .pf-footnotes, .pf-endnotes, .pf-footnotes-near { margin-top: 0.35em; border-top: 1px solid #888; padding-top: 0.2em; font-size: 9pt; }
   .pf-footnote, .pf-endnote { margin: 0.15em 0; }
+  .pf-footnotes-near { break-inside: avoid; }
 </style>
 </head>
 <body>

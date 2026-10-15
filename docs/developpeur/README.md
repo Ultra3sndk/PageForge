@@ -8,12 +8,12 @@ apps/desktop          Electron (main + renderer + htmlToPdf + IPC spell)
   src/pdf/            pdf-lib Node + inject-outlines (hors renderer)
   scripts/print-pdf-cli.mjs   Bundle esbuild de pdf-print.ts (tests)
 packages/model        DocumentModel pur + ommlToMathMl (nary, matrices)
-packages/docx-io      DOM OOXML (@xmldom/xmldom) + DrawingML + charts + rapport
+packages/docx-io      DOM OOXML + validateDocxSchema (CT_SectPr) + DrawingML
 packages/spell        /node = Hunspell ; /browser = thésaurus (safe renderer)
 packages/formats      txt/md/html/rtf/odt (tableaux)
 packages/editor-ui    React : éditeur, ReviewsPanel, ToolsPanel
-tools/*               Harnais Word / LibreOffice / python-docx / égalité corpus
-fixtures/corpus       21 docx de non-régression (audit n°5)
+tools/*               Harnais Word (open-check) / LibreOffice (UserInstallation) / égalité
+fixtures/corpus       23 docx de non-régression (audit n°6)
 resources/fonts       Noto Sans (OFL) pour PDF tests pdf-lib
 ```
 
@@ -22,7 +22,7 @@ resources/fonts       Noto Sans (OFL) pour PDF tests pdf-lib
 ```bash
 pnpm install
 pnpm setup:verify
-pnpm test              # Vitest (253) + smoke Electron (inclut LO/printToPDF si dispo)
+pnpm test              # Vitest + smoke Electron (inclut LO/printToPDF si dispo)
 pnpm test:unit         # Vitest seul
 pnpm smoke             # Démarrage PAGEFORGE_READY
 pnpm typecheck
@@ -33,7 +33,7 @@ pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
 ```
 
 Désactiver : `PAGEFORGE_VERIFY_LIBREOFFICE=0`, `PAGEFORGE_VERIFY_PRINT_PDF=0`.
-Word : `PAGEFORGE_VERIFY_WORD=1`.
+Word : `PAGEFORGE_VERIFY_WORD=1` (utilise `tools/word/open-check.applescript`).
 
 ## Règles
 
@@ -42,12 +42,13 @@ Word : `PAGEFORGE_VERIFY_WORD=1`.
 3. Pas de VBA. Le parseur OOXML est un vrai DOM (`packages/docx-io/src/xml.ts`).
 4. **Ne jamais** importer `@pageforge/spell` (entrée Node) dans le renderer —
    utiliser `@pageforge/spell/browser` + IPC `spellCheck`.
-5. **Ne jamais** `close every document` dans les tests Word — fermer uniquement
+5. **Ne jamais** `close every document` / `killall` Word — fermer uniquement
    les documents ouverts par le test, par nom exact, avec `saving no`.
 6. Commits locaux uniquement vers le bare `/Volumes/X/repos/pageforge.git`
    (hook `post-commit`) — jamais GitHub.
 7. Les tests PDF doivent importer **`htmlToPdf` de `pdf-print.ts`**, pas une
    copie des options `printToPDF`.
+8. Écrire `w:sectPr` dans l’ordre CT_SectPr ; valider avec `validateDocxSchema`.
 8. **Ne pas** passer `pageSize: { width, height }` en microns à Electron 44.
 9. **Ne pas** attendre `did-finish-load` après `await loadURL` (l’événement
    peut déjà être passé → hang infini).

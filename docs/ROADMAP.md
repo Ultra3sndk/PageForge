@@ -25,9 +25,20 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 - [x] **Lot 7 — PDF** : printToPDF (app) + pdf-lib/Noto (tests), images, pagination.
 - [x] **Lot 8 — Champs avancés** : publipostage, formulaires, OMML, `c:chart`.
 - [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation, bordures.
-- [x] **Lot 10 — Tests différentiels** : corpus **21** docx, comptes **égaux**,
+- [x] **Lot 10 — Tests différentiels** : corpus **23** docx, comptes **égaux**,
       textes paragraphes, pages LO, Word (fermeture ciblée), python-docx,
       **printToPDF** via le vrai `pdf-print.ts` (signets, paysage, HF, notes).
+
+## Correctifs audit n°6 (15 oct. 2026, ~8 h 50)
+
+- [x] `w:sectPr` : ordre ECMA-376 (headerRef → pgSz → pgMar → … → cols → titlePg → docGrid).
+- [x] Validation structurelle `validateDocxSchema` sur chaque sortie corpus.
+- [x] Word : `open-check.applescript` (stats pages ; détection réparation ; fermeture ciblée).
+- [x] PDF : PAGE/NUMPAGES évalués une seule fois (`pageNumber` / `totalPages`).
+- [x] PDF : signets résolus par recherche de texte **par page** du PDF produit.
+- [x] PDF : notes redistribuées en bas de page estimée (plus seulement en fin de doc).
+- [x] LibreOffice : profil `-env:UserInstallation` dédié (tests parallèles robustes).
+- [x] Corpus `21-notes-pages` + `22-structure-profonde` (23 fichiers).
 
 ## Correctifs audit n°5 (15 oct. 2026, ~8 h)
 

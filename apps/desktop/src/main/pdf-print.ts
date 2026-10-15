@@ -19,6 +19,7 @@ import { BrowserWindow } from 'electron';
 import { PDFDocument } from 'pdf-lib';
 
 import { injectPdfOutlines, type OutlineEntry } from '../pdf/inject-outlines.js';
+import { resolveOutlinePagesFromPdf } from '../pdf/resolve-outline-pages.js';
 import type { PrintToPdfRequest, PrintToPdfSection } from '../shared/ipc.cjs';
 
 interface MeasuredHeading {
@@ -35,6 +36,77 @@ async function loadHtml(win: BrowserWindow, html: string, dir: string): Promise<
   // `did-finish-load` afterwards (race → permanent hang).
   await win.loadURL(pathToFileURL(htmlPath).href);
   await new Promise((r) => setTimeout(r, 120));
+}
+
+async function redistributeFootnotes(win: BrowserWindow, pageHeightPx: number): Promise<void> {
+  // Content-box height ≈ page height minus typical margins (~15%).
+  const contentPageH = Math.max(400, Math.round(pageHeightPx * 0.85));
+  const script = `(() => {
+    const pageH = Math.max(1, ${JSON.stringify(contentPageH)});
+    const wraps = Array.from(document.querySelectorAll('.pf-footnotes, .pf-footnotes-near'));
+    const notes = Array.from(document.querySelectorAll('.pf-footnote'));
+    if (notes.length === 0) return;
+    const byId = new Map();
+    for (const n of notes) {
+      if (n.id) byId.set(n.id, n);
+    }
+    for (const w of wraps) w.remove();
+    const absTop = (el) => {
+      let y = 0;
+      let n = el;
+      while (n) { y += n.offsetTop; n = n.offsetParent; }
+      return y;
+    };
+    const refs = Array.from(document.querySelectorAll('a[href^="#pf-fn-"]'));
+    const pageNotes = new Map();
+    for (const ref of refs) {
+      const id = (ref.getAttribute('href') || '').replace(/^#/, '');
+      const note = byId.get(id);
+      if (!note) continue;
+      const page = Math.max(0, Math.floor(absTop(ref) / pageH));
+      if (!pageNotes.has(page)) pageNotes.set(page, []);
+      const list = pageNotes.get(page);
+      if (!list.includes(note)) list.push(note);
+    }
+    const placed = new Set();
+    for (const list of pageNotes.values()) for (const n of list) placed.add(n);
+    const orphans = notes.filter((n) => !placed.has(n));
+    if (orphans.length > 0) {
+      const lastPage = Math.max(0, ...Array.from(pageNotes.keys()), 0);
+      if (!pageNotes.has(lastPage)) pageNotes.set(lastPage, []);
+      pageNotes.get(lastPage).push(...orphans);
+    }
+    // Already near their refs: if only one note per page group and it sits
+    // next to its ref, leave as pf-footnotes-page after the ref's paragraph.
+    const body = document.body;
+    const flow = Array.from(
+      body.querySelectorAll('p, h1, h2, h3, h4, h5, h6, table, section, div, li'),
+    );
+    for (const [page, list] of pageNotes) {
+      const limit = (Number(page) + 1) * pageH;
+      let anchor = null;
+      for (const el of flow) {
+        if (absTop(el) < limit - 8) anchor = el;
+      }
+      if (!anchor) anchor = body.lastElementChild;
+      const wrap = document.createElement('aside');
+      wrap.className = 'pf-footnotes pf-footnotes-page';
+      wrap.setAttribute('data-page', String(page));
+      wrap.style.cssText =
+        'margin-top:0.5em;border-top:1px solid #888;padding-top:0.2em;font-size:9pt;break-inside:avoid;';
+      for (const n of list) wrap.appendChild(n);
+      if (anchor && anchor.parentNode) {
+        anchor.parentNode.insertBefore(wrap, anchor.nextSibling);
+      } else {
+        body.appendChild(wrap);
+      }
+    }
+  })()`;
+  try {
+    await win.webContents.executeJavaScript(script, true);
+  } catch {
+    /* keep footnotes near their paragraphs if script fails */
+  }
 }
 
 async function measureHeadings(win: BrowserWindow, pageHeightPx: number): Promise<MeasuredHeading[]> {
@@ -148,11 +220,17 @@ async function printSectionJob(
   section: PrintToPdfSection,
   displayHeaderFooter: boolean,
 ): Promise<{ bytes: Uint8Array; headings: MeasuredHeading[]; pageOffset: number }> {
-  await loadHtml(win, section.html, dir);
   const pageHeightPx = Math.max(
     600,
     Math.round(((section.pageHeightMicrons || 297000) / 25400) * 96),
   );
+
+  const loadAndPlaceNotes = async (): Promise<void> => {
+    await loadHtml(win, section.html, dir);
+    await redistributeFootnotes(win, pageHeightPx);
+  };
+
+  await loadAndPlaceNotes();
   const headings = await measureHeadings(win, pageHeightPx);
 
   const showHf = displayHeaderFooter && section.displayHeaderFooter !== false;
@@ -164,11 +242,13 @@ async function printSectionJob(
 
   if (showHf && sectionNeedsVariants(section)) {
     // Even/odd first, then overlay the title-page (first) header on page 1.
+    // Re-place footnotes after every reload — variants would otherwise push
+    // all notes back to the end of the section.
     if (
       section.headerTemplateEven !== undefined ||
       section.footerTemplateEven !== undefined
     ) {
-      await loadHtml(win, section.html, dir);
+      await loadAndPlaceNotes();
       const evenBytes = await printOnce(win, {
         displayHeaderFooter: true,
         headerTemplate: section.headerTemplateEven ?? section.headerTemplate,
@@ -180,7 +260,7 @@ async function printSectionJob(
       section.headerTemplateFirst !== undefined ||
       section.footerTemplateFirst !== undefined
     ) {
-      await loadHtml(win, section.html, dir);
+      await loadAndPlaceNotes();
       const firstBytes = await printOnce(win, {
         displayHeaderFooter: true,
         headerTemplate: section.headerTemplateFirst ?? section.headerTemplate,
@@ -232,6 +312,7 @@ export async function htmlToPdf(request: PrintToPdfRequest): Promise<Uint8Array>
         600,
         Math.round(((request.pageHeightMicrons ?? 297000) / 25400) * 96),
       );
+      await redistributeFootnotes(win, pageHeightPx);
       measured = await measureHeadings(win, pageHeightPx);
       bytes = await printOnce(win, {
         displayHeaderFooter,
@@ -241,15 +322,21 @@ export async function htmlToPdf(request: PrintToPdfRequest): Promise<Uint8Array>
     }
 
     if (request.outline !== undefined && request.outline.length > 0) {
+      // Prefer real page indices from PDF text search (audit: no height estimation).
+      const fromPdf = resolveOutlinePagesFromPdf(
+        bytes,
+        request.outline.map((e) => ({ title: e.title, level: e.level })),
+      );
       const byTitle = new Map(measured.map((h) => [h.title, h]));
       const outline: OutlineEntry[] = request.outline.map((e, i) => {
-        const hit =
+        const pdfHit = fromPdf[i];
+        const layoutHit =
           byTitle.get(e.title) ??
           measured.find((h) => h.title.includes(e.title) || e.title.includes(h.title));
         return {
           title: e.title,
-          level: e.level ?? hit?.level ?? 1,
-          pageIndex: hit?.pageIndex ?? e.pageIndex ?? i,
+          level: e.level ?? pdfHit?.level ?? layoutHit?.level ?? 1,
+          pageIndex: pdfHit?.pageIndex ?? layoutHit?.pageIndex ?? e.pageIndex ?? i,
         };
       });
       bytes = new Uint8Array(await injectPdfOutlines(bytes, outline));
