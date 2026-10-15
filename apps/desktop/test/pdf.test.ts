@@ -239,18 +239,61 @@ describe('PDF export with bookmarks and links', () => {
         `r=PdfReader(${JSON.stringify(pdfPath)})\n` +
         'assert len(r.pages)>=2, len(r.pages)\n' +
         'text="".join((p.extract_text() or "") for p in r.pages)\n' +
-        'assert "Révisions" in text, text[:400]\n' +
-        'assert "café" in text, text[:400]\n' +
-        'assert "été" in text or "naive" in text.lower() or "naïve" in text, text[:400]\n' +
-        'assert "En-tête" in text or "En-tete" in text or "impair" in text, text[:400]\n' +
-        'assert "Source" in text, text[:400]\n' +
+        'assert "Révisions" in text, repr(text[:400])\n' +
+        'assert "café" in text, repr(text[:400])\n' +
+        'assert "été" in text, repr(text[:400])\n' +
+        'assert "naïve" in text or "naive" in text, repr(text[:400])\n' +
+        'assert "En-tête" in text or "impair" in text, repr(text[:400])\n' +
+        'assert "Source" in text, repr(text[:400])\n' +
+        'assert "No Reference" not in text, repr(text[:400])\n' +
         'assert len(r.outline)>=1, r.outline\n' +
+        'title=r.outline[0].title if hasattr(r.outline[0],"title") else r.outline[0][0]\n' +
+        'assert "Révisions" in title or "Revisions" in title or "café" in title or "cafe" in title, title\n' +
+        'assert not str(title).startswith("/"), title\n' +
         'print("OK", len(r.pages), len(r.outline), text[:80])\n';
       const py = spawnSync(pythonBin(), ['-c', pyScript], { encoding: 'utf8' });
       expect(py.status, py.stderr || py.stdout).toBe(0);
       expect(py.stdout).toContain('OK');
     },
   );
+
+  it('print HTML omml is single MathML (no double flat text) with nary/matrix', () => {
+    const doc: DocumentModel = {
+      ...documentFromPlainText('x'),
+      body: [
+        {
+          type: 'equation',
+          linear: 'sum',
+          omml:
+            '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
+            '<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr>' +
+            '<m:sub><m:r><m:t>i=1</m:t></m:r></m:sub>' +
+            '<m:sup><m:r><m:t>n</m:t></m:r></m:sup>' +
+            '<m:e><m:r><m:t>i</m:t></m:r></m:e></m:nary></m:oMath>',
+        },
+        {
+          type: 'paragraph',
+          runs: [
+            {
+              text: 'i=1ni',
+              rawXml:
+                '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
+                '<m:nary><m:naryPr><m:chr m:val="∫"/></m:naryPr>' +
+                '<m:sub><m:r><m:t>0</m:t></m:r></m:sub>' +
+                '<m:sup><m:r><m:t>1</m:t></m:r></m:sup>' +
+                '<m:e><m:r><m:t>x</m:t></m:r></m:e></m:nary></m:oMath>',
+            },
+          ],
+        },
+      ],
+    };
+    const html = documentToPrintHtml(doc);
+    expect(html).toContain('<munderover');
+    expect(html).toContain('∑');
+    expect(html).toContain('∫');
+    // Flat run text must not be emitted alongside MathML.
+    expect(html).not.toContain('>i=1ni<');
+  });
 
   it(
     'printToPDF path: landscape MediaBox when section is landscape',

@@ -76,4 +76,40 @@ describe('ommlToMathMl', () => {
     expect(math).toContain('<msup');
     expect(math).toContain('<mfrac');
   });
+
+  it('converts n-ary Σ/∫ with bounds to munderover', () => {
+    const sum =
+      '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
+      '<m:nary><m:naryPr><m:chr m:val="∑"/></m:naryPr>' +
+      '<m:sub><m:r><m:t>i=1</m:t></m:r></m:sub>' +
+      '<m:sup><m:r><m:t>n</m:t></m:r></m:sup>' +
+      '<m:e><m:r><m:t>i</m:t></m:r></m:e></m:nary></m:oMath>';
+    const sumMl = ommlToMathMl(sum);
+    expect(sumMl).toContain('<munderover');
+    expect(sumMl).toContain('∑');
+    expect(sumMl).not.toMatch(/i=1ni/);
+
+    const integral =
+      '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
+      '<m:nary><m:naryPr><m:chr m:val="∫"/></m:naryPr>' +
+      '<m:sub><m:r><m:t>0</m:t></m:r></m:sub>' +
+      '<m:sup><m:r><m:t>1</m:t></m:r></m:sup>' +
+      '<m:e><m:r><m:t>x dx</m:t></m:r></m:e></m:nary></m:oMath>';
+    const intMl = ommlToMathMl(integral);
+    expect(intMl).toContain('∫');
+    expect(intMl).toContain('<munderover');
+  });
+
+  it('converts OMML matrix to mtable', () => {
+    const omml =
+      '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
+      '<m:m><m:mr><m:e><m:r><m:t>a</m:t></m:r></m:e><m:e><m:r><m:t>b</m:t></m:r></m:e></m:mr>' +
+      '<m:mr><m:e><m:r><m:t>c</m:t></m:r></m:e><m:e><m:r><m:t>d</m:t></m:r></m:e></m:mr></m:m>' +
+      '</m:oMath>';
+    const math = ommlToMathMl(omml);
+    expect(math).toContain('<mtable');
+    expect(math).toContain('<mtr');
+    expect(math).toContain('<mtd');
+    expect(math).not.toMatch(/>abcd</);
+  });
 });

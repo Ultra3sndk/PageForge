@@ -39,13 +39,18 @@ declare global {
       headerTemplate?: string;
       footerTemplate?: string;
       displayHeaderFooter?: boolean;
-      outline?: Array<{ title: string; level?: number }>;
+      outline?: Array<{ title: string; level?: number; pageIndex?: number }>;
       sections?: Array<{
         html: string;
         pageWidthMicrons: number;
         pageHeightMicrons: number;
         headerTemplate?: string;
         footerTemplate?: string;
+        headerTemplateFirst?: string;
+        footerTemplateFirst?: string;
+        headerTemplateEven?: string;
+        footerTemplateEven?: string;
+        displayHeaderFooter?: boolean;
       }>;
     }) => Promise<Uint8Array>;
     spellCheck: (request: {

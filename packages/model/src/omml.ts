@@ -240,6 +240,41 @@ function ommlFragmentToMathMl(fragment: string): string {
       return `<msqrt><mrow>${ommlFragmentToMathMl(es[0])}</mrow></msqrt>`;
     }
   }
+  if (single && root === 'nary') {
+    const chrMatch =
+      /<(?:[\w.]+:)?chr\b[^>]*(?:val|m:val)=["']([^"']+)["']/.exec(trimmed) ??
+      /<(?:[\w.]+:)?chr\b[^>]*(?:val|m:val)=["']([^"']+)["']/.exec(
+        childBodies(trimmed, 'naryPr')[0] ?? '',
+      );
+    const op = escapeXml(chrMatch?.[1] ?? '∑');
+    const subs = childBodies(trimmed, 'sub');
+    const sups = childBodies(trimmed, 'sup');
+    const es = childBodies(trimmed, 'e');
+    const under = subs[0] !== undefined ? ommlFragmentToMathMl(subs[0]) : '';
+    const over = sups[0] !== undefined ? ommlFragmentToMathMl(sups[0]) : '';
+    const body = es[0] !== undefined ? ommlFragmentToMathMl(es[0]) : '';
+    if (under.length > 0 || over.length > 0) {
+      return (
+        `<munderover><mo>${op}</mo><mrow>${under}</mrow><mrow>${over}</mrow></munderover>` +
+        `<mrow>${body}</mrow>`
+      );
+    }
+    return `<mo>${op}</mo><mrow>${body}</mrow>`;
+  }
+  if (single && root === 'm') {
+    const rows = childBodies(trimmed, 'mr');
+    if (rows.length > 0) {
+      const trs = rows
+        .map((row) => {
+          const cells = childBodies(row, 'e')
+            .map((c) => `<mtd><mrow>${ommlFragmentToMathMl(c)}</mrow></mtd>`)
+            .join('');
+          return `<mtr>${cells}</mtr>`;
+        })
+        .join('');
+      return `<mtable>${trs}</mtable>`;
+    }
+  }
   if (single && (root === 'r' || root === 't')) {
     const texts = childBodies(trimmed, 't');
     if (texts.length > 0) {
@@ -283,6 +318,8 @@ function ommlFragmentToMathMl(fragment: string): string {
           name === 'sSup' ||
           name === 'sSub' ||
           name === 'rad' ||
+          name === 'nary' ||
+          name === 'm' ||
           name === 'r'
         ) {
           parts.push(ommlFragmentToMathMl(`<m:${name}>${inner}</m:${name}>`));
@@ -291,7 +328,9 @@ function ommlFragmentToMathMl(fragment: string): string {
           name !== 'fPr' &&
           name !== 'sSupPr' &&
           name !== 'sSubPr' &&
-          name !== 'radPr'
+          name !== 'radPr' &&
+          name !== 'naryPr' &&
+          name !== 'mPr'
         ) {
           parts.push(ommlFragmentToMathMl(inner));
         }
@@ -308,7 +347,7 @@ function ommlFragmentToMathMl(fragment: string): string {
 
 /**
  * Convert OMML (`m:oMath` / Office Math) XML to MathML for Chromium print/PDF.
- * Covers fractions, super/subscripts, roots and text runs.
+ * Covers fractions, super/subscripts, roots, n-ary (Σ/∫), matrices and text runs.
  */
 export function ommlToMathMl(omml: string, display: 'block' | 'inline' = 'block'): string {
   const inner = ommlFragmentToMathMl(omml);

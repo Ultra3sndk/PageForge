@@ -51,6 +51,14 @@ export interface PrintToPdfSection {
   pageHeightMicrons: number;
   headerTemplate?: string;
   footerTemplate?: string;
+  /** First-page header when the section uses titlePg. */
+  headerTemplateFirst?: string;
+  footerTemplateFirst?: string;
+  /** Even-page header when the section uses different odd/even. */
+  headerTemplateEven?: string;
+  footerTemplateEven?: string;
+  /** Per-section override; defaults to the request flag. */
+  displayHeaderFooter?: boolean;
 }
 
 export interface PrintToPdfRequest {
@@ -67,10 +75,10 @@ export interface PrintToPdfRequest {
    * Heading titles for /Outlines (injected after printToPDF — Chromium outline
    * generation is unreliable on Electron 44).
    */
-  outline?: Array<{ title: string; level?: number }>;
+  outline?: Array<{ title: string; level?: number; pageIndex?: number }>;
   /**
-   * Optional per-section jobs (kept for IPC compatibility; current printer uses
-   * a single HTML with CSS named @page rules).
+   * Per-section jobs: when present, `htmlToPdf` prints each section (with its
+   * own header/footer / first / even templates) and merges the PDFs.
    */
   sections?: PrintToPdfSection[];
 }

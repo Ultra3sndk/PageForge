@@ -258,10 +258,11 @@ describe('corpus printToPDF (real app path)', () => {
         expect(info.pages).toBeGreaterThan(0);
 
         if (file.startsWith('04-')) {
-          expect(info.text).toMatch(/En-tête|En-tete|impair/i);
+          expect(info.text).toMatch(/En-tête|En-tete|impair|COUVERTURE|PAIR/i);
         }
         if (file.startsWith('05-')) {
           expect(info.text).toMatch(/Source/);
+          expect(info.text).not.toMatch(/No Reference/);
         }
         if (file.startsWith('08-')) {
           expect(info.landscapePages).toBeGreaterThan(0);
@@ -269,8 +270,19 @@ describe('corpus printToPDF (real app path)', () => {
         if (file.startsWith('18-')) {
           expect(info.text).toMatch(/Rapport technique/i);
         }
-        if (file.startsWith('09-')) {
-          expect(job.html).toMatch(/<math|pf-equation|pf-omath/);
+        if (file.startsWith('09-') || file.startsWith('20-')) {
+          expect(job.html).toMatch(/<math/);
+          expect(job.html).toMatch(/<munderover|<mfrac|<mtable/);
+        }
+        if (file.startsWith('19-')) {
+          expect(info.text).toMatch(/HF-IMPAIR-S1|HF-COUVERTURE|HF-PAYSAGE|HF-FIN/i);
+          expect(info.landscapePages).toBeGreaterThan(0);
+        }
+        if (file.startsWith('20-')) {
+          expect(job.outline.length).toBeGreaterThanOrEqual(10);
+          expect(info.outlines).toBeGreaterThanOrEqual(10);
+          // Hierarchy: at least one non-root level in the job outline.
+          expect(job.outline.some((o) => o.level > 1)).toBe(true);
         }
         if (job.outline.length > 0) {
           expect(info.outlines).toBeGreaterThan(0);

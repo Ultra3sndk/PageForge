@@ -56,6 +56,10 @@ export function printJobToPdfBytes(job: PrintJob, cacheName: string): Uint8Array
       footerTemplate: job.footerTemplate,
       displayHeaderFooter: job.displayHeaderFooter,
       outline: job.outline,
+      pageWidthMicrons: job.pageWidthMicrons,
+      pageHeightMicrons: job.pageHeightMicrons,
+      // Real app path: per-section jobs (HF first/even + page sizes).
+      sections: job.sections,
     }),
   );
   const result = spawnSync(electron, [cli, jobPath, outPath], {

@@ -83,6 +83,9 @@ export function App(): ReactElement {
       footerTemplate: job.footerTemplate,
       displayHeaderFooter: job.displayHeaderFooter,
       outline: job.outline,
+      pageWidthMicrons: job.pageWidthMicrons,
+      pageHeightMicrons: job.pageHeightMicrons,
+      sections: job.sections,
     });
     await window.pageforge.saveFile({ path: filePath, bytes });
   }, []);
