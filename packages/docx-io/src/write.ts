@@ -47,6 +47,8 @@ interface WriteContext {
   footerIndex: number;
   contentTypes: string[];
   bookmarkId: number;
+  /** bookmark name → id so bookmarkEnd reuses the start id. */
+  bookmarkIdByName: Map<string, string>;
   hyperlinkRels: Map<string, string>;
   /** media id → package path under word/ (dedup on write). */
   mediaPathById: Map<string, string>;
@@ -89,6 +91,7 @@ export function writeDocument(doc: DocumentModel): WriteResult {
       `<Override PartName="/docProps/app.xml" ContentType="application/vnd.openxmlformats-officedocument.extended-properties+xml"/>`,
     ],
     bookmarkId: 1,
+    bookmarkIdByName: new Map(),
     hyperlinkRels: new Map(),
     mediaPathById: new Map(),
     mediaRidById: new Map(),
@@ -630,12 +633,11 @@ function paragraphXml(p: Paragraph, ctx: WriteContext, doc: DocumentModel): stri
   return `<w:p>${pPrXml}${formField}${runs}</w:p>`;
 }
 
+/** Only runs marked as field result (read path) may continue inside fldChar…end. */
 function isFieldResultContinuation(r: Run | undefined): boolean {
   if (r === undefined) return false;
   if (r.field !== undefined) return false;
-  if (r.bookmarkStart !== undefined || r.bookmarkEnd !== undefined) return false;
-  if (r.commentRef !== undefined) return false;
-  return true;
+  return r.fieldResult === true;
 }
 
 function runFormatKey(run: Run): string {
@@ -662,8 +664,10 @@ function runFormatKey(run: Run): string {
 function isMergeablePlainRun(run: Run | undefined): boolean {
   if (run === undefined) return false;
   if (run.drawing !== undefined || run.field !== undefined) return false;
+  if (run.fieldResult === true) return false;
   if (run.noteRef !== undefined || run.commentRef !== undefined) return false;
   if (run.opaqueBlock === true) return false;
+  // Never merge across fldChar / instrText / fldSimple raw fragments.
   if (run.rawXml !== undefined) return false;
   if (run.bookmarkStart !== undefined || run.bookmarkEnd !== undefined) return false;
   return true;
@@ -745,6 +749,12 @@ function runsXmlInner(
   while (i < runs.length) {
     const fieldRun = runs[i];
     if (fieldRun?.field !== undefined) {
+      if (fieldRun.rawXml !== undefined && fieldRun.rawXml.includes('fldSimple')) {
+        parts.push(fieldRun.rawXml);
+        i++;
+        mark(ctx.report, 'preserved', 'fields');
+        continue;
+      }
       const field = fieldRun.field;
       const rPr = rPrXmlFromRun(fieldRun, insideDelete);
       parts.push(fieldOpenXml(field, rPr));
@@ -790,6 +800,13 @@ function paragraphRunsXml(runs: Run[], ctx: WriteContext, doc: DocumentModel): s
   while (i < runs.length) {
     const fieldRun = runs[i];
     if (fieldRun?.field !== undefined) {
+      // Preserve fldSimple as-is — never wrap with fldChar begin/separate/end.
+      if (fieldRun.rawXml !== undefined && fieldRun.rawXml.includes('fldSimple')) {
+        parts.push(fieldRun.rawXml);
+        i++;
+        mark(ctx.report, 'preserved', 'fields');
+        continue;
+      }
       const field = fieldRun.field;
       const rPr = rPrXmlFromRun(fieldRun);
       parts.push(fieldOpenXml(field, rPr));
@@ -917,15 +934,23 @@ function runXml(
   const bookmarkBits: string[] = [];
   if (run.bookmarkStart !== undefined) {
     for (const name of run.bookmarkStart) {
-      const id = String(ctx.bookmarkId);
-      ctx.bookmarkId += 1;
+      let id = ctx.bookmarkIdByName.get(name);
+      if (id === undefined) {
+        id = String(ctx.bookmarkId);
+        ctx.bookmarkId += 1;
+        ctx.bookmarkIdByName.set(name, id);
+      }
       bookmarkBits.push(`<w:bookmarkStart w:id="${id}" w:name="${escapeXml(name)}"/>`);
     }
   }
   if (run.bookmarkEnd !== undefined) {
-    for (const _name of run.bookmarkEnd) {
-      const id = String(ctx.bookmarkId);
-      ctx.bookmarkId += 1;
+    for (const name of run.bookmarkEnd) {
+      let id = ctx.bookmarkIdByName.get(name);
+      if (id === undefined) {
+        id = String(ctx.bookmarkId);
+        ctx.bookmarkId += 1;
+        ctx.bookmarkIdByName.set(name, id);
+      }
       bookmarkBits.push(`<w:bookmarkEnd w:id="${id}"/>`);
     }
   }

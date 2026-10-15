@@ -19,9 +19,20 @@ const CANDIDATES = [
   'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
 ];
 
+/**
+ * Resolve soffice. If PAGEFORGE_SOFFICE is set but missing, throw — no silent fallback.
+ * @returns {string | undefined}
+ */
 export function findSoffice() {
   const fromEnv = process.env.PAGEFORGE_SOFFICE?.trim();
-  if (fromEnv && existsSync(fromEnv)) return fromEnv;
+  if (fromEnv) {
+    if (!existsSync(fromEnv)) {
+      throw new Error(
+        `PAGEFORGE_SOFFICE pointe vers un chemin invalide : ${fromEnv}`,
+      );
+    }
+    return fromEnv;
+  }
   for (const candidate of CANDIDATES) {
     if (existsSync(candidate)) return candidate;
   }

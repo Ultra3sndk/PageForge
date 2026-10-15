@@ -40,7 +40,8 @@ Images, formes, zones de texte (`wp:inline` / `wp:anchor`). Les graphiques
 
 - Sections : `header` / `footer` / `headerFirst` / `footerEven`…
 - Notes : `footnotes.xml` / `endnotes.xml` / `comments.xml`
-- Champs : `w:fldChar` + `w:instrText` (TOC, INDEX, REF, PAGE, MERGEFIELD, FORM*)
+- Champs : `w:fldChar` + `w:instrText` (TOC, INDEX, REF, PAGE, MERGEFIELD, FORM*) ;
+  texte hors champ jamais fusionné dans le résultat ; `fldSimple` / `instrText` préservés
 
 ## Processus Electron
 

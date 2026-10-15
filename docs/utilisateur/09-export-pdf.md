@@ -20,8 +20,16 @@ LibreOffice doit être installé. Chemins détectés automatiquement (macOS :
 `~/Applications/LibreOffice.app/.../soffice` ou `/Applications/...`), ou via
 la variable d’environnement `PAGEFORGE_SOFFICE`.
 
+Si `PAGEFORGE_SOFFICE` est défini mais pointe vers un chemin inexistant,
+l’export **échoue immédiatement** avec un message explicite (aucun repli
+silencieux vers un autre binaire).
+
 S’il est absent, l’application affiche un message d’erreur avec un lien vers
 [le téléchargement LibreOffice](https://www.libreoffice.org/download/).
+
+Les exports concurrent sont sérialisés par un verrou fichier
+(`/tmp/pageforge-soffice.lock`) qui contient le PID du processus détenteur ;
+un verrou orphelin (processus mort) est détecté et supprimé automatiquement.
 
 ## Fonctionnalités prouvées sur le corpus
 

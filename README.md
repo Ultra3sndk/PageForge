@@ -31,7 +31,7 @@ pnpm lint                  # ESLint TypeScript + contrôles packaging
 **LibreOffice est requis pour l’export PDF.** Installez-le depuis
 https://www.libreoffice.org/download/ (détecté sous
 `~/Applications/LibreOffice.app/.../soffice`, `/Applications/...`, ou
-`PAGEFORGE_SOFFICE`).
+`PAGEFORGE_SOFFICE` — un chemin invalide échoue sans repli silencieux).
 
 Vérification corpus (25 fichiers) — LibreOffice est **activé par défaut** s'il
 est installé ; Word reste opt-in :

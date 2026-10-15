@@ -69,6 +69,8 @@ interface ReadCtx {
   chartSeq: number;
   /** package path → media id (dedup repeated blips). */
   mediaByPath: Map<string, string>;
+  /** w:bookmarkStart id → name (bookmarkEnd only carries id). */
+  bookmarkNamesById: Map<string, string>;
 }
 
 /** Parses OOXML bytes into a document model. */
@@ -126,6 +128,7 @@ export function readDocument(bytes: Uint8Array): ReadResult {
     revisionSeq: 0,
     chartSeq: 0,
     mediaByPath: new Map(),
+    bookmarkNamesById: new Map(),
   };
 
   parseNumbering(readText(entries, 'word/numbering.xml'), ctx);
@@ -326,6 +329,8 @@ function loadHeaderFooter(rid: string, ctx: ReadCtx): HeaderFooter | undefined {
     for (const [id, t] of partRels) merged.set(id, t);
     ctx.rels = merged;
   }
+  const savedBookmarks = ctx.bookmarkNamesById;
+  ctx.bookmarkNamesById = new Map();
   try {
     const dom = parseXml(xml);
     const root = first(dom, 'hdr') ?? first(dom, 'ftr');
@@ -345,6 +350,7 @@ function loadHeaderFooter(rid: string, ctx: ReadCtx): HeaderFooter | undefined {
     return { blocks: [{ type: 'paragraph', runs: [{ text: '' }] }] };
   } finally {
     ctx.rels = savedRels;
+    ctx.bookmarkNamesById = savedBookmarks;
   }
 }
 
@@ -403,7 +409,14 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
       const markup = extractFieldMarkup(pEl);
       return [{ type: 'index', field: markup ?? { instruction: fieldInstr, result } }];
     }
-    if (/^REF\b/i.test(fieldInstr) && !hasComplexFieldResult) {
+    // Only collapse to a dedicated crossRef block when the paragraph is the
+    // field alone. Mixed text ("Voir le " + REF + " pour…") must stay as runs
+    // so surrounding text is never written inside the REF result.
+    if (
+      /^REF\b/i.test(fieldInstr) &&
+      !hasComplexFieldResult &&
+      !paragraphHasTextOutsideComplexFields(pEl)
+    ) {
       mark(ctx.report, 'preserved', 'fields');
       const target = fieldInstr.replace(/^REF\s+/i, '').split(/\s+/)[0] ?? '';
       const markup = extractFieldMarkup(pEl);
@@ -637,6 +650,48 @@ function extractComplexFieldInstruction(pEl: XmlElement): string | undefined {
   return joined.length > 0 ? joined : undefined;
 }
 
+/** True when the paragraph has w:t text outside any fldChar begin…end span. */
+function paragraphHasTextOutsideComplexFields(pEl: XmlElement): boolean {
+  let depth = 0;
+  let outside = false;
+  const visit = (el: XmlElement): void => {
+    if (outside) return;
+    const name = localName(el);
+    if (name === 'fldSimple') {
+      // fldSimple is self-contained — its inner text is not "outside".
+      return;
+    }
+    if (name === 'r') {
+      const fldChar = child(el, 'fldChar');
+      if (fldChar !== undefined) {
+        const typ = attr(fldChar, 'type') ?? attr(fldChar, 'fldCharType');
+        if (typ === 'begin') depth += 1;
+        else if (typ === 'end' && depth > 0) depth -= 1;
+        return;
+      }
+      if (child(el, 'instrText') !== undefined) return;
+      if (depth === 0) {
+        for (const t of descendantsAll(el, 't')) {
+          if ((t.textContent ?? '').length > 0) {
+            outside = true;
+            return;
+          }
+        }
+        for (const t of descendantsAll(el, 'delText')) {
+          if ((t.textContent ?? '').length > 0) {
+            outside = true;
+            return;
+          }
+        }
+      }
+      return;
+    }
+    for (const childEl of childElements(el)) visit(childEl);
+  };
+  for (const el of childElements(pEl)) visit(el);
+  return outside;
+}
+
 type FieldFrame = {
   instruction: string;
   collecting: boolean;
@@ -733,14 +788,21 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
 
     if (name === 'bookmarkStart') {
       const bm = attr(el, 'name');
+      const id = attr(el, 'id');
       if (bm !== undefined) {
+        if (id !== undefined) ctx.bookmarkNamesById.set(id, bm);
         runs.push({ text: '', bookmarkStart: [bm] });
       }
       return;
     }
     if (name === 'bookmarkEnd') {
-      const bm = attr(el, 'name');
-      runs.push({ text: '', bookmarkEnd: bm !== undefined ? [bm] : [] });
+      // OOXML bookmarkEnd has w:id only — resolve name from the matching start.
+      const id = attr(el, 'id');
+      const bm =
+        (id !== undefined ? ctx.bookmarkNamesById.get(id) : undefined) ?? attr(el, 'name');
+      if (bm !== undefined) {
+        runs.push({ text: '', bookmarkEnd: [bm] });
+      }
       return;
     }
 
@@ -963,6 +1025,7 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
               ...fr,
               text: fr.text ?? '',
               field: fi === 0 ? field : undefined,
+              fieldResult: true,
             });
           }
           mark(ctx.report, 'preserved', 'fields');

@@ -31,7 +31,9 @@ pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
 ```
 
 Désactiver LO : `PAGEFORGE_VERIFY_LIBREOFFICE=0`.
-Chemin soffice : `PAGEFORGE_SOFFICE=/chemin/vers/soffice`.
+Chemin soffice : `PAGEFORGE_SOFFICE=/chemin/vers/soffice` (chemin invalide =
+erreur immédiate, pas de repli). Verrou : `/tmp/pageforge-soffice.lock` (PID ;
+orphelins nettoyés).
 Word : `PAGEFORGE_VERIFY_WORD=1` (utilise `tools/word/open-check.applescript`).
 
 ## Règles

@@ -1,5 +1,8 @@
 ## Fait
 
+- [x] Audit 10 réserves : REF mixtes (pas de texte hors champ dans le
+      résultat) ; `PAGEFORGE_SOFFICE` invalide → erreur ; verrou soffice + PID /
+      orphelins ; PDF pdftotext sans « Error » sur corpus REF mixtes.
 - [x] Export PDF : LibreOffice `writer_pdf_Export` (remplace printToPDF) ;
       pages = LO directe du docx PF ; UI si soffice absent.
 - [x] Audit 8 : suppression `printLayoutProfile` / exceptions par nom ;

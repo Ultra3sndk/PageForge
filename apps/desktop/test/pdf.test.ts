@@ -1,11 +1,19 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { spawnSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { writeDocument } from '@pageforge/docx-io';
+import { readDocument, writeDocument } from '@pageforge/docx-io';
 import {
   collectHeadings,
   documentFromPlainText,
@@ -14,13 +22,26 @@ import {
 } from '@pageforge/model';
 
 import {
+  clearOrphanSofficeLock,
   docxBytesToPdf,
   findSoffice,
   LibreOfficeMissingError,
   LIBREOFFICE_DOWNLOAD_URL,
+  readSofficeLockPid,
+  SOFFICE_LOCK_PATH,
 } from '../src/main/libreoffice-pdf.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
+const corpusDir = path.join(root, 'fixtures/corpus');
+
+function documentXmlFromDocx(filePath: string): string {
+  const r = spawnSync('unzip', ['-p', filePath, 'word/document.xml'], {
+    encoding: 'utf8',
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  if (r.status !== 0) throw new Error(r.stderr || `unzip failed for ${filePath}`);
+  return r.stdout;
+}
 
 function pythonBin(): string {
   const venv = path.join(root, '.cache/venv/bin/python');
@@ -72,7 +93,56 @@ function extractPdf(pdfPath: string): {
   };
 }
 
-const sofficeAvailable = findSoffice() !== undefined;
+function sofficeIsAvailable(): boolean {
+  try {
+    return findSoffice() !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+const sofficeAvailable = sofficeIsAvailable();
+
+/** Prefer pdftotext (poppler); fall back to pypdf so the suite stays green. */
+function pdfPlainText(pdfPath: string): string {
+  const viaCli = spawnSync('pdftotext', ['-layout', pdfPath, '-'], { encoding: 'utf8' });
+  if (viaCli.status === 0 && typeof viaCli.stdout === 'string') {
+    return viaCli.stdout;
+  }
+  const py =
+    'from pypdf import PdfReader\n' +
+    `r=PdfReader(${JSON.stringify(pdfPath)})\n` +
+    'print("".join((p.extract_text() or "") for p in r.pages))\n';
+  const r = spawnSync(pythonBin(), ['-c', py], { encoding: 'utf8' });
+  if (r.status !== 0) {
+    throw new Error(
+      `pdftotext unavailable (${viaCli.stderr || viaCli.error?.message || 'missing'}) ` +
+        `and pypdf failed: ${r.stderr || r.stdout}`,
+    );
+  }
+  return r.stdout;
+}
+
+/** Corpus docs with mixed REF (text + field + text) — selected by OOXML, not by name. */
+function corpusWithMixedRef(): string[] {
+  const out: string[] = [];
+  for (const name of readdirSync(corpusDir).filter((n) => n.endsWith('.docx'))) {
+    let xml: string;
+    try {
+      xml = documentXmlFromDocx(path.join(corpusDir, name));
+    } catch {
+      continue;
+    }
+    if (!/\bREF\s+_/.test(xml)) continue;
+    if (
+      /<w:t[^>]*>[^<]+<\/w:t><\/w:r><w:r[^>]*>\s*<w:fldChar[^>]*w:fldCharType="begin"/.test(xml) &&
+      /w:fldCharType="end"\/>\s*<\/w:r><w:r[^>]*>\s*<w:t/.test(xml)
+    ) {
+      out.push(name);
+    }
+  }
+  return out;
+}
 
 describe('LibreOffice PDF export', () => {
   it('findSoffice / missing error expose download URL', () => {
@@ -81,6 +151,73 @@ describe('LibreOffice PDF export', () => {
     expect(err.code).toBe('LIBREOFFICE_MISSING');
     expect(err.downloadUrl).toBe(LIBREOFFICE_DOWNLOAD_URL);
   });
+
+  it('PAGEFORGE_SOFFICE invalide échoue clairement (pas de repli silencieux)', () => {
+    const prev = process.env.PAGEFORGE_SOFFICE;
+    process.env.PAGEFORGE_SOFFICE = '/nonexistent/pageforge-soffice-test';
+    try {
+      expect(() => findSoffice()).toThrow(LibreOfficeMissingError);
+      try {
+        findSoffice();
+      } catch (e) {
+        expect(e).toBeInstanceOf(LibreOfficeMissingError);
+        expect((e as Error).message).toMatch(/PAGEFORGE_SOFFICE/);
+        expect((e as Error).message).toMatch(/invalide/);
+      }
+    } finally {
+      if (prev === undefined) delete process.env.PAGEFORGE_SOFFICE;
+      else process.env.PAGEFORGE_SOFFICE = prev;
+    }
+  });
+
+  it('supprime un verrou soffice orphelin (PID mort) et écrit le PID courant', () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'pageforge-lock-test-'));
+    const lockPath = path.join(dir, 'pageforge-soffice.lock');
+    try {
+      writeFileSync(lockPath, '999999999\n'); // unlikely live PID
+      expect(clearOrphanSofficeLock(lockPath)).toBe(true);
+      expect(() => readFileSync(lockPath)).toThrow();
+      // Recreate orphan then clear again
+      writeFileSync(lockPath, '999999999\n');
+      expect(clearOrphanSofficeLock(lockPath)).toBe(true);
+
+      // Live PID must not be cleared
+      writeFileSync(lockPath, `${String(process.pid)}\n`);
+      expect(readSofficeLockPid(lockPath)).toBe(process.pid);
+      expect(clearOrphanSofficeLock(lockPath)).toBe(false);
+      expect(readSofficeLockPid(lockPath)).toBe(process.pid);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      // Do not leave a stale production lock if a prior crash left one with a dead PID.
+      clearOrphanSofficeLock(SOFFICE_LOCK_PATH);
+    }
+  });
+
+  it(
+    'PDF LibreOffice (pdftotext): corpus REF mixtes sans « Error »',
+    { timeout: 300_000 },
+    async () => {
+      if (!sofficeAvailable) {
+        expect(sofficeAvailable).toBe(true);
+        return;
+      }
+      const files = corpusWithMixedRef();
+      expect(files.length).toBeGreaterThanOrEqual(2);
+      const cache = path.join(root, '.cache', 'pdf-test');
+      mkdirSync(cache, { recursive: true });
+      for (const name of files) {
+        const src = new Uint8Array(readFileSync(path.join(corpusDir, name)));
+        const { document } = readDocument(src);
+        const { bytes: docx } = writeDocument(document);
+        const pdf = await docxBytesToPdf(docx);
+        const pdfPath = path.join(cache, `ref-mixed-${name}.pdf`);
+        writeFileSync(pdfPath, pdf);
+        const text = pdfPlainText(pdfPath);
+        expect(text, name).not.toMatch(/Error/i);
+        expect(text, name).toMatch(/Chapitre\s*2/i);
+      }
+    },
+  );
 
   it(
     'docx → PDF: accents, bookmarks, headers, footnotes, page fields',

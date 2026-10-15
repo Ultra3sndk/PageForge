@@ -29,7 +29,8 @@ de test ne dépend d'un préfixe de nom de fichier.
 | Notes + appels ; commentaires + ranges | parties XML |
 | Révisions `w:ins` / `w:del` / `rPrChange` / marques de paragraphe | sans duplication ni gras fantômes |
 | Cases modernes `w14:checkbox` (SDT) + FORMCHECKBOX legacy | `sdt` opaque + `ffData` |
-| TdM / INDEX / REF / MERGEFIELD / DATE / FORM* (texte mixte conservé) | champs |
+| TdM / INDEX / REF / MERGEFIELD / DATE / FORM* (texte mixte hors champ) | champs : pas de fusion à travers `fldChar` / `fldSimple` ; `instrText` + résultat préservés |
+| Signets `bookmarkStart`/`bookmarkEnd` (ids appariés) | cibles REF / TOC résolubles |
 | Équations OMML (import + `^` `/` `sqrt()` / `nary` Σ∫ / matrices depuis l'UI) | `m:oMath` / MathML |
 | Graphiques `c:chart` + séries/catégories (import **et** création UI) | `word/charts/*` |
 | Métadonnées titre / auteur | `docProps/core.xml` |
@@ -51,7 +52,10 @@ par export.
 | Signets `/Outlines` si titres | oui (`ExportBookmarks`) |
 | Paysage par section | oui (MediaBox) |
 | Équations OMML | oui (rendu LibreOffice) |
+| Renvois REF mixtes (texte + champ + texte) | oui — pas de « Error: Reference source not found » (pdftotext) |
 | Pages = LibreOffice direct du même docx PF | **égalité exacte** pour tout le corpus |
+| `PAGEFORGE_SOFFICE` invalide | erreur explicite (pas de repli) |
+| Verrou soffice orphelin | PID dans le lock ; nettoyage si processus mort |
 
 ## Dégradé (annoncé)
 

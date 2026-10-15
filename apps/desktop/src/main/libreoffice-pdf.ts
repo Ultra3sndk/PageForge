@@ -14,31 +14,85 @@ import {
   rmSync,
   unlinkSync,
   writeFileSync,
+  writeSync,
 } from 'node:fs';
 import { tmpdir, homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 /** Cross-process lock — Vitest forks otherwise race on soffice. */
-const SOFFICE_LOCK = join(tmpdir(), 'pageforge-soffice.lock');
+export const SOFFICE_LOCK_PATH = join(tmpdir(), 'pageforge-soffice.lock');
 
-function tryAcquireSofficeLock(): number | 'busy' {
+function isPidAlive(pid: number): boolean {
   try {
-    return openSync(SOFFICE_LOCK, 'wx');
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Read PID written into the lock file; undefined if missing/corrupt. */
+export function readSofficeLockPid(lockPath = SOFFICE_LOCK_PATH): number | undefined {
+  try {
+    const raw = readFileSync(lockPath, 'utf8').trim();
+    const pid = Number(raw.split(/\s+/)[0]);
+    if (!Number.isInteger(pid) || pid <= 0) return undefined;
+    return pid;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * If the lock file exists but its PID is dead (or unreadable), remove it.
+ * Returns true when the lock was removed.
+ */
+export function clearOrphanSofficeLock(lockPath = SOFFICE_LOCK_PATH): boolean {
+  if (!existsSync(lockPath)) return false;
+  const pid = readSofficeLockPid(lockPath);
+  if (pid !== undefined && isPidAlive(pid)) return false;
+  try {
+    unlinkSync(lockPath);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function tryAcquireSofficeLock(lockPath = SOFFICE_LOCK_PATH): number | 'busy' {
+  clearOrphanSofficeLock(lockPath);
+  try {
+    const fd = openSync(lockPath, 'wx');
+    writeSync(fd, `${String(process.pid)}\n`);
+    return fd;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') return 'busy';
+    if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
+      // Another process may have died between clear and open — retry once.
+      if (clearOrphanSofficeLock(lockPath)) {
+        try {
+          const fd = openSync(lockPath, 'wx');
+          writeSync(fd, `${String(process.pid)}\n`);
+          return fd;
+        } catch (err2) {
+          if ((err2 as NodeJS.ErrnoException).code === 'EEXIST') return 'busy';
+          throw err2;
+        }
+      }
+      return 'busy';
+    }
     throw err;
   }
 }
 
-function releaseSofficeLock(fd: number): void {
+function releaseSofficeLock(fd: number, lockPath = SOFFICE_LOCK_PATH): void {
   try {
     closeSync(fd);
   } catch {
     /* ignore */
   }
   try {
-    unlinkSync(SOFFICE_LOCK);
+    unlinkSync(lockPath);
   } catch {
     /* ignore */
   }
@@ -115,10 +169,19 @@ export class LibreOfficeExportError extends Error {
   }
 }
 
-/** Resolve soffice: PAGEFORGE_SOFFICE, then common install paths. */
+/**
+ * Resolve soffice: PAGEFORGE_SOFFICE (must exist if set), then common install paths.
+ * An invalid PAGEFORGE_SOFFICE fails immediately — no silent fallback.
+ */
 export function findSoffice(): string | undefined {
   const fromEnv = process.env.PAGEFORGE_SOFFICE?.trim();
-  if (fromEnv !== undefined && fromEnv.length > 0 && existsSync(fromEnv)) {
+  if (fromEnv !== undefined && fromEnv.length > 0) {
+    if (!existsSync(fromEnv)) {
+      throw new LibreOfficeMissingError(
+        `PAGEFORGE_SOFFICE pointe vers un chemin invalide : ${fromEnv}. ` +
+          `Corrigez la variable ou désinstallez-la. Téléchargement : ${LIBREOFFICE_DOWNLOAD_URL}`,
+      );
+    }
     return fromEnv;
   }
   const candidates = [

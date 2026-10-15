@@ -50,6 +50,12 @@ export interface Run {
   link?: string;
   /** Field code when this run is a field (PAGE, REF, MERGEFIELD…). */
   field?: FieldCode;
+  /**
+   * True when this run is part of a complex field's cached result
+   * (between fldChar separate and end). Prevents write-time merge from
+   * pulling following body text into the field.
+   */
+  fieldResult?: boolean;
   /** Footnote / endnote reference id. */
   noteRef?: { kind: 'footnote' | 'endnote'; id: string };
   /** Comment range marker. */
