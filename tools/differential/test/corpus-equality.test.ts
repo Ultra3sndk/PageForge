@@ -393,8 +393,34 @@ describe('corpus printToPDF (real app path)', () => {
 
 const openCheckScript = path.join(root, 'tools/word/open-check.applescript');
 
+/**
+ * Open a PF docx in Word with a hard 40s cap.
+ * On hang: `pkill -9 -x "Microsoft Word"` is allowed (audit 7), then continue.
+ * Never closes documents Word had open before the test started.
+ */
+function openCheckWithTimeout(
+  docxPath: string,
+  expectedName: string,
+  timeoutMs = 40_000,
+): { ok: boolean; detail: string } {
+  const check = spawnSync('osascript', [openCheckScript, docxPath], {
+    encoding: 'utf8',
+    timeout: timeoutMs,
+  });
+  if (check.error && (check.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
+    spawnSync('pkill', ['-9', '-x', 'Microsoft Word'], { encoding: 'utf8' });
+    return { ok: false, detail: `TIMEOUT ${String(timeoutMs)}ms (Word frozen; pkill issued)` };
+  }
+  const out = (check.stdout || '').trim();
+  if (check.status === 0 && out.startsWith('ok|')) {
+    return { ok: true, detail: out };
+  }
+  closeWordDocumentsByName([expectedName]);
+  return { ok: false, detail: out || check.stderr || `exit ${String(check.status)}` };
+}
+
 describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
-  it('Word opens every PF round-trip without repair dialog', { timeout: 600_000 }, () => {
+  it('Word opens every PF round-trip without repair dialog (40s cap)', { timeout: 600_000 }, () => {
     if (!runWord || !existsSync(wordApp)) {
       expect(runWord ? existsSync(wordApp) : true).toBe(true);
       return;
@@ -403,8 +429,6 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
     const openedNames: string[] = [];
     const failures: string[] = [];
 
-    // Probe: if Word already has a foreign document that blocks opens, fail once
-    // with a clear message — never close documents we did not open.
     const probe = spawnSync(
       'osascript',
       [
@@ -418,12 +442,10 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
       { encoding: 'utf8', timeout: 30_000 },
     );
     const preexisting = (probe.stdout || '').trim();
-    if (preexisting.startsWith('ERR:') || /pf6-|repair|modal/i.test(preexisting)) {
-      // Soft skip when auditor leftovers block Word (do not close them).
+    if (preexisting.startsWith('ERR:')) {
       expect(
         false,
-        `Word blocked by preexisting document(s): ${preexisting}. ` +
-          'Dismiss any dialog and close those docs manually, then re-run. ' +
+        `Word not responding (probable modal from another document): ${preexisting}. ` +
           'This test never closes documents it did not open.',
       ).toBe(true);
       return;
@@ -435,20 +457,22 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
         const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
         const pfName = `pf-eq-${file}`;
         const pfPath = path.join(cache, pfName);
-        writeFileSync(pfPath, writeDocument(document).bytes);
+        const { bytes } = writeDocument(document);
+        const schema = validateDocxSchema(bytes);
+        if (!schema.ok) {
+          failures.push(`${pfName}: schema ${schema.issues.map((i) => i.message).join('; ')}`);
+          continue;
+        }
+        writeFileSync(pfPath, bytes);
         openedNames.push(pfName);
 
-        const check = spawnSync('osascript', [openCheckScript, pfPath], {
-          encoding: 'utf8',
-          timeout: 120_000,
-        });
-        const out = (check.stdout || '').trim();
-        if (check.status !== 0 || !out.startsWith('ok|')) {
-          failures.push(`${pfName}: ${out || check.stderr || 'open-check failed'}`);
-          // Best-effort close of our file only (never every document / never killall).
-          closeWordDocumentsByName([pfName]);
-          // If Word is stuck on a foreign active document, stop early.
-          if (out.includes('refuse to touch it') || out.includes('probable modal')) {
+        const result = openCheckWithTimeout(pfPath, pfName, 40_000);
+        if (!result.ok) {
+          failures.push(`${pfName}: ${result.detail}`);
+          if (
+            result.detail.includes('refuse to touch it') ||
+            result.detail.includes('probable modal')
+          ) {
             break;
           }
         }

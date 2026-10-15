@@ -123,6 +123,52 @@ export function validateDocumentSectPr(documentXml: string): DocxSchemaValidatio
   return { ok: issues.length === 0, issues, sectPrCount: sequences.length };
 }
 
+/**
+ * Package-level checks that prevent Word freezes seen in audit 7:
+ * - settings footnotePr/endnotePr without footnotes.xml/endnotes.xml
+ * - w:t inside w:del (must be w:delText)
+ */
+export function validateDocxPackageParts(bytes: Uint8Array): SectPrValidationIssue[] {
+  const entries = unzipSync(bytes);
+  const issues: SectPrValidationIssue[] = [];
+  const settingsBytes = entries['word/settings.xml'];
+  if (settingsBytes !== undefined) {
+    const settings = strFromU8(settingsBytes);
+    if (settings.includes('footnotePr') && entries['word/footnotes.xml'] === undefined) {
+      issues.push({
+        sectPrIndex: -1,
+        message: 'settings.xml has footnotePr but word/footnotes.xml is missing (Word may freeze)',
+        children: [],
+      });
+    }
+    if (settings.includes('endnotePr') && entries['word/endnotes.xml'] === undefined) {
+      issues.push({
+        sectPrIndex: -1,
+        message: 'settings.xml has endnotePr but word/endnotes.xml is missing (Word may freeze)',
+        children: [],
+      });
+    }
+  }
+  const docBytes = entries['word/document.xml'];
+  if (docBytes !== undefined) {
+    const xml = strFromU8(docBytes);
+    const delRe = /<w:del\b[^>]*>([\s\S]*?)<\/w:del>/g;
+    let m: RegExpExecArray | null;
+    while ((m = delRe.exec(xml)) !== null) {
+      const inner = m[1] ?? '';
+      if (/<w:t[\s>]/.test(inner)) {
+        issues.push({
+          sectPrIndex: -1,
+          message: 'w:del contains w:t (must use w:delText) — Word may freeze',
+          children: [],
+        });
+        break;
+      }
+    }
+  }
+  return issues;
+}
+
 /** Unzip a docx and validate document.xml sectPr order (+ required parts). */
 export function validateDocxSchema(bytes: Uint8Array): DocxSchemaValidation {
   const entries = unzipSync(bytes);
@@ -151,6 +197,7 @@ export function validateDocxSchema(bytes: Uint8Array): DocxSchemaValidation {
       children: [],
     });
   }
+  issues.push(...validateDocxPackageParts(bytes));
   return {
     ok: result.ok && issues.length === 0,
     issues: [...result.issues, ...issues],

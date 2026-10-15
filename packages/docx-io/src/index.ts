@@ -14,4 +14,5 @@ export {
   isSectPrOrderValid,
   validateDocumentSectPr,
   validateDocxSchema,
+  validateDocxPackageParts,
 } from './schema.js';

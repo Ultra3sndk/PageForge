@@ -6,7 +6,7 @@ Sur ce Mac, Word est attendu à `/Applications/Microsoft Word.app`.
 
 | Script | Rôle |
 | --- | --- |
-| `open-check.applescript` | Ouvre un `.docx`, lit `compute statistics` (pages), détecte une réparation (`missing value`), ferme **uniquement** ce document (`saving no`). |
+| `open-check.applescript` | Ouvre un `.docx`, lit `compute statistics` (pages), détecte une réparation (`missing value`), ferme **uniquement** ce document (`saving no`). Timeout harnais : **40 s** puis `pkill -9 -x "Microsoft Word"` si gel (audit 7). |
 | `open-roundtrip.applescript` | Ouvre → ré-enregistre → ferme ce document. |
 | `word-write.applescript` | Crée un document Word minimal pour lecture PageForge. |
 | `pagecount.applescript` | Compte les pages d'un document déjà ouvert. |

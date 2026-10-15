@@ -127,7 +127,18 @@ export function writeDocument(doc: DocumentModel): WriteResult {
   writeText(entries, 'docProps/core.xml', coreXml(doc));
   writeText(entries, 'docProps/app.xml', appXml());
 
-  if (doc.footnotes.length > 0) {
+  // Word freezes if settings.xml declares footnotePr/endnotePr without the
+  // corresponding part (separator ids -1/0). Emit those parts whenever the
+  // opaque settings reference them, even if the document has no user notes.
+  const settingsXmlText = opaqueSettingsText(opaqueByPath.get('word/settings.xml'));
+  const settingsWantsFootnotes =
+    settingsXmlText !== undefined && settingsXmlText.includes('footnotePr');
+  const settingsWantsEndnotes =
+    settingsXmlText !== undefined && settingsXmlText.includes('endnotePr');
+  const writeFootnotes = doc.footnotes.length > 0 || settingsWantsFootnotes;
+  const writeEndnotes = doc.endnotes.length > 0 || settingsWantsEndnotes;
+
+  if (writeFootnotes) {
     writeText(entries, 'word/footnotes.xml', notesXml(doc.footnotes, 'footnote', ctx));
     ctx.contentTypes.push(
       `<Override PartName="/word/footnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.footnotes+xml"/>`,
@@ -137,9 +148,9 @@ export function writeDocument(doc: DocumentModel): WriteResult {
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships/footnotes',
       'footnotes.xml',
     );
-    mark(report, 'preserved', 'footnotes');
+    if (doc.footnotes.length > 0) mark(report, 'preserved', 'footnotes');
   }
-  if (doc.endnotes.length > 0) {
+  if (writeEndnotes) {
     writeText(entries, 'word/endnotes.xml', notesXml(doc.endnotes, 'endnote', ctx));
     ctx.contentTypes.push(
       `<Override PartName="/word/endnotes.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.endnotes+xml"/>`,
@@ -149,7 +160,7 @@ export function writeDocument(doc: DocumentModel): WriteResult {
       'http://schemas.openxmlformats.org/officeDocument/2006/relationships/endnotes',
       'endnotes.xml',
     );
-    mark(report, 'preserved', 'endnotes');
+    if (doc.endnotes.length > 0) mark(report, 'preserved', 'endnotes');
   }
   if (doc.comments.length > 0) {
     writeText(entries, 'word/comments.xml', commentsXml(doc, ctx));
@@ -654,7 +665,21 @@ function isMergeablePlainRun(run: Run | undefined): boolean {
   return true;
 }
 
-function runContentNodesXml(run: Run): string {
+function textNodeXml(text: string, asDeleted: boolean): string {
+  const space =
+    text.startsWith(' ') || text.endsWith(' ') ? ' xml:space="preserve"' : '';
+  const tag = asDeleted ? 'delText' : 't';
+  return `<w:${tag}${space}>${escapeXml(text)}</w:${tag}>`;
+}
+
+function runIsDeleted(run: Run, insideDelete = false): boolean {
+  return (
+    insideDelete ||
+    (run.revisionId !== undefined && run.revisionId.startsWith('del'))
+  );
+}
+
+function runContentNodesXml(run: Run, insideDelete = false): string {
   const contentNodes: string[] = [];
   if (run.lastRenderedPageBreak === true) {
     contentNodes.push('<w:lastRenderedPageBreak/>');
@@ -670,23 +695,17 @@ function runContentNodesXml(run: Run): string {
     );
   }
   if (run.text.length > 0) {
-    const space =
-      run.text.startsWith(' ') || run.text.endsWith(' ') ? ' xml:space="preserve"' : '';
-    contentNodes.push(
-      run.revisionId !== undefined && run.revisionId.startsWith('del')
-        ? `<w:delText${space}>${escapeXml(run.text)}</w:delText>`
-        : `<w:t${space}>${escapeXml(run.text)}</w:t>`,
-    );
+    contentNodes.push(textNodeXml(run.text, runIsDeleted(run, insideDelete)));
   }
   return contentNodes.join('');
 }
 
 /** Merge consecutive plain runs that share formatting into one w:r (avoids bold/rPrChange inflation). */
-function mergedPlainRunsXml(runs: Run[]): string {
+function mergedPlainRunsXml(runs: Run[], insideDelete = false): string {
   if (runs.length === 0) return '';
   const head = runs[0]!;
-  const rPrXml = rPrXmlFromRun(head);
-  const content = runs.map(runContentNodesXml).join('');
+  const rPrXml = rPrXmlFromRun(head, insideDelete);
+  const content = runs.map((run) => runContentNodesXml(run, insideDelete)).join('');
   if (content.length === 0 && rPrXml.length === 0) {
     return '<w:r/>';
   }
@@ -711,27 +730,33 @@ function takeMergeablePlainGroup(runs: Run[], start: number): { group: Run[]; ne
 }
 
 /** Field + revision + plain runs — no hyperlink grouping (used inside w:hyperlink). */
-function runsXmlInner(runs: Run[], ctx: WriteContext, doc: DocumentModel): string {
+function runsXmlInner(
+  runs: Run[],
+  ctx: WriteContext,
+  doc: DocumentModel,
+  insideDelete = false,
+): string {
   const parts: string[] = [];
   let i = 0;
   while (i < runs.length) {
     const fieldRun = runs[i];
     if (fieldRun?.field !== undefined) {
       const field = fieldRun.field;
-      const rPr = rPrXmlFromRun(fieldRun);
+      const rPr = rPrXmlFromRun(fieldRun, insideDelete);
       parts.push(fieldOpenXml(field, rPr));
-      parts.push(runXml({ ...fieldRun, field: undefined }, ctx, doc));
+      parts.push(runXml({ ...fieldRun, field: undefined }, ctx, doc, insideDelete));
       i++;
       while (i < runs.length && isFieldResultContinuation(runs[i])) {
         const r = runs[i];
-        if (r !== undefined) parts.push(runXml(r, ctx, doc));
+        if (r !== undefined) parts.push(runXml(r, ctx, doc, insideDelete));
         i++;
       }
       parts.push(fieldEndXml(field));
       mark(ctx.report, 'preserved', 'fields');
       continue;
     }
-    const revisionId = runs[i]?.revisionId;
+    // When already inside w:del, do not nest another revision wrapper.
+    const revisionId = insideDelete ? undefined : runs[i]?.revisionId;
     if (revisionId !== undefined) {
       const group: Run[] = [];
       while (i < runs.length && runs[i]?.revisionId === revisionId) {
@@ -744,12 +769,12 @@ function runsXmlInner(runs: Run[], ctx: WriteContext, doc: DocumentModel): strin
     }
     const merged = takeMergeablePlainGroup(runs, i);
     if (merged.group.length > 0) {
-      parts.push(mergedPlainRunsXml(merged.group));
+      parts.push(mergedPlainRunsXml(merged.group, insideDelete));
       i = merged.next;
       continue;
     }
     const r = runs[i];
-    if (r !== undefined) parts.push(runXml(r, ctx, doc));
+    if (r !== undefined) parts.push(runXml(r, ctx, doc, insideDelete));
     i++;
   }
   return parts.join('');
@@ -831,17 +856,21 @@ function revisionRunsXml(
   ctx: WriteContext,
   doc: DocumentModel,
 ): string {
+  const rev = doc.revisions.find((r) => r.id === revisionId);
+  const isDelete = revisionId.startsWith('del') || rev?.kind === 'delete';
+  // Clear revisionId to avoid nested w:ins/w:del, but keep insideDelete so
+  // deleted text is serialized as w:delText (required by OOXML / Word).
   const inner = runsXmlInner(
     runs.map((r) => ({ ...r, revisionId: undefined })),
     ctx,
     doc,
+    isDelete,
   );
-  const rev = doc.revisions.find((r) => r.id === revisionId);
   const author = escapeXml(rev?.author ?? 'PageForge');
   const date = escapeXml(rev?.dateIso ?? new Date().toISOString());
   const id = escapeXml(revisionId.replace(/\D/g, '') || '1');
   mark(ctx.report, 'preserved', 'trackedChanges');
-  if (revisionId.startsWith('del') || rev?.kind === 'delete') {
+  if (isDelete) {
     return `<w:del w:id="${id}" w:author="${author}" w:date="${date}">${inner}</w:del>`;
   }
   return `<w:ins w:id="${id}" w:author="${author}" w:date="${date}">${inner}</w:ins>`;
@@ -875,7 +904,12 @@ function hyperlinkRunsXml(
   return `<w:hyperlink r:id="${rid}">${inner}</w:hyperlink>`;
 }
 
-function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
+function runXml(
+  run: Run,
+  ctx: WriteContext,
+  doc: DocumentModel,
+  insideDelete = false,
+): string {
   const bookmarkBits: string[] = [];
   if (run.bookmarkStart !== undefined) {
     for (const name of run.bookmarkStart) {
@@ -943,7 +977,7 @@ function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
     }
   }
 
-  const rPrXml = rPrXmlFromRun(run);
+  const rPrXml = rPrXmlFromRun(run, insideDelete);
 
   if (run.field !== undefined) {
     if (run.field.instruction === 'OMATH' && run.rawXml !== undefined) return run.rawXml;
@@ -962,31 +996,9 @@ function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
     return `<w:r>${rPrXml}<w:${tag} w:id="${escapeXml(id)}"/></w:r>`;
   }
 
-  const contentNodes: string[] = [];
-  if (run.lastRenderedPageBreak === true) {
-    contentNodes.push('<w:lastRenderedPageBreak/>');
-  }
-  if (run.tab === true) {
-    contentNodes.push('<w:tab/>');
-  }
-  if (run.break !== undefined) {
-    const brType =
-      run.break === 'page' ? 'page' : run.break === 'column' ? 'column' : undefined;
-    contentNodes.push(
-      brType !== undefined ? `<w:br w:type="${brType}"/>` : '<w:br/>',
-    );
-  }
-  if (run.text.length > 0) {
-    const space =
-      run.text.startsWith(' ') || run.text.endsWith(' ') ? ' xml:space="preserve"' : '';
-    contentNodes.push(
-      run.revisionId !== undefined && run.revisionId.startsWith('del')
-        ? `<w:delText${space}>${escapeXml(run.text)}</w:delText>`
-        : `<w:t${space}>${escapeXml(run.text)}</w:t>`,
-    );
-  }
+  const contentNodes = runContentNodesXml(run, insideDelete);
 
-  let inner = `<w:r>${rPrXml}${contentNodes.join('')}</w:r>`;
+  let inner = `<w:r>${rPrXml}${contentNodes}</w:r>`;
   if (bookmarkBits.length > 0) {
     inner = `${bookmarkBits.join('')}${inner}`;
   }
@@ -994,12 +1006,12 @@ function runXml(run: Run, ctx: WriteContext, doc: DocumentModel): string {
   return inner;
 }
 
-function rPrXmlFromRun(run: Run): string {
+function rPrXmlFromRun(run: Run, insideDelete = false): string {
   const rPr: string[] = [];
   if (run.bold === true) rPr.push('<w:b/>');
   if (run.italic === true) rPr.push('<w:i/>');
   if (run.underline === true) rPr.push('<w:u w:val="single"/>');
-  const inDel = run.revisionId !== undefined && run.revisionId.startsWith('del');
+  const inDel = runIsDeleted(run, insideDelete);
   if (run.strike === true && !inDel) rPr.push('<w:strike/>');
   if (run.doubleStrike === true && !inDel) rPr.push('<w:dstrike/>');
   if (run.caps === true) rPr.push('<w:caps/>');
@@ -1241,6 +1253,17 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
   }
 
   return `<w:sectPr>${bits.join('')}</w:sectPr>`;
+}
+
+function opaqueSettingsText(
+  part: { path: string; dataBase64: string } | undefined,
+): string | undefined {
+  if (part === undefined) return undefined;
+  try {
+    return new TextDecoder('utf-8').decode(decodeBase64(part.dataBase64));
+  } catch {
+    return undefined;
+  }
 }
 
 function notesXml(
