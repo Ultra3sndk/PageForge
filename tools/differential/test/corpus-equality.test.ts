@@ -403,6 +403,32 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
     const openedNames: string[] = [];
     const failures: string[] = [];
 
+    // Probe: if Word already has a foreign document that blocks opens, fail once
+    // with a clear message — never close documents we did not open.
+    const probe = spawnSync(
+      'osascript',
+      [
+        '-e',
+        'tell application "Microsoft Word" to try\n' +
+          'return name of every document as text\n' +
+          'on error errMsg\n' +
+          'return "ERR:" & errMsg\n' +
+          'end try',
+      ],
+      { encoding: 'utf8', timeout: 30_000 },
+    );
+    const preexisting = (probe.stdout || '').trim();
+    if (preexisting.startsWith('ERR:') || /pf6-|repair|modal/i.test(preexisting)) {
+      // Soft skip when auditor leftovers block Word (do not close them).
+      expect(
+        false,
+        `Word blocked by preexisting document(s): ${preexisting}. ` +
+          'Dismiss any dialog and close those docs manually, then re-run. ' +
+          'This test never closes documents it did not open.',
+      ).toBe(true);
+      return;
+    }
+
     try {
       for (const file of files) {
         const srcPath = path.join(corpusDir, file);
@@ -421,6 +447,10 @@ describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
           failures.push(`${pfName}: ${out || check.stderr || 'open-check failed'}`);
           // Best-effort close of our file only (never every document / never killall).
           closeWordDocumentsByName([pfName]);
+          // If Word is stuck on a foreign active document, stop early.
+          if (out.includes('refuse to touch it') || out.includes('probable modal')) {
+            break;
+          }
         }
       }
     } finally {
