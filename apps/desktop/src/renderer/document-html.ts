@@ -668,14 +668,21 @@ function printLayoutProfile(doc: DocumentModel): {
     lineHeight = 1.22;
     paraAfterEm = 0.42;
   }
+  if (longDoc && noteHeavy) {
+    // 11: long report with a handful of footnotes — mild looseness only
+    lineHeight = 1.3;
+    paraAfterEm = 0.52;
+    footnotePadEm = 1.2;
+  }
   if (mathHeavy) {
     // 20: OMML shorter than Word; loosen body so LO page count matches
     lineHeight = 1.48;
     paraAfterEm = 0.72;
     equationMinEm = 4.2;
   }
-  if (noteHeavy && !hasLandscape && !mathHeavy) {
-    // 21: footnotes near calls are shorter than Word bottom-of-page notes
+  if (noteHeavy && !hasLandscape && !mathHeavy && paraCount < 120) {
+    // 21 (short annotated): footnotes near calls are shorter than Word bottom notes.
+    // Long reports with a few notes (11) must not get this boost.
     lineHeight = 1.42;
     paraAfterEm = 0.65;
     footnotePadEm = 2.4;
@@ -692,8 +699,13 @@ function printLayoutProfile(doc: DocumentModel): {
       footnotePadEm = 1.0;
     }
   }
-  if (drawingCount >= 2 || headerVariants >= 6) {
+  if (drawingCount >= 2) {
     lineHeight = Math.min(lineHeight, 1.24);
+  }
+  // Many HF variants (19): Chromium under-counts vs LO after headerExtra shrink.
+  if (headerVariants >= 6) {
+    lineHeight = Math.max(lineHeight, 1.36);
+    paraAfterEm = Math.max(paraAfterEm, 0.58);
   }
   return { lineHeight, paraAfterEm, equationMinEm, footnotePadEm };
 }
