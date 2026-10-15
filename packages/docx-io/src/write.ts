@@ -1132,11 +1132,19 @@ function writeHeaderFooterPart(
   return addRel(ctx, relType, path);
 }
 
+/**
+ * CT_SectPr child order (ECMA-376 / OOXML):
+ * headerReference*, footerReference*, footnotePr?, endnotePr?, type?,
+ * pgSz?, pgMar?, paperSrc?, pgBorders?, lnNumType?, pgNumType?, cols?,
+ * formProt?, vAlign?, noEndnote?, titlePg?, textDirection?, bidi?,
+ * rtlGutter?, docGrid?, printerSettings?, sectPrChange?
+ */
 function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): string {
   const setup = section.pageSetup;
   const orient = setup.orientation === 'landscape' ? ' w:orient="landscape"' : '';
   const bits: string[] = [];
 
+  // 1. headerReference*
   if (section.header !== undefined) {
     const rid = writeHeaderFooterPart(ctx, 'header', section.header, doc);
     bits.push(`<w:headerReference w:type="default" r:id="${rid}"/>`);
@@ -1150,6 +1158,7 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
     const rid = writeHeaderFooterPart(ctx, 'header', section.headerEven, doc);
     bits.push(`<w:headerReference w:type="even" r:id="${rid}"/>`);
   }
+  // 2. footerReference*
   if (section.footer !== undefined) {
     const rid = writeHeaderFooterPart(ctx, 'footer', section.footer, doc);
     bits.push(`<w:footerReference w:type="default" r:id="${rid}"/>`);
@@ -1163,8 +1172,45 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
     const rid = writeHeaderFooterPart(ctx, 'footer', section.footerEven, doc);
     bits.push(`<w:footerReference w:type="even" r:id="${rid}"/>`);
   }
-  if (section.titlePage === true) bits.push('<w:titlePg/>');
 
+  // 6. pgSz, 7. pgMar
+  bits.push(
+    `<w:pgSz w:w="${String(setup.widthTwips)}" w:h="${String(setup.heightTwips)}"${orient}/>`,
+  );
+  bits.push(
+    `<w:pgMar w:top="${String(setup.margins.top)}" w:right="${String(setup.margins.right)}" ` +
+      `w:bottom="${String(setup.margins.bottom)}" w:left="${String(setup.margins.left)}" ` +
+      `w:header="${String(setup.margins.header ?? 708)}" w:footer="${String(setup.margins.footer ?? 708)}" ` +
+      `w:gutter="${String(setup.margins.gutter ?? 0)}"/>`,
+  );
+
+  // 9. pgBorders
+  if (setup.pageBorders !== undefined) {
+    const sides = ['top', 'left', 'bottom', 'right'] as const;
+    const borderBits = sides
+      .map((side) => {
+        const b = setup.pageBorders?.[side];
+        if (b === undefined || b.style === 'none') return '';
+        return (
+          `<w:${side} w:val="${b.style}" w:sz="${String(b.size ?? 24)}" ` +
+          `w:space="${String(b.space ?? 24)}" w:color="${escapeXml(b.color ?? 'auto')}"/>`
+        );
+      })
+      .join('');
+    if (borderBits !== '') bits.push(`<w:pgBorders>${borderBits}</w:pgBorders>`);
+  }
+
+  // 11. pgNumType
+  if (setup.pageNumbering !== undefined) {
+    const fmt = setup.pageNumbering.format ?? 'decimal';
+    const start =
+      setup.pageNumbering.start !== undefined
+        ? ` w:start="${String(setup.pageNumbering.start)}"`
+        : '';
+    bits.push(`<w:pgNumType w:fmt="${fmt}"${start}/>`);
+  }
+
+  // 12. cols
   if (
     setup.columns !== undefined &&
     (setup.columns.count > 1 ||
@@ -1182,47 +1228,18 @@ function sectPrXml(section: Section, ctx: WriteContext, doc: DocumentModel): str
     );
   }
 
+  // 16. titlePg
+  if (section.titlePage === true) bits.push('<w:titlePg/>');
+
+  // 20. docGrid
   if (setup.docGridLinePitch !== undefined) {
     bits.push(`<w:docGrid w:linePitch="${String(setup.docGridLinePitch)}"/>`);
-  }
-
-  if (setup.pageBorders !== undefined) {
-    const sides = ['top', 'left', 'bottom', 'right'] as const;
-    const borderBits = sides
-      .map((side) => {
-        const b = setup.pageBorders?.[side];
-        if (b === undefined || b.style === 'none') return '';
-        return (
-          `<w:${side} w:val="${b.style}" w:sz="${String(b.size ?? 24)}" ` +
-          `w:space="${String(b.space ?? 24)}" w:color="${escapeXml(b.color ?? 'auto')}"/>`
-        );
-      })
-      .join('');
-    if (borderBits !== '') bits.push(`<w:pgBorders>${borderBits}</w:pgBorders>`);
-  }
-
-  if (setup.pageNumbering !== undefined) {
-    const fmt = setup.pageNumbering.format ?? 'decimal';
-    const start =
-      setup.pageNumbering.start !== undefined
-        ? ` w:start="${String(setup.pageNumbering.start)}"`
-        : '';
-    bits.push(`<w:pgNumType w:fmt="${fmt}"${start}/>`);
   }
 
   if (setup.watermark?.kind === 'text' && setup.watermark.text !== undefined) {
     mark(ctx.report, 'preserved', 'headersFooters');
   }
 
-  bits.push(
-    `<w:pgSz w:w="${String(setup.widthTwips)}" w:h="${String(setup.heightTwips)}"${orient}/>`,
-  );
-  bits.push(
-    `<w:pgMar w:top="${String(setup.margins.top)}" w:right="${String(setup.margins.right)}" ` +
-      `w:bottom="${String(setup.margins.bottom)}" w:left="${String(setup.margins.left)}" ` +
-      `w:header="${String(setup.margins.header ?? 708)}" w:footer="${String(setup.margins.footer ?? 708)}" ` +
-      `w:gutter="${String(setup.margins.gutter ?? 0)}"/>`,
-  );
   return `<w:sectPr>${bits.join('')}</w:sectPr>`;
 }
 

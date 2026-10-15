@@ -6,3 +6,12 @@ export { readDocument } from './read.js';
 
 export type { WriteResult } from './write.js';
 export { writeDocument } from './write.js';
+
+export type { DocxSchemaValidation, SectPrValidationIssue } from './schema.js';
+export {
+  SECTPR_CHILD_ORDER,
+  extractSectPrChildSequences,
+  isSectPrOrderValid,
+  validateDocumentSectPr,
+  validateDocxSchema,
+} from './schema.js';

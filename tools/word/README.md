@@ -2,18 +2,26 @@
 
 Sur ce Mac, Word est attendu à `/Applications/Microsoft Word.app`.
 
-Le script `open-roundtrip.applescript` :
+## Scripts
 
-1. ouvre un `.docx` écrit par PageForge ;
-2. le ré-enregistre sous un autre chemin ;
-3. quitte Word.
+| Script | Rôle |
+| --- | --- |
+| `open-check.applescript` | Ouvre un `.docx`, lit `compute statistics` (pages), détecte une réparation (`missing value`), ferme **uniquement** ce document (`saving no`). |
+| `open-roundtrip.applescript` | Ouvre → ré-enregistre → ferme ce document. |
+| `word-write.applescript` | Crée un document Word minimal pour lecture PageForge. |
+| `pagecount.applescript` | Compte les pages d'un document déjà ouvert. |
 
-Inversement, `word-write.applescript` crée un document Word minimal et
-l'enregistre pour que PageForge le lise.
+## Règles de sécurité
+
+- Ne jamais `close every document`.
+- Ne jamais `killall` Word.
+- Ne fermer que les documents ouverts par le test (nom de fichier exact).
+- Toujours `saving no` sur les copies jetables du test.
 
 ```bash
 pnpm verify:word
 # équivalent : PAGEFORGE_VERIFY_WORD=1 pnpm exec vitest run tools/word/test
+# corpus : PAGEFORGE_VERIFY_WORD=1 pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
 ```
 
 Sans `PAGEFORGE_VERIFY_WORD=1`, les tests passent en no-op (évite de bloquer
