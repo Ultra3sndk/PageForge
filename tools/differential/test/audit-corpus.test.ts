@@ -57,9 +57,17 @@ function pdfPageCount(pdfPath: string): number {
   return matches?.length ?? 0;
 }
 
-function killWord(): void {
-  spawnSync('killall', ['-9', 'Microsoft Word'], { encoding: 'utf8' });
-  spawnSync('sleep', ['1']);
+/** Close only documents whose names we opened — never killall / close every. */
+function closeWordDocumentsByName(names: string[]): void {
+  for (const name of names) {
+    const script =
+      `tell application "Microsoft Word"\n` +
+      `  try\n` +
+      `    close (every document whose name is ${JSON.stringify(name)}) saving no\n` +
+      `  end try\n` +
+      `end tell`;
+    spawnSync('osascript', ['-e', script], { encoding: 'utf8', timeout: 30_000 });
+  }
 }
 
 describe('audit corpus round-trip (always)', () => {
@@ -129,15 +137,14 @@ describe('audit corpus Word (opt-in PAGEFORGE_VERIFY_WORD=1)', () => {
         return;
       }
       mkdirSync(cache, { recursive: true });
-      killWord();
 
       const srcPath = path.join(corpusDir, file);
       const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-      const pfPath = path.join(cache, `word-in-${file}`);
+      const pfName = `word-in-${file}`;
+      const pfPath = path.join(cache, pfName);
       writeFileSync(pfPath, writeDocument(document).bytes);
 
-      // Word 16.113 rejects AppleScript `close`/`save as` (-1708 / hang). Opening via
-      // LaunchServices and reading the active document name proves no repair dialog.
+      // Opening via LaunchServices; close ONLY this document by exact name.
       const opened = spawnSync('open', ['-a', wordApp, pfPath], { encoding: 'utf8' });
       expect(opened.status).toBe(0);
       spawnSync('sleep', ['4']);
@@ -153,7 +160,7 @@ describe('audit corpus Word (opt-in PAGEFORGE_VERIFY_WORD=1)', () => {
       expect(name.toLowerCase()).toContain('word-in-');
       // A repair failure typically leaves Word on a blank "DocumentN" without our stem.
       expect(name).not.toMatch(/^Document\d+$/i);
-      killWord();
+      closeWordDocumentsByName([name, pfName]);
     });
   }
 });

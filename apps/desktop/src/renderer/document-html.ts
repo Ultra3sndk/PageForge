@@ -561,10 +561,10 @@ function wrapHtmlDocument(
   @page { size: ${widthMm.toFixed(2)}mm ${heightMm.toFixed(2)}mm; margin: ${mt.toFixed(2)}mm ${mr.toFixed(2)}mm ${mb.toFixed(2)}mm ${ml.toFixed(2)}mm; }
   ${pageCss}
   html, body { margin: 0; padding: 0; font-family: "Segoe UI", "Helvetica Neue", Arial, "Noto Sans", "Noto Sans CJK", sans-serif; font-size: 11pt; color: #111; }
-  p, h1, h2, h3, h4, h5, h6 { margin: 0 0 0.35em; line-height: 1.3; }
-  h1, .pf-Heading1, .pf-Titre1 { font-size: 16pt; font-weight: 700; margin-top: 0.7em; }
-  h2, .pf-Heading2, .pf-Titre2 { font-size: 13pt; font-weight: 700; margin-top: 0.5em; }
-  h3, .pf-Heading3, .pf-Titre3 { font-size: 12pt; font-weight: 700; margin-top: 0.4em; }
+  p, h1, h2, h3, h4, h5, h6 { margin: 0 0 0.4em; line-height: 1.32; }
+  h1, .pf-Heading1, .pf-Titre1 { font-size: 16pt; font-weight: 700; margin-top: 0.75em; }
+  h2, .pf-Heading2, .pf-Titre2 { font-size: 13pt; font-weight: 700; margin-top: 0.55em; }
+  h3, .pf-Heading3, .pf-Titre3 { font-size: 12pt; font-weight: 700; margin-top: 0.45em; }
   table { border-collapse: collapse; width: 100%; margin: 0.4em 0; }
   td, th { border: 1px solid #444; padding: 3px 5px; vertical-align: top; }
   img { max-width: 100%; height: auto; }

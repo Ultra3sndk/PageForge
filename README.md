@@ -4,11 +4,10 @@ Traitement de texte desktop pour **Windows 11, macOS et Linux**, alternative à
 Microsoft Word (sauf VBA), avec import/export `.docx` fidèle et un **rapport de
 compatibilité** honnête.
 
-> État : **audit n°4 (14 oct. 2026) corrigé** — lint ESLint + typecheck verts,
-> corpus **19** fichiers (égalité OOXML : gras, barré, **barré double**,
-> surlignage, **trames de run**, listes, images d'**en-tête**, SDT), PDF via le
-> **vrai** chemin `printToPDF` (en-têtes/pieds PAGE, notes, signets, paysage,
-> MathML depuis OMML), Hunspell FR/EN/DE. Voir `docs/ROADMAP.md`.
+> État : **audit n°5 (15 oct. 2026) corrigé** — `htmlToPdf` ne se bloque plus ;
+> les tests appellent le **vrai** module `pdf-print.ts` ; corpus **21** fichiers ;
+> signets hiérarchiques UTF-16 ; en-têtes première/paire/par section ; OMML
+> Σ/∫/matrices ; 253 tests + smoke verts. Voir `docs/ROADMAP.md`.
 
 ## Pourquoi ce projet n'est pas « Word à 100 % »
 
@@ -29,7 +28,7 @@ pnpm typecheck
 pnpm lint                  # ESLint TypeScript + contrôles packaging
 ```
 
-Vérification corpus (19 fichiers) — LibreOffice est **activé par défaut** s'il
+Vérification corpus (21 fichiers) — LibreOffice est **activé par défaut** s'il
 est installé ; Word reste opt-in :
 
 ```bash
@@ -54,9 +53,9 @@ Voir `docs/ARCHITECTURE.md`.
 | `@pageforge/model` | Document : blocs, drawings, notes, champs, sections, OMML→MathML |
 | `@pageforge/docx-io` | DOM OOXML WordprocessingML + DrawingML + charts + rapport |
 | `@pageforge/spell` | Hunspell Node (`/node`) ; thésaurus navigateur (`/browser`) |
-| `@pageforge/formats` | txt, md, html, rtf, odt (tableaux imbriqués inclus) |
+| `@pageforge/formats` | txt, md, html, rtf, odt (tableaux inclus) |
 | `@pageforge/editor-ui` | Éditeur React + révisions + panneau Outils |
-| `@pageforge/desktop` | Electron : IPC spell, printToPDF, autosave |
+| `@pageforge/desktop` | Electron : IPC spell, `htmlToPdf`, autosave |
 
 ## Documentation
 
@@ -70,4 +69,4 @@ Voir `docs/ARCHITECTURE.md`.
 
 ## Compatibilité
 
-Voir `docs/COMPATIBILITY.md` et le corpus `fixtures/corpus/` (19 `.docx`).
+Voir `docs/COMPATIBILITY.md` et le corpus `fixtures/corpus/` (21 `.docx`).

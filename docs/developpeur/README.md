@@ -3,16 +3,17 @@
 ## Monorepo
 
 ```
-apps/desktop          Electron (main + renderer + printToPDF + IPC spell)
+apps/desktop          Electron (main + renderer + htmlToPdf + IPC spell)
+  src/main/pdf-print.ts   Vrai export PDF (printToPDF + outlines)
   src/pdf/            pdf-lib Node + inject-outlines (hors renderer)
-  scripts/print-pdf-cli.mjs   Même options printToPDF que l’app (tests)
-packages/model        DocumentModel pur + ommlToMathMl
+  scripts/print-pdf-cli.mjs   Bundle esbuild de pdf-print.ts (tests)
+packages/model        DocumentModel pur + ommlToMathMl (nary, matrices)
 packages/docx-io      DOM OOXML (@xmldom/xmldom) + DrawingML + charts + rapport
 packages/spell        /node = Hunspell ; /browser = thésaurus (safe renderer)
 packages/formats      txt/md/html/rtf/odt (tableaux)
 packages/editor-ui    React : éditeur, ReviewsPanel, ToolsPanel
 tools/*               Harnais Word / LibreOffice / python-docx / égalité corpus
-fixtures/corpus       19 docx de non-régression (audit n°4)
+fixtures/corpus       21 docx de non-régression (audit n°5)
 resources/fonts       Noto Sans (OFL) pour PDF tests pdf-lib
 ```
 
@@ -21,7 +22,7 @@ resources/fonts       Noto Sans (OFL) pour PDF tests pdf-lib
 ```bash
 pnpm install
 pnpm setup:verify
-pnpm test              # Vitest + smoke Electron (inclut LO/printToPDF si dispo)
+pnpm test              # Vitest (253) + smoke Electron (inclut LO/printToPDF si dispo)
 pnpm test:unit         # Vitest seul
 pnpm smoke             # Démarrage PAGEFORGE_READY
 pnpm typecheck
@@ -42,13 +43,14 @@ Word : `PAGEFORGE_VERIFY_WORD=1`.
 4. **Ne jamais** importer `@pageforge/spell` (entrée Node) dans le renderer —
    utiliser `@pageforge/spell/browser` + IPC `spellCheck`.
 5. **Ne jamais** `close every document` dans les tests Word — fermer uniquement
-   les documents ouverts par le test, par nom exact.
+   les documents ouverts par le test, par nom exact, avec `saving no`.
 6. Commits locaux uniquement vers le bare `/Volumes/X/repos/pageforge.git`
-   (hook `post-commit`) — jamais GitHub. Ne pas pousser sauf demande.
-7. Les tests PDF « signets / paysage / en-têtes » doivent passer par
-   `printToPDF` (Electron), pas seulement `pdf-lib-export.ts`.
-8. **Ne pas** passer `pageSize: { width, height }` en microns à Electron 44
-   (crash du compositeur) — utiliser `preferCSSPageSize` + `@page` CSS.
+   (hook `post-commit`) — jamais GitHub.
+7. Les tests PDF doivent importer **`htmlToPdf` de `pdf-print.ts`**, pas une
+   copie des options `printToPDF`.
+8. **Ne pas** passer `pageSize: { width, height }` en microns à Electron 44.
+9. **Ne pas** attendre `did-finish-load` après `await loadURL` (l’événement
+   peut déjà être passé → hang infini).
 
 ## Parseur OOXML
 
@@ -59,17 +61,18 @@ notes, commentaires, champs mixtes, OMML, tabs, vertAlign, smallCaps, sauts.
 
 ## PDF
 
-`document-html.ts` → `buildPrintJob` → IPC `printToPdf` → `pdf-print.ts`
-(`printToPDF` + `injectPdfOutlines`). CLI de test :
-`apps/desktop/scripts/print-pdf-cli.mjs`.
+`document-html.ts` → `buildPrintJob` (sections + HF first/even) → IPC
+`printToPdf` → `pdf-print.ts` (`htmlToPdf` : print par section, weave
+odd/even, first page, `injectPdfOutlines`). CLI de test :
+`apps/desktop/scripts/print-pdf-cli.mjs` (esbuild du même module).
 
 ## Correcteur
 
-Dictionnaires chargés uniquement dans le main (`ensureDictionaries`). Le
-renderer reçoit les résultats via IPC.
+Dictionnaires Hunspell FR/EN/DE (licences libres) chargés uniquement dans le
+main (`ensureDictionaries`). Thésaurus dans `@pageforge/spell/browser`.
 
 ## Corpus d’audit
 
 `tools/differential/test/corpus-equality.test.ts` : égalité des compteurs
-OOXML + textes paragraphes + printToPDF (signets, MediaBox paysage, en-têtes,
-notes) + pages LibreOffice (si soffice présent).
+OOXML + textes paragraphes + **vrai** printToPDF (signets hiérarchiques,
+MediaBox paysage, HF par page, notes sans parasite) + pages LibreOffice.

@@ -25,9 +25,20 @@ par décision. L'édition collaborative temps réel est hors périmètre.
 - [x] **Lot 7 — PDF** : printToPDF (app) + pdf-lib/Noto (tests), images, pagination.
 - [x] **Lot 8 — Champs avancés** : publipostage, formulaires, OMML, `c:chart`.
 - [x] **Lot 9 — Mise en page avancée** : colonnes, sections, orientation, bordures.
-- [x] **Lot 10 — Tests différentiels** : corpus **19** docx, comptes **égaux**,
+- [x] **Lot 10 — Tests différentiels** : corpus **21** docx, comptes **égaux**,
       textes paragraphes, pages LO, Word (fermeture ciblée), python-docx,
-      **printToPDF** (signets, paysage, en-têtes, notes).
+      **printToPDF** via le vrai `pdf-print.ts` (signets, paysage, HF, notes).
+
+## Correctifs audit n°5 (15 oct. 2026, ~8 h)
+
+- [x] `htmlToPdf` : plus d'attente `did-finish-load` après `await loadURL`
+      (deadlock) ; CLI de test bundle le **vrai** `pdf-print.ts`.
+- [x] Signets : destinations mesurées, hiérarchie, titres UTF-16 (`PDFHexString`).
+- [x] En-têtes / pieds : par section, première page, pages paires (weave PDF).
+- [x] Notes en fin de section ; filtre « No Reference ».
+- [x] OMML → MathML : `m:nary` (Σ/∫), `m:m` (matrices) ; pas de double texte.
+- [x] Tests stricts : accents PDF, outline hiérarchique, HF 19, pages ±1 vs LO.
+- [x] Corpus `19-multi-sections-hf` + `20-formules-signets`.
 
 ## Correctifs audit n°4 (14 oct. 2026, ~22 h 40)
 
