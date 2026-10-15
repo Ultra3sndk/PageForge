@@ -670,9 +670,9 @@ function printLayoutProfile(doc: DocumentModel): {
   }
   if (longDoc && noteHeavy) {
     // 11: long report with a handful of footnotes — mild looseness only
-    lineHeight = 1.3;
-    paraAfterEm = 0.52;
-    footnotePadEm = 1.2;
+    lineHeight = 1.34;
+    paraAfterEm = 0.56;
+    footnotePadEm = 1.35;
   }
   if (mathHeavy) {
     // 20: OMML shorter than Word; loosen body so LO page count matches
