@@ -61,3 +61,24 @@ Images, formes, zones de texte (`wp:inline` / `wp:anchor`). Les graphiques
 | `tools/word` | Microsoft Word via AppleScript / LaunchServices |
 | `tools/libreoffice` | `soffice` conversion / pages PDF |
 | `tools/differential` | Corpus, comptes OOXML égaux, PDF PageForge = LO |
+
+## Schéma d'ensemble (Mermaid)
+
+> Section ajoutée le 13 nov 2026 lors de l'audit de documentation.
+
+```mermaid
+flowchart LR
+  subgraph Desktop["@pageforge/desktop (Electron)"]
+    MAIN["main<br/>disque, menus, récupération, impression,<br/>spell Hunspell, export PDF"] <-->|IPC window.pageforge| PRE["preload (sandboxé)"]
+    PRE <--> REN["renderer<br/>React + @pageforge/editor-ui"]
+  end
+  REN --> DOCX["@pageforge/docx-io<br/>readDocument / writeDocument<br/>OOXML, DrawingML, charts, CompatibilityReport"]
+  REN --> FMT["@pageforge/formats<br/>txt, md, html, rtf, odt"]
+  DOCX --> MODEL["@pageforge/model<br/>DocumentModel (source de vérité)"]
+  REN -->|spellCheck| MAIN
+  MAIN --> SPELL["@pageforge/spell/node<br/>dictionnaires FR/EN/DE"]
+  MAIN -->|docx temporaire| LO["LibreOffice headless<br/>soffice writer_pdf_Export<br/>verrou /tmp/pageforge-soffice.lock"]
+  LO --> PDF[".pdf"]
+  MAIN --> UD["userData/recovery"]
+  TOOLS["tools/ : docx-verify (python-docx), libreoffice, word, differential"] -.-> DOCX
+```
