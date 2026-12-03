@@ -55,9 +55,14 @@ describe('TOC, index, captions, cross-refs', () => {
     expect(xref?.type === 'crossRef' && xref.result).toContain('Figure');
   });
 
-  it('exports TOC as OOXML field', () => {
+  it('exports TOC as OOXML field and preserves paragraph bookmarks on round-trip', () => {
     let doc = documentFromPlainText('Title');
     doc = setParagraphStyle(doc, 0, 'Heading1');
+    doc = insertCaption(doc, 1, 'Figure', 'Architecture');
+    const caption = doc.body.find((b) => b.type === 'paragraph' && b.caption?.label === 'Figure');
+    const bookmark = caption?.type === 'paragraph' ? caption.bookmark : undefined;
+    expect(bookmark).toBeDefined();
+
     doc = insertToc(doc, 0);
     const { bytes, report } = writeDocument(doc);
     expect(report.preserved).toContain('toc');
@@ -70,5 +75,14 @@ describe('TOC, index, captions, cross-refs', () => {
           b.runs.some((r) => /^TOC\b/i.test(r.field?.instruction ?? '')),
       );
     expect(hasToc).toBe(true);
+    expect(
+      document.body.some(
+        (b) =>
+          b.type === 'paragraph' &&
+          (b.bookmark === bookmark ||
+            (b.bookmarks ?? []).includes(bookmark ?? '') ||
+            b.runs.some((r) => (r.bookmarkStart ?? []).includes(bookmark ?? ''))),
+      ),
+    ).toBe(true);
   });
 });

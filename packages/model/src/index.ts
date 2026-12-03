@@ -8,6 +8,7 @@ export type {
   DocDefaults,
   DocumentMeta,
   DocumentModel,
+  DocumentStats,
   DrawingGeometry,
   DrawingPosition,
   EquationBlock,
@@ -50,24 +51,36 @@ export type {
 export {
   BUILTIN_STYLES,
   DEFAULT_PAGE_SETUP,
+  DOCUMENT_SCHEMA_VERSION,
   defaultImageGeometry,
   emuToPx,
   pxToEmu,
 } from './types.js';
 
 export {
+  addTableColumn,
+  addTableRow,
+  blockPlainText,
   cloneDocument,
   createEmptyDocument,
   documentFromPlainText,
   documentPlainText,
+  documentStats,
   emptyParagraph,
+  formatParagraphRange,
   formatParagraphRuns,
   insertBlock,
   removeBlock,
+  removeTableColumn,
+  removeTableRow,
   setBody,
   setParagraphAlign,
   setParagraphRuns,
   setParagraphStyle,
+  spliceParagraphText,
+  updateHeaderFooterText,
+  updateParagraphTextPreservingRuns,
+  updateTableCellText,
   upsertMedia,
 } from './document.js';
 
@@ -97,16 +110,9 @@ export {
   insertImage,
   insertShape,
   insertTextBox,
+  resizeDrawing,
   setDrawingWrap,
 } from './drawing.js';
-
-export type { EffectiveParagraphStyle } from './styles.js';
-export {
-  documentStyleCss,
-  effectiveParagraphStyle,
-  isAnnotationDense,
-  resolveStyleChain,
-} from './styles.js';
 
 export {
   addIndexMark,
@@ -115,7 +121,6 @@ export {
   insertCrossRef,
   insertIndex,
   insertToc,
-  isParagraph,
   outlineTree,
   resolveCrossRef,
   resolveOutlineLevel,

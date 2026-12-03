@@ -1,7 +1,8 @@
 /**
- * Linear equation text → OMML (Office Math Markup Language).
- * Supports: superscripts (`a^2`, `mc^2`), subscripts (`x_i`),
- * fractions (`a/b`, `(a+b)/(c+d)`), roots (`sqrt(x)`), and plain runs.
+ * Linear equation text ↔ OMML (Office Math Markup Language) and OMML → MathML.
+ * Supports: superscripts (`a^2`, `mc^2`), subscripts (`x_i`), fractions
+ * (`a/b`, `(a+b)/(c+d)`, `E = a/b`), roots (`sqrt(x)`), n-ary (Σ/∫), matrices,
+ * and nested OMML constructs via a stack-based XML parser (no fragile regexes).
  */
 
 function escapeXml(value: string): string {
@@ -9,6 +10,15 @@ function escapeXml(value: string): string {
     .replaceAll('&', '&amp;')
     .replaceAll('<', '&lt;')
     .replaceAll('>', '&gt;');
+}
+
+function unescapeXml(value: string): string {
+  return value
+    .replaceAll('&lt;', '<')
+    .replaceAll('&gt;', '>')
+    .replaceAll('&quot;', '"')
+    .replaceAll('&apos;', "'")
+    .replaceAll('&amp;', '&');
 }
 
 function runT(text: string): string {
@@ -23,38 +33,43 @@ function wrapMath(inner: string): string {
   );
 }
 
+/** Find closing `)` matching opening `(` at `openIdx`; returns end index and whether closed. */
+function findMatchingParen(s: string, openIdx: number): { innerEnd: number; next: number } {
+  let depth = 1;
+  let j = openIdx + 1;
+  while (j < s.length && depth > 0) {
+    if (s[j] === '(') depth += 1;
+    else if (s[j] === ')') depth -= 1;
+    j += 1;
+  }
+  if (depth === 0) {
+    return { innerEnd: j - 1, next: j };
+  }
+  // Unclosed parenthesis: do not truncate the last character.
+  return { innerEnd: s.length, next: s.length };
+}
+
 /** Parse a single atom: number, identifier, parenthesized group, or sqrt(...). */
 function parseAtom(input: string, from: number): { xml: string; next: number } | undefined {
   const s = input;
   let i = from;
-  while (i < s.length && s[i] === ' ') i++;
+  while (i < s.length && s[i] === ' ') i += 1;
   if (i >= s.length) return undefined;
 
   if (s.startsWith('sqrt(', i)) {
-    let depth = 1;
-    let j = i + 5;
-    while (j < s.length && depth > 0) {
-      if (s[j] === '(') depth++;
-      else if (s[j] === ')') depth--;
-      j++;
-    }
-    const inner = s.slice(i + 5, j - 1);
+    const { innerEnd, next } = findMatchingParen(s, i + 4);
+    const inner = s.slice(i + 5, innerEnd);
     return {
       xml: `<m:rad><m:radPr><m:degHide m:val="1"/></m:radPr><m:deg/><m:e>${parseExpr(inner)}</m:e></m:rad>`,
-      next: j,
+      next,
     };
   }
 
   if (s[i] === '(') {
-    let depth = 1;
-    let j = i + 1;
-    while (j < s.length && depth > 0) {
-      if (s[j] === '(') depth++;
-      else if (s[j] === ')') depth--;
-      j++;
-    }
-    const inner = s.slice(i + 1, j - 1);
-    return { xml: parseExpr(inner), next: j };
+    const { innerEnd, next } = findMatchingParen(s, i);
+    const inner = s.slice(i + 1, innerEnd);
+    const body = parseExpr(inner);
+    return { xml: innerEnd < s.length ? body : `${runT('(')}${body}`, next };
   }
 
   const m = /^[A-Za-zΑ-ωА-яёЁ0-9.]+/.exec(s.slice(i));
@@ -62,7 +77,6 @@ function parseAtom(input: string, from: number): { xml: string; next: number } |
     return { xml: runT(m[0]!), next: i + m[0]!.length };
   }
 
-  // Single operator / symbol as text
   return { xml: runT(s[i]!), next: i + 1 };
 }
 
@@ -93,23 +107,48 @@ function applyScripts(
   return { xml, next: i };
 }
 
-function parseExpr(input: string): string {
-  const s = input.trim();
+/**
+ * Splits `s` on top-level additive/relational operators (`=`, `+`, `-`) so
+ * fractions bind tighter than `=` / `+` / `-` (`E = a/b` → `E = \frac{a}{b}`).
+ */
+function splitTopLevelAdditive(s: string): Array<{ kind: 'term' | 'op'; value: string }> {
+  const tokens: Array<{ kind: 'term' | 'op'; value: string }> = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < s.length; i += 1) {
+    const ch = s[i]!;
+    if (ch === '(') depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
+    else if (depth === 0 && (ch === '=' || ch === '+' || ch === '-')) {
+      const left = s.slice(start, i).trim();
+      if (left.length > 0) tokens.push({ kind: 'term', value: left });
+      // Preserve spacing around binary operators when present in input.
+      const leadSpace = i > 0 && s[i - 1] === ' ' ? ' ' : '';
+      const trailSpace = i + 1 < s.length && s[i + 1] === ' ' ? ' ' : '';
+      tokens.push({ kind: 'op', value: `${leadSpace}${ch}${trailSpace}` });
+      start = i + 1;
+    }
+  }
+  const tail = s.slice(start).trim();
+  if (tail.length > 0) tokens.push({ kind: 'term', value: tail });
+  return tokens;
+}
+
+function parseTerm(term: string): string {
+  const s = term.trim();
   if (s.length === 0) return runT('');
 
-  // Top-level fraction a/b (split on / not inside parens)
+  // Top-level fraction inside a multiplicative term (`a/b`, `(a+b)/(c+d)`).
   let depth = 0;
-  for (let i = 0; i < s.length; i++) {
+  for (let i = 0; i < s.length; i += 1) {
     const ch = s[i]!;
-    if (ch === '(') depth++;
-    else if (ch === ')') depth--;
+    if (ch === '(') depth += 1;
+    else if (ch === ')' && depth > 0) depth -= 1;
     else if (ch === '/' && depth === 0) {
       const num = s.slice(0, i).trim();
       const den = s.slice(i + 1).trim();
       if (num.length > 0 && den.length > 0) {
-        return (
-          `<m:f><m:num>${parseExpr(num)}</m:num><m:den>${parseExpr(den)}</m:den></m:f>`
-        );
+        return `<m:f><m:num>${parseTerm(num)}</m:num><m:den>${parseTerm(den)}</m:den></m:f>`;
       }
     }
   }
@@ -119,18 +158,7 @@ function parseExpr(input: string): string {
   while (i < s.length) {
     if (s[i] === ' ') {
       parts.push(runT(' '));
-      i++;
-      continue;
-    }
-    if ('=+-*/'.includes(s[i]!) && s[i] !== '/') {
-      // Keep * and bare ops as text runs
-      let j = i;
-      while (j < s.length && '=+-*/ '.includes(s[j]!) && s[j] !== '/') j++;
-      // Don't consume / here — handled as fraction above
-      const chunk = s.slice(i, j).replace(/\//g, '');
-      if (chunk.length > 0) parts.push(runT(chunk));
-      i = j;
-      // If we stopped at /, let next iteration handle via atom? Actually / at top handled.
+      i += 1;
       continue;
     }
     const atom = parseAtom(s, i);
@@ -142,7 +170,17 @@ function parseExpr(input: string): string {
   return parts.join('') || runT(s);
 }
 
-/** Convert linear math (e.g. `E = mc^2`, `a/b`, `sqrt(x)`) to OMML. */
+function parseExpr(input: string): string {
+  const s = input.trim();
+  if (s.length === 0) return runT('');
+  const tokens = splitTopLevelAdditive(s);
+  if (tokens.length <= 1) return parseTerm(s);
+  return tokens
+    .map((tok) => (tok.kind === 'op' ? runT(tok.value) : parseTerm(tok.value)))
+    .join('');
+}
+
+/** Convert linear math (e.g. `E = mc^2`, `a/b`, `E = a/b`, `sqrt(x)`) to OMML. */
 export function linearToOmml(linear: string): string {
   try {
     return wrapMath(parseExpr(linear));
@@ -151,123 +189,178 @@ export function linearToOmml(linear: string): string {
   }
 }
 
-function stripNs(tag: string): string {
-  const i = tag.indexOf(':');
-  return i >= 0 ? tag.slice(i + 1) : tag;
+/* ---------- Stack-based OMML XML tree parser (nested-safe, zero DOM dep) ---------- */
+
+interface OmmlNode {
+  local: string;
+  attrs: Record<string, string>;
+  children: OmmlNode[];
+  text: string;
 }
 
-function textOf(xml: string): string {
-  return xml
-    .replace(/<[^>]+>/g, '')
-    .replaceAll('&lt;', '<')
-    .replaceAll('&gt;', '>')
-    .replaceAll('&amp;', '&')
-    .replaceAll('&quot;', '"');
+function stripNs(name: string): string {
+  const i = name.indexOf(':');
+  return i >= 0 ? name.slice(i + 1) : name;
 }
 
-/** Extract direct child element bodies for a local name (non-greedy, nested-aware enough for OMML). */
-function childBodies(xml: string, local: string): string[] {
-  const out: string[] = [];
-  const re = new RegExp(`<(?:[\\w.]+:)?${local}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w.]+:)?${local}>`, 'g');
+function parseAttrs(raw: string): Record<string, string> {
+  const attrs: Record<string, string> = {};
+  const attrRe = /([\w.:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g;
   let m: RegExpExecArray | null;
-  while ((m = re.exec(xml)) !== null) {
-    out.push(m[1] ?? '');
+  while ((m = attrRe.exec(raw)) !== null) {
+    const key = stripNs(m[1] ?? '');
+    const val = unescapeXml(m[2] ?? m[3] ?? '');
+    attrs[key] = val;
   }
+  return attrs;
+}
+
+function parseOmmlTree(xml: string): OmmlNode[] {
+  const roots: OmmlNode[] = [];
+  const stack: OmmlNode[] = [];
+  const tokenRe = /<(\/?)([\w.:-]+)([^>]*)>|([^<]+)/g;
+  let m: RegExpExecArray | null;
+  while ((m = tokenRe.exec(xml)) !== null) {
+    if (m[4] !== undefined) {
+      const top = stack[stack.length - 1];
+      if (top !== undefined) top.text += unescapeXml(m[4]);
+      continue;
+    }
+    const closing = m[1] === '/';
+    const local = stripNs(m[2] ?? '');
+    const attrStr = m[3] ?? '';
+    const selfClosing = attrStr.trimEnd().endsWith('/');
+    if (closing) {
+      for (let i = stack.length - 1; i >= 0; i -= 1) {
+        if (stack[i]?.local === local) {
+          stack.length = i;
+          break;
+        }
+      }
+      continue;
+    }
+    const node: OmmlNode = {
+      local,
+      attrs: parseAttrs(attrStr),
+      children: [],
+      text: '',
+    };
+    const parent = stack[stack.length - 1];
+    if (parent !== undefined) parent.children.push(node);
+    else roots.push(node);
+    if (!selfClosing) stack.push(node);
+  }
+  return roots;
+}
+
+function childOf(node: OmmlNode, local: string): OmmlNode | undefined {
+  return node.children.find((c) => c.local === local);
+}
+
+function childrenOf(node: OmmlNode, local: string): OmmlNode[] {
+  return node.children.filter((c) => c.local === local);
+}
+
+function collectPlainText(node: OmmlNode): string {
+  if (node.local === 't') return node.text;
+  let out = node.text;
+  for (const c of node.children) out += collectPlainText(c);
   return out;
 }
 
-function rootLocalName(xml: string): string | undefined {
-  const m = /^<(?:[\w.]+:)?([\w.]+)\b/.exec(xml.trim());
-  return m?.[1];
+const SKIP_PR_TAGS = new Set([
+  'ctrlPr',
+  'rPr',
+  'fPr',
+  'sSupPr',
+  'sSubPr',
+  'sSubSupPr',
+  'radPr',
+  'naryPr',
+  'mPr',
+  'dPr',
+  'oMathParaPr',
+]);
+
+function renderNodes(nodes: OmmlNode[]): string {
+  return nodes.map(renderNode).join('');
 }
 
-/** True when `xml` is exactly one element (no sibling markup after it). */
-function isSingleElement(xml: string): boolean {
-  const trimmed = xml.trim();
-  const open = /^<(?:[\w.]+:)?([\w.]+)\b[^>]*>/.exec(trimmed);
-  if (open === null) return false;
-  const name = open[1]!;
-  if (/\/>$/.test(open[0]!)) return open[0]!.length === trimmed.length;
-  const closeRe = new RegExp(`<\\/(?:[\\w.]+:)?${name}\\s*>\\s*$`);
-  if (!closeRe.test(trimmed)) return false;
-  // Ensure the matching close is the first top-level close of this name
-  // by checking no second top-level tag follows — covered by $ anchor.
-  const afterOpen = trimmed.slice(open[0]!.length);
-  let depth = 1;
-  const tagRe = /<(\/?)(?:[\w.]+:)?([\w.]+)[^>]*>/g;
-  let m: RegExpExecArray | null;
-  while ((m = tagRe.exec(afterOpen)) !== null) {
-    if (m[1] === '/') depth--;
-    else if (!/\/>$/.test(m[0]!)) depth++;
-    if (depth === 0) {
-      return m.index + m[0]!.length === afterOpen.replace(/\s+$/, '').length;
-    }
-  }
-  return false;
-}
+function renderNode(node: OmmlNode): string {
+  const { local } = node;
+  if (SKIP_PR_TAGS.has(local)) return '';
 
-function ommlFragmentToMathMl(fragment: string): string {
-  const trimmed = fragment.trim();
-  if (trimmed.length === 0) return '';
-  const root = rootLocalName(trimmed);
-  const single = isSingleElement(trimmed);
-
-  // Single-element constructs (root must be the construct itself).
-  if (single && root === 'f') {
-    const nums = childBodies(trimmed, 'num');
-    const dens = childBodies(trimmed, 'den');
-    if (nums[0] !== undefined && dens[0] !== undefined) {
-      return `<mfrac><mrow>${ommlFragmentToMathMl(nums[0])}</mrow><mrow>${ommlFragmentToMathMl(dens[0])}</mrow></mfrac>`;
+  if (local === 'oMath' || local === 'oMathPara' || local === 'e') {
+    return renderNodes(node.children);
+  }
+  if (local === 'f') {
+    const num = childOf(node, 'num');
+    const den = childOf(node, 'den');
+    if (num !== undefined && den !== undefined) {
+      return `<mfrac><mrow>${renderNodes(num.children)}</mrow><mrow>${renderNodes(den.children)}</mrow></mfrac>`;
     }
   }
-  if (single && root === 'sSup') {
-    const bases = childBodies(trimmed, 'e');
-    const sups = childBodies(trimmed, 'sup');
-    if (bases[0] !== undefined && sups[0] !== undefined) {
-      return `<msup><mrow>${ommlFragmentToMathMl(bases[0])}</mrow><mrow>${ommlFragmentToMathMl(sups[0])}</mrow></msup>`;
+  if (local === 'sSup') {
+    const base = childOf(node, 'e');
+    const sup = childOf(node, 'sup');
+    if (base !== undefined && sup !== undefined) {
+      return `<msup><mrow>${renderNodes(base.children)}</mrow><mrow>${renderNodes(sup.children)}</mrow></msup>`;
     }
   }
-  if (single && root === 'sSub') {
-    const bases = childBodies(trimmed, 'e');
-    const subs = childBodies(trimmed, 'sub');
-    if (bases[0] !== undefined && subs[0] !== undefined) {
-      return `<msub><mrow>${ommlFragmentToMathMl(bases[0])}</mrow><mrow>${ommlFragmentToMathMl(subs[0])}</mrow></msub>`;
+  if (local === 'sSub') {
+    const base = childOf(node, 'e');
+    const sub = childOf(node, 'sub');
+    if (base !== undefined && sub !== undefined) {
+      return `<msub><mrow>${renderNodes(base.children)}</mrow><mrow>${renderNodes(sub.children)}</mrow></msub>`;
     }
   }
-  if (single && root === 'rad') {
-    const es = childBodies(trimmed, 'e');
-    if (es[0] !== undefined) {
-      return `<msqrt><mrow>${ommlFragmentToMathMl(es[0])}</mrow></msqrt>`;
-    }
-  }
-  if (single && root === 'nary') {
-    const chrMatch =
-      /<(?:[\w.]+:)?chr\b[^>]*(?:val|m:val)=["']([^"']+)["']/.exec(trimmed) ??
-      /<(?:[\w.]+:)?chr\b[^>]*(?:val|m:val)=["']([^"']+)["']/.exec(
-        childBodies(trimmed, 'naryPr')[0] ?? '',
-      );
-    const op = escapeXml(chrMatch?.[1] ?? '∑');
-    const subs = childBodies(trimmed, 'sub');
-    const sups = childBodies(trimmed, 'sup');
-    const es = childBodies(trimmed, 'e');
-    const under = subs[0] !== undefined ? ommlFragmentToMathMl(subs[0]) : '';
-    const over = sups[0] !== undefined ? ommlFragmentToMathMl(sups[0]) : '';
-    const body = es[0] !== undefined ? ommlFragmentToMathMl(es[0]) : '';
-    if (under.length > 0 || over.length > 0) {
+  if (local === 'sSubSup') {
+    const base = childOf(node, 'e');
+    const sub = childOf(node, 'sub');
+    const sup = childOf(node, 'sup');
+    if (base !== undefined && sub !== undefined && sup !== undefined) {
       return (
-        `<munderover><mo>${op}</mo><mrow>${under}</mrow><mrow>${over}</mrow></munderover>` +
-        `<mrow>${body}</mrow>`
+        `<msubsup><mrow>${renderNodes(base.children)}</mrow>` +
+        `<mrow>${renderNodes(sub.children)}</mrow>` +
+        `<mrow>${renderNodes(sup.children)}</mrow></msubsup>`
       );
+    }
+  }
+  if (local === 'rad') {
+    const base = childOf(node, 'e');
+    const deg = childOf(node, 'deg');
+    const radPr = childOf(node, 'radPr');
+    const degHide = radPr !== undefined ? childOf(radPr, 'degHide')?.attrs.val : undefined;
+    if (base !== undefined) {
+      const degMl = deg !== undefined ? renderNodes(deg.children) : '';
+      if (degHide !== '1' && degMl.length > 0) {
+        return `<mroot><mrow>${renderNodes(base.children)}</mrow><mrow>${degMl}</mrow></mroot>`;
+      }
+      return `<msqrt><mrow>${renderNodes(base.children)}</mrow></msqrt>`;
+    }
+  }
+  if (local === 'nary') {
+    const naryPr = childOf(node, 'naryPr');
+    const chrEl = (naryPr !== undefined ? childOf(naryPr, 'chr') : undefined) ?? childOf(node, 'chr');
+    const op = escapeXml(chrEl?.attrs.val ?? '∑');
+    const sub = childOf(node, 'sub');
+    const sup = childOf(node, 'sup');
+    const base = childOf(node, 'e');
+    const under = sub !== undefined ? renderNodes(sub.children) : '';
+    const over = sup !== undefined ? renderNodes(sup.children) : '';
+    const body = base !== undefined ? renderNodes(base.children) : '';
+    if (under.length > 0 || over.length > 0) {
+      return `<munderover><mo>${op}</mo><mrow>${under}</mrow><mrow>${over}</mrow></munderover><mrow>${body}</mrow>`;
     }
     return `<mo>${op}</mo><mrow>${body}</mrow>`;
   }
-  if (single && root === 'm') {
-    const rows = childBodies(trimmed, 'mr');
+  if (local === 'm') {
+    const rows = childrenOf(node, 'mr');
     if (rows.length > 0) {
       const trs = rows
         .map((row) => {
-          const cells = childBodies(row, 'e')
-            .map((c) => `<mtd><mrow>${ommlFragmentToMathMl(c)}</mrow></mtd>`)
+          const cells = childrenOf(row, 'e')
+            .map((cell) => `<mtd><mrow>${renderNodes(cell.children)}</mrow></mtd>`)
             .join('');
           return `<mtr>${cells}</mtr>`;
         })
@@ -275,12 +368,21 @@ function ommlFragmentToMathMl(fragment: string): string {
       return `<mtable>${trs}</mtable>`;
     }
   }
-  if (single && (root === 'r' || root === 't')) {
-    const texts = childBodies(trimmed, 't');
-    if (texts.length > 0) {
-      return texts
+  if (local === 'd') {
+    const dPr = childOf(node, 'dPr');
+    const beg = escapeXml(dPr !== undefined ? (childOf(dPr, 'begChr')?.attrs.val ?? '(') : '(');
+    const end = escapeXml(dPr !== undefined ? (childOf(dPr, 'endChr')?.attrs.val ?? ')') : ')');
+    const inner = childrenOf(node, 'e')
+      .map((e) => `<mrow>${renderNodes(e.children)}</mrow>`)
+      .join('<mo>,</mo>');
+    return `<mrow><mo>${beg}</mo>${inner}<mo>${end}</mo></mrow>`;
+  }
+  if (local === 'r' || local === 't') {
+    const ts = local === 't' ? [node] : childrenOf(node, 't');
+    if (ts.length > 0) {
+      return ts
         .map((t) => {
-          const v = textOf(t);
+          const v = t.text;
           if (/^[0-9.]+$/.test(v)) return `<mn>${escapeXml(v)}</mn>`;
           if (/^[A-Za-zΑ-ωА-яёЁ]+$/.test(v)) return `<mi>${escapeXml(v)}</mi>`;
           return `<mtext>${escapeXml(v)}</mtext>`;
@@ -289,68 +391,24 @@ function ommlFragmentToMathMl(fragment: string): string {
     }
   }
 
-  // Walk top-level OMML children (oMath body or mixed siblings).
-  const parts: string[] = [];
-  const tagRe = /<(\/?)(?:[\w.]+:)?([\w.]+)([^>]*)>/g;
-  let depth = 0;
-  let start = -1;
-  let name = '';
-  let m: RegExpExecArray | null;
-  const src = trimmed;
-  while ((m = tagRe.exec(src)) !== null) {
-    const closing = m[1] === '/';
-    const local = stripNs(m[2] ?? '');
-    const selfClosing = /\/>$/.test(m[0]!) || (m[3] ?? '').trimEnd().endsWith('/');
-    if (!closing && !selfClosing) {
-      if (depth === 0) {
-        start = m.index + m[0]!.length;
-        name = local;
-      }
-      depth++;
-    } else if (closing) {
-      depth--;
-      if (depth === 0 && start >= 0 && local === name) {
-        const inner = src.slice(start, m.index);
-        if (name === 'oMath' || name === 'oMathPara') {
-          parts.push(ommlFragmentToMathMl(inner));
-        } else if (
-          name === 'f' ||
-          name === 'sSup' ||
-          name === 'sSub' ||
-          name === 'rad' ||
-          name === 'nary' ||
-          name === 'm' ||
-          name === 'r'
-        ) {
-          parts.push(ommlFragmentToMathMl(`<m:${name}>${inner}</m:${name}>`));
-        } else if (
-          name !== 'ctrlPr' &&
-          name !== 'fPr' &&
-          name !== 'sSupPr' &&
-          name !== 'sSubPr' &&
-          name !== 'radPr' &&
-          name !== 'naryPr' &&
-          name !== 'mPr'
-        ) {
-          parts.push(ommlFragmentToMathMl(inner));
-        }
-        start = -1;
-        name = '';
-      }
-    }
-  }
-
-  if (parts.length > 0) return parts.join('');
-  const plain = textOf(trimmed).trim();
+  const nested = renderNodes(node.children);
+  if (nested.length > 0) return nested;
+  const plain = collectPlainText(node).trim();
   return plain.length > 0 ? `<mtext>${escapeXml(plain)}</mtext>` : '';
 }
 
 /**
- * Convert OMML (`m:oMath` / Office Math) XML to MathML for Chromium print/PDF.
- * Covers fractions, super/subscripts, roots, n-ary (Σ/∫), matrices and text runs.
+ * Convert OMML (`m:oMath` / Office Math) XML to MathML.
+ * Covers fractions, super/subscripts, sub-superscripts, roots (incl. nth root),
+ * n-ary (Σ/∫), delimiters, matrices, nested expressions, and text runs.
  */
 export function ommlToMathMl(omml: string, display: 'block' | 'inline' = 'block'): string {
-  const inner = ommlFragmentToMathMl(omml);
-  if (inner.length === 0) return '';
+  const roots = parseOmmlTree(omml);
+  const inner = renderNodes(roots);
+  if (inner.length === 0) {
+    const fallback = unescapeXml(omml.replace(/<[^>]+>/g, '')).trim();
+    if (fallback.length === 0) return '';
+    return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="${display}"><mrow><mtext>${escapeXml(fallback)}</mtext></mrow></math>`;
+  }
   return `<math xmlns="http://www.w3.org/1998/Math/MathML" display="${display}"><mrow>${inner}</mrow></math>`;
 }

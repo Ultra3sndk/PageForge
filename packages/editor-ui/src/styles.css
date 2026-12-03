@@ -89,6 +89,8 @@
 }
 
 .pf-page {
+  position: relative;
+  overflow: hidden;
   width: min(816px, 100%);
   min-height: 1056px;
   margin: 0 auto;
@@ -108,6 +110,92 @@
 .pf-page [data-block] {
   margin: 0 0 0.65em;
   outline: none;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 24px;
+}
+
+.pf-watermark {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  pointer-events: none;
+  user-select: none;
+  font-size: 64pt;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+  z-index: 0;
+}
+
+.pf-spell-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.85rem;
+  background: #fff8eb;
+  border-bottom: 1px solid #e7d4b5;
+  font-size: 0.8rem;
+}
+
+.pf-spell-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  padding: 0.15rem 0.4rem;
+  border: 1px solid var(--pf-line);
+  border-radius: 4px;
+  background: var(--pf-page);
+}
+
+.pf-spell-chip button,
+.pf-spell-bar > button,
+.pf-inline-controls button {
+  font: inherit;
+  font-size: 0.74rem;
+  border: 1px solid var(--pf-line);
+  background: var(--pf-page);
+  color: var(--pf-ink);
+  border-radius: 3px;
+  padding: 0.12rem 0.38rem;
+  cursor: pointer;
+}
+
+.pf-spell-chip button:hover,
+.pf-inline-controls button:hover {
+  border-color: var(--pf-accent);
+  background: var(--pf-accent-soft);
+}
+
+.pf-inline-controls {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 0.25rem;
+  margin-bottom: 0.3rem;
+}
+
+.pf-inline-controls button.active {
+  background: var(--pf-accent);
+  color: white;
+  border-color: var(--pf-accent);
+}
+
+.pf-misspelled {
+  background: transparent;
+  color: inherit;
+  text-decoration: underline wavy var(--pf-danger);
+  text-underline-offset: 2px;
+}
+
+.pf-header-edit,
+.pf-footer-edit {
+  min-height: 1.2em;
+  outline: none;
+}
+
+.pf-header-edit:focus,
+.pf-footer-edit:focus {
+  outline: 1px dashed var(--pf-accent);
 }
 
 .pf-page h1,
@@ -267,4 +355,168 @@
   display: block;
   clear: both;
   margin: 0.75rem 0;
+}
+
+.pf-tools {
+  width: 280px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--pf-line);
+  background: color-mix(in srgb, var(--pf-toolbar) 88%, white);
+  padding: 0.75rem;
+  overflow: auto;
+  font-size: 0.82rem;
+}
+
+.pf-tools h2,
+.pf-tools h3 {
+  margin: 0.5rem 0 0.35rem;
+  font-size: 0.9rem;
+}
+
+.pf-tools button {
+  font: inherit;
+  font-size: 0.75rem;
+  border: 1px solid var(--pf-line);
+  background: var(--pf-page);
+  border-radius: 4px;
+  padding: 0.2rem 0.4rem;
+  cursor: pointer;
+}
+
+.pf-hint {
+  color: var(--pf-muted);
+  font-size: 0.75rem;
+  margin: 0.25rem 0 0.5rem;
+}
+
+.pf-equation {
+  font-family: "Cambria Math", "STIX Two Math", Georgia, serif;
+  padding: 0.4rem 0.6rem;
+  margin: 0.5rem 0;
+  background: #f8f7f3;
+  border-left: 3px solid var(--pf-accent);
+}
+
+.pf-chart,
+.pf-form,
+.pf-index {
+  border: 1px dashed var(--pf-line);
+  border-radius: 4px;
+  padding: 0.45rem 0.65rem;
+  margin: 0.5rem 0;
+  background: #faf9f6;
+}
+
+.pf-section-break {
+  border-top: 2px dotted var(--pf-accent);
+  color: var(--pf-muted);
+  font-size: 0.75rem;
+  text-align: center;
+  margin: 1.25rem 0;
+  padding-top: 0.2rem;
+}
+
+.pf-pagenum {
+  text-align: center;
+}
+
+.pf-note-ref {
+  color: var(--pf-accent);
+  font-size: 0.72em;
+  margin-left: 1px;
+}
+
+.pf-rev-ins {
+  text-decoration: underline;
+  color: var(--pf-accent);
+}
+
+.pf-rev-del {
+  text-decoration: line-through;
+  color: var(--pf-danger);
+}
+
+.pf-dialog-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(26, 31, 36, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+}
+
+.pf-dialog {
+  background: var(--pf-page);
+  border: 1px solid var(--pf-line);
+  border-radius: 8px;
+  padding: 1rem 1.2rem;
+  width: min(380px, 90vw);
+  box-shadow: 0 12px 32px rgba(26, 31, 36, 0.2);
+}
+
+.pf-dialog h3 {
+  margin: 0 0 0.75rem;
+  font-size: 0.95rem;
+}
+
+.pf-dialog input {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 0.4rem 0.55rem;
+  border: 1px solid var(--pf-line);
+  border-radius: 4px;
+  margin-bottom: 0.75rem;
+}
+
+.pf-dialog-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+
+.pf-dialog-actions button {
+  font: inherit;
+  font-size: 0.85rem;
+  border: 1px solid var(--pf-line);
+  background: var(--pf-page);
+  border-radius: 4px;
+  padding: 0.3rem 0.7rem;
+  cursor: pointer;
+}
+
+.pf-dialog-actions button.pf-primary {
+  background: var(--pf-accent);
+  color: white;
+  border-color: var(--pf-accent);
+}
+
+@media print {
+  .pf-toolbar,
+  .pf-status,
+  .pf-spell-bar,
+  .pf-inline-controls,
+  .pf-reviews,
+  .pf-tools,
+  .pf-dialog-backdrop,
+  .pf-pdf-error {
+    display: none !important;
+  }
+
+  .pf-page [data-block] {
+    content-visibility: visible !important;
+  }
+
+  .pf-canvas {
+    padding: 0 !important;
+    overflow: visible !important;
+  }
+
+  .pf-page {
+    box-shadow: none !important;
+    transform: none !important;
+    width: 100% !important;
+    min-height: 0 !important;
+  }
 }

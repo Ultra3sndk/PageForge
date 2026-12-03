@@ -3,15 +3,17 @@
  * Isolated UserInstallation per call so concurrent exports do not collide.
  */
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import {
   closeSync,
   existsSync,
+  linkSync,
   mkdirSync,
   mkdtempSync,
   openSync,
   readFileSync,
   rmSync,
+  statSync,
   unlinkSync,
   writeFileSync,
   writeSync,
@@ -23,12 +25,15 @@ import { pathToFileURL } from 'node:url';
 /** Cross-process lock — Vitest forks otherwise race on soffice. */
 export const SOFFICE_LOCK_PATH = join(tmpdir(), 'pageforge-soffice.lock');
 
+let lockNonce = 0;
+
 function isPidAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;
-  } catch {
-    return false;
+  } catch (err) {
+    // EPERM means the process exists and belongs to another user.
+    return (err as NodeJS.ErrnoException).code === 'EPERM';
   }
 }
 
@@ -45,13 +50,22 @@ export function readSofficeLockPid(lockPath = SOFFICE_LOCK_PATH): number | undef
 }
 
 /**
- * If the lock file exists but its PID is dead (or unreadable), remove it.
+ * If the lock file exists but its PID is dead (or stale unreadable), remove it.
  * Returns true when the lock was removed.
  */
 export function clearOrphanSofficeLock(lockPath = SOFFICE_LOCK_PATH): boolean {
   if (!existsSync(lockPath)) return false;
   const pid = readSofficeLockPid(lockPath);
   if (pid !== undefined && isPidAlive(pid)) return false;
+  if (pid === undefined) {
+    // Guard against a fresh lock file still being initialized on fallback FS.
+    try {
+      const st = statSync(lockPath);
+      if (Date.now() - st.mtimeMs < 2_000 && st.size === 0) return false;
+    } catch {
+      return false;
+    }
+  }
   try {
     unlinkSync(lockPath);
     return true;
@@ -60,49 +74,74 @@ export function clearOrphanSofficeLock(lockPath = SOFFICE_LOCK_PATH): boolean {
   }
 }
 
-function tryAcquireSofficeLock(lockPath = SOFFICE_LOCK_PATH): number | 'busy' {
-  clearOrphanSofficeLock(lockPath);
+/**
+ * Acquires lock atomically: writes PID to a private temp file first, then hard-links
+ * it onto `lockPath` so `lockPath` NEVER exists empty. Falls back to `wx` if links unsupported.
+ */
+function createLockFileAtomic(lockPath: string): boolean {
+  lockNonce += 1;
+  const tmpPath = `${lockPath}.${String(process.pid)}.${String(lockNonce)}.tmp`;
+  writeFileSync(tmpPath, `${String(process.pid)}\n`, 'utf8');
   try {
-    const fd = openSync(lockPath, 'wx');
-    writeSync(fd, `${String(process.pid)}\n`);
-    return fd;
+    linkSync(tmpPath, lockPath);
+    return true;
   } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
-      // Another process may have died between clear and open — retry once.
-      if (clearOrphanSofficeLock(lockPath)) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EEXIST') return false;
+    if (code === 'EPERM' || code === 'EXDEV' || code === 'ENOSYS') {
+      try {
+        const fd = openSync(lockPath, 'wx');
         try {
-          const fd = openSync(lockPath, 'wx');
           writeSync(fd, `${String(process.pid)}\n`);
-          return fd;
-        } catch (err2) {
-          if ((err2 as NodeJS.ErrnoException).code === 'EEXIST') return 'busy';
-          throw err2;
+        } finally {
+          closeSync(fd);
         }
+        return true;
+      } catch (err2) {
+        if ((err2 as NodeJS.ErrnoException).code === 'EEXIST') return false;
+        throw err2;
       }
-      return 'busy';
     }
     throw err;
+  } finally {
+    try {
+      unlinkSync(tmpPath);
+    } catch {
+      // Temp file already cleaned.
+    }
   }
 }
 
-function releaseSofficeLock(fd: number, lockPath = SOFFICE_LOCK_PATH): void {
-  try {
-    closeSync(fd);
-  } catch {
-    /* ignore */
+function tryAcquireSofficeLock(lockPath = SOFFICE_LOCK_PATH): boolean {
+  clearOrphanSofficeLock(lockPath);
+  if (createLockFileAtomic(lockPath)) return true;
+  // Another process may have died between clear and link — retry once.
+  if (clearOrphanSofficeLock(lockPath)) {
+    return createLockFileAtomic(lockPath);
   }
+  return false;
+}
+
+function releaseSofficeLock(lockPath = SOFFICE_LOCK_PATH): void {
+  // Only remove the lock if we still own it.
+  if (readSofficeLockPid(lockPath) !== process.pid) return;
   try {
     unlinkSync(lockPath);
   } catch {
-    /* ignore */
+    // Already removed.
   }
+}
+
+function sleepSync(ms: number): void {
+  const sab = new SharedArrayBuffer(4);
+  const view = new Int32Array(sab);
+  Atomics.wait(view, 0, 0, ms);
 }
 
 async function withSofficeLock<T>(fn: () => Promise<T>): Promise<T> {
   const deadline = Date.now() + 600_000;
   while (true) {
-    const fd = tryAcquireSofficeLock();
-    if (fd === 'busy') {
+    if (!tryAcquireSofficeLock()) {
       if (Date.now() > deadline) {
         throw new LibreOfficeExportError('TIMEOUT', 'Verrou LibreOffice indisponible (timeout).');
       }
@@ -112,30 +151,26 @@ async function withSofficeLock<T>(fn: () => Promise<T>): Promise<T> {
     try {
       return await fn();
     } finally {
-      releaseSofficeLock(fd);
+      releaseSofficeLock();
     }
   }
 }
 
-/** Sync lock for spawnSync harnesses in tests. */
+/** Sync lock for spawnSync harnesses in tests (sleeps via Atomics.wait — 0% CPU). */
 export function withSofficeLockSync<T>(fn: () => T): T {
   const deadline = Date.now() + 600_000;
   while (true) {
-    const fd = tryAcquireSofficeLock();
-    if (fd === 'busy') {
+    if (!tryAcquireSofficeLock()) {
       if (Date.now() > deadline) {
         throw new Error('Verrou LibreOffice indisponible (timeout).');
       }
-      const waitUntil = Date.now() + 150;
-      while (Date.now() < waitUntil) {
-        /* spin — avoid Atomics/SharedArrayBuffer in sync test path */
-      }
+      sleepSync(150);
       continue;
     }
     try {
       return fn();
     } finally {
-      releaseSofficeLock(fd);
+      releaseSofficeLock();
     }
   }
 }
@@ -170,7 +205,7 @@ export class LibreOfficeExportError extends Error {
 }
 
 /**
- * Resolve soffice: PAGEFORGE_SOFFICE (must exist if set), then common install paths.
+ * Resolve soffice: PAGEFORGE_SOFFICE (must exist if set), then common install paths + PATH.
  * An invalid PAGEFORGE_SOFFICE fails immediately — no silent fallback.
  */
 export function findSoffice(): string | undefined {
@@ -187,15 +222,35 @@ export function findSoffice(): string | undefined {
   const candidates = [
     join(homedir(), 'Applications/LibreOffice.app/Contents/MacOS/soffice'),
     '/Applications/LibreOffice.app/Contents/MacOS/soffice',
+    '/opt/homebrew/bin/soffice',
     '/usr/bin/soffice',
     '/usr/local/bin/soffice',
+    '/snap/bin/libreoffice',
     'C:\\Program Files\\LibreOffice\\program\\soffice.exe',
     'C:\\Program Files (x86)\\LibreOffice\\program\\soffice.exe',
   ];
   for (const candidate of candidates) {
     if (existsSync(candidate)) return candidate;
   }
+  // Check PATH as final fallback.
+  const locator = process.platform === 'win32' ? 'where' : 'which';
+  const probe = spawnSync(locator, ['soffice'], { encoding: 'utf8' });
+  if (probe.status === 0) {
+    const firstLine = probe.stdout.split(/\r?\n/).map((l) => l.trim()).find(Boolean);
+    if (firstLine !== undefined && existsSync(firstLine)) return firstLine;
+  }
   return undefined;
+}
+
+function killProcessTree(childPid: number | undefined, fallbackKill: () => void): void {
+  if (process.platform === 'win32' && childPid !== undefined) {
+    spawnSync('taskkill', ['/pid', String(childPid), '/T', '/F'], {
+      stdio: 'ignore',
+      windowsHide: true,
+    });
+    return;
+  }
+  fallbackKill();
 }
 
 function runSoffice(
@@ -214,7 +269,7 @@ function runSoffice(
     const timer = setTimeout(() => {
       if (settled) return;
       settled = true;
-      child.kill('SIGKILL');
+      killProcessTree(child.pid, () => child.kill('SIGKILL'));
       resolve({ status: null, timedOut: true, stderr, stdout });
     }, timeoutMs);
     child.stdout?.on('data', (chunk: Buffer | string) => {
@@ -308,7 +363,7 @@ export async function docxBytesToPdf(
       try {
         rmSync(root, { recursive: true, force: true });
       } catch {
-        /* ignore cleanup races */
+        // Ignore cleanup races on Windows file handles.
       }
     }
   });

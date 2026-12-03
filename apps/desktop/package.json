@@ -10,6 +10,7 @@
     "build": "node scripts/build.mjs",
     "smoke": "node scripts/smoke.mjs",
     "smoke:recovery": "node scripts/recovery-smoke.mjs",
+    "e2e": "node scripts/e2e.mjs",
     "start": "electron .",
     "typecheck": "tsc -p tsconfig.main.json && tsc -p tsconfig.renderer.json && tsc -p tsconfig.test.json",
     "package:win": "node scripts/package.mjs win",
@@ -28,16 +29,16 @@
     "@pageforge/editor-ui": "workspace:*",
     "@pageforge/formats": "workspace:*",
     "@pageforge/model": "workspace:*",
-    "@types/node": "^22.20.0",
-    "@types/react": "^19.3.0",
+    "@types/node": "^22.20.7",
+    "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
-    "@vitejs/plugin-react": "^6.1.2",
-    "electron": "^44.7.0",
-    "electron-builder": "^26.15.3",
+    "@vitejs/plugin-react": "^6.3.0",
+    "electron": "^45.6.0",
+    "electron-builder": "^26.18.0",
     "esbuild": "^0.28.2",
-    "react": "^19.2.4",
-    "react-dom": "^19.2.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
     "typescript": "^6.0.3",
-    "vite": "^8.3.4"
+    "vite": "^8.4.1"
   }
 }

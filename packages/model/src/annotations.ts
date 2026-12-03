@@ -2,36 +2,88 @@
  * Footnotes, endnotes, comments, and tracked changes — model helpers.
  */
 
-import type { Comment, DocumentModel, Note, Revision } from './types.js';
-import { emptyParagraph } from './document.js';
+import { emptyParagraph, spliceParagraphText } from './document.js';
+import type { Block, Comment, DocumentModel, Note, Paragraph, Revision } from './types.js';
 
-/** Adds a footnote and returns its id. */
+/** Allocates a collision-free id (`prefix` + `max(existing numeric suffix) + 1`). */
+function nextUniqueId(prefix: string, existingIds: readonly string[]): string {
+  const used = new Set(existingIds);
+  let maxNum = 0;
+  for (const raw of existingIds) {
+    const digits = raw.replace(/\D/g, '');
+    if (digits.length > 0) {
+      const n = Number.parseInt(digits, 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let candidate = maxNum + 1;
+  while (used.has(`${prefix}${String(candidate)}`)) candidate += 1;
+  return `${prefix}${String(candidate)}`;
+}
+
+/** Adds a footnote, optionally anchoring its reference run on `anchorBlockIndex`. */
 export function addFootnote(
   doc: DocumentModel,
   text: string,
+  anchorBlockIndex?: number,
 ): { document: DocumentModel; id: string } {
-  const id = `fn${String(doc.footnotes.length + 1)}`;
+  const id = nextUniqueId(
+    'fn',
+    doc.footnotes.map((n) => n.id),
+  );
   const note: Note = {
     id,
     blocks: [{ type: 'paragraph', runs: [{ text }] }],
   };
-  return { document: { ...doc, footnotes: [...doc.footnotes, note] }, id };
+  let body = doc.body;
+  if (anchorBlockIndex !== undefined) {
+    const target = doc.body[anchorBlockIndex];
+    if (target?.type === 'paragraph') {
+      const nextBody = [...doc.body];
+      nextBody[anchorBlockIndex] = {
+        ...target,
+        runs: [...target.runs, { text: '', noteRef: { kind: 'footnote', id } }],
+        bodyXml: undefined,
+        rawRels: undefined,
+      };
+      body = nextBody;
+    }
+  }
+  return { document: { ...doc, body, footnotes: [...doc.footnotes, note] }, id };
 }
 
-/** Adds an endnote. */
+/** Adds an endnote, optionally anchoring its reference run on `anchorBlockIndex`. */
 export function addEndnote(
   doc: DocumentModel,
   text: string,
+  anchorBlockIndex?: number,
 ): { document: DocumentModel; id: string } {
-  const id = `en${String(doc.endnotes.length + 1)}`;
+  const id = nextUniqueId(
+    'en',
+    doc.endnotes.map((n) => n.id),
+  );
   const note: Note = {
     id,
     blocks: [{ type: 'paragraph', runs: [{ text }] }],
   };
-  return { document: { ...doc, endnotes: [...doc.endnotes, note] }, id };
+  let body = doc.body;
+  if (anchorBlockIndex !== undefined) {
+    const target = doc.body[anchorBlockIndex];
+    if (target?.type === 'paragraph') {
+      const nextBody = [...doc.body];
+      nextBody[anchorBlockIndex] = {
+        ...target,
+        runs: [...target.runs, { text: '', noteRef: { kind: 'endnote', id } }],
+        bodyXml: undefined,
+        rawRels: undefined,
+      };
+      body = nextBody;
+    }
+  }
+  return { document: { ...doc, body, endnotes: [...doc.endnotes, note] }, id };
 }
 
-/** Adds a comment anchored to a block range. */
+/** Adds a comment anchored to a block range (and attaches commentRef markers when paragraph). */
 export function addComment(
   doc: DocumentModel,
   args: {
@@ -42,7 +94,10 @@ export function addComment(
     parentId?: string;
   },
 ): { document: DocumentModel; id: string } {
-  const id = `c${String(doc.comments.length + 1)}`;
+  const id = nextUniqueId(
+    'c',
+    doc.comments.map((c) => c.id),
+  );
   const comment: Comment = {
     id,
     author: args.author,
@@ -52,7 +107,48 @@ export function addComment(
     endBlock: args.endBlock,
     parentId: args.parentId,
   };
-  return { document: { ...doc, comments: [...doc.comments, comment] }, id };
+
+  let body = doc.body;
+  const startIdx = Math.max(0, Math.min(args.startBlock, doc.body.length - 1));
+  const endIdx = Math.max(startIdx, Math.min(args.endBlock, doc.body.length - 1));
+  const startPara = doc.body[startIdx];
+  const endPara = doc.body[endIdx];
+  if (startPara?.type === 'paragraph' && endPara?.type === 'paragraph') {
+    const nextBody = [...doc.body];
+    if (startIdx === endIdx) {
+      nextBody[startIdx] = {
+        ...startPara,
+        runs: [
+          { text: '', commentRef: { id, edge: 'start' } },
+          ...startPara.runs,
+          { text: '', commentRef: { id, edge: 'end' } },
+          { text: '', commentRef: { id, edge: 'ref' } },
+        ],
+        bodyXml: undefined,
+        rawRels: undefined,
+      };
+    } else {
+      nextBody[startIdx] = {
+        ...startPara,
+        runs: [{ text: '', commentRef: { id, edge: 'start' } }, ...startPara.runs],
+        bodyXml: undefined,
+        rawRels: undefined,
+      };
+      nextBody[endIdx] = {
+        ...endPara,
+        runs: [
+          ...endPara.runs,
+          { text: '', commentRef: { id, edge: 'end' } },
+          { text: '', commentRef: { id, edge: 'ref' } },
+        ],
+        bodyXml: undefined,
+        rawRels: undefined,
+      };
+    }
+    body = nextBody;
+  }
+
+  return { document: { ...doc, body, comments: [...doc.comments, comment] }, id };
 }
 
 /** Marks a comment as done. */
@@ -63,9 +159,41 @@ export function resolveComment(doc: DocumentModel, id: string): DocumentModel {
   };
 }
 
-/** Deletes a comment. */
+/** Deletes a comment, all descendant replies, and their body commentRef anchors. */
 export function deleteComment(doc: DocumentModel, id: string): DocumentModel {
-  return { ...doc, comments: doc.comments.filter((c) => c.id !== id && c.parentId !== id) };
+  const removed = new Set<string>([id]);
+  let growing = true;
+  while (growing) {
+    growing = false;
+    for (const c of doc.comments) {
+      if (c.parentId !== undefined && removed.has(c.parentId) && !removed.has(c.id)) {
+        removed.add(c.id);
+        growing = true;
+      }
+    }
+  }
+
+  const body = doc.body.map((block): Block => {
+    if (block.type !== 'paragraph') return block;
+    if (!block.runs.some((r) => r.commentRef !== undefined && removed.has(r.commentRef.id))) {
+      return block;
+    }
+    const runs = block.runs.filter(
+      (r) => !(r.commentRef !== undefined && removed.has(r.commentRef.id)),
+    );
+    return {
+      ...block,
+      runs: runs.length > 0 ? runs : [{ text: '' }],
+      bodyXml: undefined,
+      rawRels: undefined,
+    };
+  });
+
+  return {
+    ...doc,
+    body,
+    comments: doc.comments.filter((c) => !removed.has(c.id)),
+  };
 }
 
 /** Records an insert/delete/format revision (track changes). */
@@ -78,8 +206,12 @@ export function addRevision(
     text: string;
   },
 ): DocumentModel {
+  const id = nextUniqueId(
+    'r',
+    doc.revisions.map((r) => r.id),
+  );
   const revision: Revision = {
-    id: `r${String(doc.revisions.length + 1)}`,
+    id,
     kind: args.kind,
     author: args.author,
     dateIso: new Date().toISOString(),
@@ -94,31 +226,68 @@ export function addRevision(
   };
 }
 
-/** Accepts a pending revision (applies insert / drops delete text tracking). */
+function findRevisionParagraphIndices(body: readonly Block[], id: string): number[] {
+  const indices: number[] = [];
+  body.forEach((b, idx) => {
+    if (b.type === 'paragraph' && b.runs.some((r) => r.revisionId === id)) {
+      indices.push(idx);
+    }
+  });
+  return indices;
+}
+
+function stripRevisionRuns(paragraph: Paragraph, id: string, removeRuns: boolean): Paragraph {
+  const runs = removeRuns
+    ? paragraph.runs.filter((r) => r.revisionId !== id)
+    : paragraph.runs.map((r) =>
+        r.revisionId === id ? { ...r, revisionId: undefined } : r,
+      );
+  return {
+    ...paragraph,
+    runs: runs.length > 0 ? runs : [{ text: '' }],
+    bodyXml: undefined,
+    rawRels: undefined,
+  };
+}
+
+/** Accepts a pending revision (applies insert / drops deleted runs or text). */
 export function acceptRevision(doc: DocumentModel, id: string): DocumentModel {
   const rev = doc.revisions.find((r) => r.id === id);
-  if (rev === undefined || rev.status === 'accepted') return doc;
+  if (rev === undefined || rev.status === 'accepted' || rev.status === 'rejected') return doc;
   let body = doc.body;
-  if (rev.kind === 'delete') {
+  const taggedIndices = findRevisionParagraphIndices(body, id);
+
+  if (taggedIndices.length > 0) {
+    const next = [...body];
+    for (const idx of taggedIndices) {
+      const block = next[idx];
+      if (block?.type !== 'paragraph') continue;
+      next[idx] = stripRevisionRuns(block, id, rev.kind === 'delete');
+    }
+    body = next;
+  } else if (rev.kind === 'delete') {
     const block = body[rev.blockIndex];
-    if (block?.type === 'paragraph') {
-      const text = block.runs.map((r) => r.text).join('').replace(rev.text, '');
-      const next = [...body];
-      next[rev.blockIndex] = { ...block, runs: [{ ...(block.runs[0] ?? {}), text }] };
-      body = next;
+    if (block?.type === 'paragraph' && rev.text.length > 0) {
+      const full = block.runs.map((r) => r.text).join('');
+      const at = full.indexOf(rev.text);
+      if (at >= 0) {
+        const next = [...body];
+        next[rev.blockIndex] = spliceParagraphText(block, at, at + rev.text.length, '');
+        body = next;
+      }
     }
   } else if (rev.kind === 'insert') {
     const block = body[rev.blockIndex];
-    if (block?.type === 'paragraph' && !block.runs.some((r) => r.text.includes(rev.text))) {
-      const next = [...body];
-      const runs = [...block.runs];
-      const last = runs[runs.length - 1];
-      if (last !== undefined) runs[runs.length - 1] = { ...last, text: last.text + rev.text };
-      else runs.push({ text: rev.text });
-      next[rev.blockIndex] = { ...block, runs };
-      body = next;
+    if (block?.type === 'paragraph' && rev.text.length > 0) {
+      const full = block.runs.map((r) => r.text).join('');
+      if (!full.includes(rev.text)) {
+        const next = [...body];
+        next[rev.blockIndex] = spliceParagraphText(block, full.length, full.length, rev.text);
+        body = next;
+      }
     }
   }
+
   return {
     ...doc,
     body,
@@ -131,28 +300,41 @@ export function acceptRevision(doc: DocumentModel, id: string): DocumentModel {
 /** Rejects a pending revision (undoes insert / restores delete). */
 export function rejectRevision(doc: DocumentModel, id: string): DocumentModel {
   const rev = doc.revisions.find((r) => r.id === id);
-  if (rev === undefined || rev.status === 'rejected') return doc;
+  if (rev === undefined || rev.status === 'rejected' || rev.status === 'accepted') return doc;
   let body = doc.body;
-  if (rev.kind === 'insert') {
+  const taggedIndices = findRevisionParagraphIndices(body, id);
+
+  if (taggedIndices.length > 0) {
+    const next = [...body];
+    for (const idx of taggedIndices) {
+      const block = next[idx];
+      if (block?.type !== 'paragraph') continue;
+      next[idx] = stripRevisionRuns(block, id, rev.kind === 'insert');
+    }
+    body = next;
+  } else if (rev.kind === 'insert') {
     const block = body[rev.blockIndex];
-    if (block?.type === 'paragraph') {
-      const text = block.runs.map((r) => r.text).join('').replace(rev.text, '');
-      const next = [...body];
-      next[rev.blockIndex] = { ...block, runs: [{ ...(block.runs[0] ?? {}), text }] };
-      body = next;
+    if (block?.type === 'paragraph' && rev.text.length > 0) {
+      const full = block.runs.map((r) => r.text).join('');
+      const at = full.indexOf(rev.text);
+      if (at >= 0) {
+        const next = [...body];
+        next[rev.blockIndex] = spliceParagraphText(block, at, at + rev.text.length, '');
+        body = next;
+      }
     }
   } else if (rev.kind === 'delete') {
     const block = body[rev.blockIndex];
-    if (block?.type === 'paragraph') {
-      const next = [...body];
-      const last = block.runs[block.runs.length - 1] ?? { text: '' };
-      next[rev.blockIndex] = {
-        ...block,
-        runs: [...block.runs.slice(0, -1), { ...last, text: last.text + rev.text }],
-      };
-      body = next;
+    if (block?.type === 'paragraph' && rev.text.length > 0) {
+      const full = block.runs.map((r) => r.text).join('');
+      if (!full.includes(rev.text)) {
+        const next = [...body];
+        next[rev.blockIndex] = spliceParagraphText(block, full.length, full.length, rev.text);
+        body = next;
+      }
     }
   }
+
   return {
     ...doc,
     body,
@@ -176,36 +358,33 @@ export function rejectAllRevisions(doc: DocumentModel): DocumentModel {
     .reduce((d, r) => rejectRevision(d, r.id), doc);
 }
 
-/** Ensures headers/footers exist on the first section (default + first + even). */
-export function ensureHeaderFooter(doc: DocumentModel): DocumentModel {
-  const section = doc.sections[0];
+/** Ensures headers/footers exist on the given section (default 0) without dropping other sections. */
+export function ensureHeaderFooter(doc: DocumentModel, sectionIndex = 0): DocumentModel {
+  const section = doc.sections[sectionIndex];
   if (section === undefined) return doc;
-  return {
-    ...doc,
-    sections: [
-      {
-        ...section,
-        header: section.header ?? { blocks: [emptyParagraph()] },
-        footer: section.footer ?? {
-          blocks: [
-            {
-              type: 'paragraph',
-              align: 'center',
-              runs: [{ text: '', field: { instruction: 'PAGE', result: '1' } }],
-            },
-          ],
+  const sections = [...doc.sections];
+  sections[sectionIndex] = {
+    ...section,
+    header: section.header ?? { blocks: [emptyParagraph()] },
+    footer: section.footer ?? {
+      blocks: [
+        {
+          type: 'paragraph',
+          align: 'center',
+          runs: [{ text: '', field: { instruction: 'PAGE', result: '1' } }],
         },
-        headerFirst: section.headerFirst ?? section.header ?? { blocks: [emptyParagraph()] },
-        footerFirst: section.footerFirst ?? {
-          blocks: [{ type: 'paragraph', align: 'center', runs: [{ text: '' }] }],
-        },
-        headerEven: section.headerEven ?? section.header ?? { blocks: [emptyParagraph()] },
-        footerEven: section.footerEven ?? section.footer,
-        titlePage: section.titlePage ?? false,
-        differentOddEven: section.differentOddEven ?? false,
-      },
-    ],
+      ],
+    },
+    headerFirst: section.headerFirst ?? section.header ?? { blocks: [emptyParagraph()] },
+    footerFirst: section.footerFirst ?? {
+      blocks: [{ type: 'paragraph', align: 'center', runs: [{ text: '' }] }],
+    },
+    headerEven: section.headerEven ?? section.header ?? { blocks: [emptyParagraph()] },
+    footerEven: section.footerEven ?? section.footer,
+    titlePage: section.titlePage ?? false,
+    differentOddEven: section.differentOddEven ?? false,
   };
+  return { ...doc, sections };
 }
 
 /** Configures rich header/footer modes on a section. */

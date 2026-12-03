@@ -33,12 +33,61 @@ describe('Track changes and compare', () => {
     expect(documentPlainText(doc)).toBe('Hello world');
   });
 
-  it('compares two documents into pending revisions', () => {
-    const before = documentFromPlainText('A\nB');
-    const after = documentFromPlainText('A\nC');
+  it('handles revisionId runs directly and prevents double-flipping decided revisions', () => {
+    let doc = documentFromPlainText('Hello');
+    doc = addRevision(doc, { kind: 'insert', author: 'Ada', blockIndex: 0, text: ' world' });
+    const insId = doc.revisions[0]!.id;
+    doc = {
+      ...doc,
+      body: [
+        {
+          type: 'paragraph',
+          runs: [{ text: 'Hello' }, { text: ' world', revisionId: insId }],
+        },
+      ],
+    };
+    // Accepting must strip revisionId from the run and not duplicate text.
+    doc = acceptRevision(doc, insId);
+    expect(documentPlainText(doc)).toBe('Hello world');
+    expect(
+      doc.body[0]?.type === 'paragraph' &&
+        doc.body[0].runs.every((r) => r.revisionId === undefined),
+    ).toBe(true);
+    // Rejecting an already-accepted revision must be a no-op.
+    const afterReject = rejectRevision(doc, insId);
+    expect(afterReject.revisions[0]?.status).toBe('accepted');
+    expect(documentPlainText(afterReject)).toBe('Hello world');
+
+    // Delete revision run: accepting removes it; rejecting restores it cleanly.
+    let delDoc = documentFromPlainText('Keep');
+    delDoc = addRevision(delDoc, { kind: 'delete', author: 'Bob', blockIndex: 0, text: ' bad' });
+    const delId = delDoc.revisions[0]!.id;
+    delDoc = {
+      ...delDoc,
+      body: [
+        {
+          type: 'paragraph',
+          runs: [{ text: 'Keep' }, { text: ' bad', revisionId: delId }],
+        },
+      ],
+    };
+    expect(documentPlainText(acceptRevision(delDoc, delId))).toBe('Keep');
+    const rejectedDel = rejectRevision(delDoc, delId);
+    expect(documentPlainText(rejectedDel)).toBe('Keep bad');
+    expect(
+      rejectedDel.body[0]?.type === 'paragraph' &&
+        rejectedDel.body[0].runs.every((r) => r.revisionId === undefined),
+    ).toBe(true);
+  });
+
+  it('compares documents with LCS and handles inserted blocks and tables cleanly', () => {
+    const before = documentFromPlainText('A\nB\nC');
+    const after = documentFromPlainText('Intro\nA\nB\nC');
     const result = compareDocuments(before, after, 'Diff');
     expect(result.summary.equal).toBe(false);
-    expect(result.summary.inserts + result.summary.deletes).toBeGreaterThan(0);
+    // Only 'Intro' was inserted; A, B, C must NOT be marked as changed.
+    expect(result.summary.inserts).toBe(1);
+    expect(result.summary.deletes).toBe(0);
     expect(result.document.trackChanges).toBe(true);
     const accepted = acceptAllRevisions(result.document);
     expect(accepted.revisions.every((r) => r.status === 'accepted')).toBe(true);

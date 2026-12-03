@@ -4,17 +4,19 @@ import {
   addIndexMark,
   addSection,
   documentFromPlainText,
+  evaluateSimpleField,
   insertCaption,
   insertCrossRef,
   insertIndex,
   insertMergeField,
   insertToc,
+  linearToOmml,
   mergeActiveRecord,
+  ommlToMathMl,
   setColumns,
   setMailMerge,
   setParagraphStyle,
   setWatermark,
-  ommlToMathMl,
   updateAllFields,
   updateTableOfContents,
 } from '../src/index.js';
@@ -47,15 +49,58 @@ describe('TOC / index / captions (model)', () => {
 });
 
 describe('Mail merge and sections (model)', () => {
-  it('merges fields and configures section layout', () => {
-    let doc = documentFromPlainText('Hi ');
-    doc = insertMergeField(doc, 0, 'Name');
+  it('merges quoted/switched fields inside tables and evaluates switches/TITLE', () => {
+    let doc = documentFromPlainText('Hi ', 'Rapport annuel');
+    doc = insertMergeField(doc, 0, 'First Name');
+    doc = {
+      ...doc,
+      body: [
+        ...doc.body,
+        {
+          type: 'table',
+          rows: [
+            {
+              cells: [
+                {
+                  blocks: [
+                    {
+                      type: 'paragraph',
+                      runs: [
+                        {
+                          text: '«City»',
+                          field: { instruction: 'MERGEFIELD "City" \\* MERGEFORMAT', result: '' },
+                        },
+                      ],
+                    },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    };
     doc = setMailMerge(doc, {
-      fields: ['Name'],
-      records: [{ Name: 'Ada' }],
+      fields: ['First Name', 'City'],
+      records: [{ 'First Name': 'Ada', City: 'Lyon' }],
       activeRecord: 0,
     });
-    expect(mergeActiveRecord(doc).body[0]?.type === 'paragraph').toBe(true);
+    const merged = mergeActiveRecord(doc);
+    const p0 = merged.body[0];
+    expect(p0?.type === 'paragraph' && p0.runs.some((r) => r.text === 'Ada')).toBe(true);
+    const tbl = merged.body[1];
+    expect(
+      tbl?.type === 'table' &&
+        tbl.rows[0]?.cells[0]?.blocks[0]?.type === 'paragraph' &&
+        tbl.rows[0].cells[0].blocks[0].runs[0]?.text === 'Lyon',
+    ).toBe(true);
+
+    expect(evaluateSimpleField('PAGE \\* MERGEFORMAT', { page: 3, pages: 10 })).toBe('3');
+    expect(evaluateSimpleField('NUMPAGES \\* Arabic', { page: 3, pages: 10 })).toBe('10');
+    expect(evaluateSimpleField('TITLE', { page: 1, pages: 1, title: doc.meta.title })).toBe(
+      'Rapport annuel',
+    );
+
     doc = addSection(doc);
     doc = setColumns(doc, 1, { count: 3, equalWidth: true });
     doc = setWatermark(doc, 0, { kind: 'text', text: 'BROUILLON' });
@@ -64,7 +109,31 @@ describe('Mail merge and sections (model)', () => {
   });
 });
 
-describe('ommlToMathMl', () => {
+describe('linearToOmml & ommlToMathMl', () => {
+  it('preserves operator precedence for E = a/b and handles unclosed parentheses safely', () => {
+    const eq = linearToOmml('E = a/b');
+    expect(eq).toContain('<m:t>E</m:t>');
+    expect(eq).toContain(' = </m:t>');
+    expect(eq).toContain('<m:f><m:num><m:r><m:t>a</m:t></m:r></m:num><m:den><m:r><m:t>b</m:t></m:r></m:den></m:f>');
+    expect(eq.indexOf('<m:t>E</m:t>')).toBeLessThan(eq.indexOf('<m:f>'));
+
+    const unclosed = linearToOmml('f(x + 1');
+    expect(unclosed.replace(/<[^>]+>/g, '')).toBe('f(x + 1');
+  });
+
+  it('converts nested superscripts, mroot, and msubsup accurately', () => {
+    const nested =
+      '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +
+      '<m:sSup><m:e><m:sSup><m:e><m:r><m:t>x</m:t></m:r></m:e><m:sup><m:r><m:t>2</m:t></m:r></m:sup></m:sSup></m:e>' +
+      '<m:sup><m:r><m:t>3</m:t></m:r></m:sup></m:sSup>' +
+      '<m:rad><m:deg><m:r><m:t>3</m:t></m:r></m:deg><m:e><m:r><m:t>y</m:t></m:r></m:e></m:rad>' +
+      '<m:sSubSup><m:e><m:r><m:t>a</m:t></m:r></m:e><m:sub><m:r><m:t>i</m:t></m:r></m:sub><m:sup><m:r><m:t>k</m:t></m:r></m:sup></m:sSubSup>' +
+      '</m:oMath>';
+    const ml = ommlToMathMl(nested);
+    expect(ml.match(/<msup>/g)).toHaveLength(2);
+    expect(ml).toContain('<mroot>');
+    expect(ml).toContain('<msubsup>');
+  });
   it('converts OMML fraction and superscript to MathML', () => {
     const omml =
       '<m:oMath xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math">' +

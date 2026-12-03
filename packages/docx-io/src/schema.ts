@@ -1,10 +1,12 @@
 /**
- * Structural OOXML validation for PageForge outputs.
- * Full ECMA-376 XSD is not shipped; we enforce the CT_SectPr sequence and
- * basic package shape that Word otherwise rejects with a repair dialog.
+ * Structural OOXML validation for PageForge outputs via real DOM parsing.
+ * Enforces ECMA-376 CT_SectPr child order and package invariants that Word
+ * otherwise rejects or freezes on.
  */
 
 import { unzipSync, strFromU8 } from 'fflate';
+
+import { childElements, descendants, first, localName, parseXml } from './xml.js';
 
 /** ECMA-376 CT_SectPr element order (local names). */
 export const SECTPR_CHILD_ORDER: readonly string[] = [
@@ -46,26 +48,12 @@ export interface DocxSchemaValidation {
   sectPrCount: number;
 }
 
-/** Local-name sequence of direct children inside every `<w:sectPr>…</w:sectPr>`. */
+/** Local-name sequence of direct children inside every `<w:sectPr>` via DOM (handles nested sectPrChange). */
 export function extractSectPrChildSequences(documentXml: string): string[][] {
+  const dom = parseXml(documentXml);
   const sequences: string[][] = [];
-  const re = /<w:sectPr\b[^>]*>([\s\S]*?)<\/w:sectPr>/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(documentXml)) !== null) {
-    const inner = m[1] ?? '';
-    const kids: string[] = [];
-    const childRe = /<w:([A-Za-z0-9]+)\b/g;
-    let c: RegExpExecArray | null;
-    while ((c = childRe.exec(inner)) !== null) {
-      const name = c[1]!;
-      // Skip nested descendants that are not direct sectPr children by only
-      // collecting top-level tags: track depth via open/close is heavy; for
-      // sectPr the children we emit are empty or shallow (pgBorders/cols).
-      // Ignore known grandchildren under pgBorders / cols.
-      if (name === 'top' || name === 'left' || name === 'bottom' || name === 'right') continue;
-      if (name === 'col' || name === 'sep') continue;
-      kids.push(name);
-    }
+  for (const sectPr of descendants(dom, 'sectPr')) {
+    const kids = childElements(sectPr).map((el) => localName(el));
     sequences.push(kids);
   }
   return sequences;
@@ -86,7 +74,17 @@ export function isSectPrOrderValid(children: string[]): boolean {
 
 /** Validate all sectPr blocks in a document.xml string. */
 export function validateDocumentSectPr(documentXml: string): DocxSchemaValidation {
-  const sequences = extractSectPrChildSequences(documentXml);
+  let sequences: string[][];
+  try {
+    sequences = extractSectPrChildSequences(documentXml);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    return {
+      ok: false,
+      issues: [{ sectPrIndex: -1, message: `document.xml parse failure: ${msg}`, children: [] }],
+      sectPrCount: 0,
+    };
+  }
   const issues: SectPrValidationIssue[] = [];
   sequences.forEach((children, i) => {
     if (!isSectPrOrderValid(children)) {
@@ -96,80 +94,72 @@ export function validateDocumentSectPr(documentXml: string): DocxSchemaValidatio
         children,
       });
     }
-    // pgSz should appear before pgMar when both present
-    const pgSz = children.indexOf('pgSz');
-    const pgMar = children.indexOf('pgMar');
-    if (pgSz >= 0 && pgMar >= 0 && pgMar < pgSz) {
-      issues.push({
-        sectPrIndex: i,
-        message: `w:sectPr[${String(i)}]: pgMar before pgSz`,
-        children,
-      });
-    }
-    // titlePg / docGrid / cols must not precede pgSz
-    if (pgSz >= 0) {
-      for (const late of ['cols', 'titlePg', 'docGrid'] as const) {
-        const at = children.indexOf(late);
-        if (at >= 0 && at < pgSz) {
-          issues.push({
-            sectPrIndex: i,
-            message: `w:sectPr[${String(i)}]: ${late} before pgSz`,
-            children,
-          });
-        }
-      }
-    }
   });
   return { ok: issues.length === 0, issues, sectPrCount: sequences.length };
 }
 
-/**
- * Package-level checks that prevent Word freezes seen in audit 7:
- * - settings footnotePr/endnotePr without footnotes.xml/endnotes.xml
- * - w:t inside w:del (must be w:delText)
- */
-export function validateDocxPackageParts(bytes: Uint8Array): SectPrValidationIssue[] {
-  const entries = unzipSync(bytes);
+function validateEntriesPackageParts(
+  entries: Record<string, Uint8Array>,
+): SectPrValidationIssue[] {
   const issues: SectPrValidationIssue[] = [];
   const settingsBytes = entries['word/settings.xml'];
   if (settingsBytes !== undefined) {
-    const settings = strFromU8(settingsBytes);
-    if (settings.includes('footnotePr') && entries['word/footnotes.xml'] === undefined) {
+    try {
+      const settingsDom = parseXml(strFromU8(settingsBytes));
+      if (first(settingsDom, 'footnotePr') !== undefined && entries['word/footnotes.xml'] === undefined) {
+        issues.push({
+          sectPrIndex: -1,
+          message: 'settings.xml has footnotePr but word/footnotes.xml is missing (Word may freeze)',
+          children: [],
+        });
+      }
+      if (first(settingsDom, 'endnotePr') !== undefined && entries['word/endnotes.xml'] === undefined) {
+        issues.push({
+          sectPrIndex: -1,
+          message: 'settings.xml has endnotePr but word/endnotes.xml is missing (Word may freeze)',
+          children: [],
+        });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
       issues.push({
         sectPrIndex: -1,
-        message: 'settings.xml has footnotePr but word/footnotes.xml is missing (Word may freeze)',
-        children: [],
-      });
-    }
-    if (settings.includes('endnotePr') && entries['word/endnotes.xml'] === undefined) {
-      issues.push({
-        sectPrIndex: -1,
-        message: 'settings.xml has endnotePr but word/endnotes.xml is missing (Word may freeze)',
+        message: `word/settings.xml parse failure: ${msg}`,
         children: [],
       });
     }
   }
   const docBytes = entries['word/document.xml'];
   if (docBytes !== undefined) {
-    const xml = strFromU8(docBytes);
-    const delRe = /<w:del\b[^>]*>([\s\S]*?)<\/w:del>/g;
-    let m: RegExpExecArray | null;
-    while ((m = delRe.exec(xml)) !== null) {
-      const inner = m[1] ?? '';
-      if (/<w:t[\s>]/.test(inner)) {
-        issues.push({
-          sectPrIndex: -1,
-          message: 'w:del contains w:t (must use w:delText) — Word may freeze',
-          children: [],
-        });
-        break;
+    try {
+      const docDom = parseXml(strFromU8(docBytes));
+      for (const delEl of descendants(docDom, 'del')) {
+        if (first(delEl, 't') !== undefined) {
+          issues.push({
+            sectPrIndex: -1,
+            message: 'w:del contains w:t (must use w:delText) — Word may freeze',
+            children: [],
+          });
+          break;
+        }
       }
+    } catch {
+      // Reported by validateDocumentSectPr.
     }
   }
   return issues;
 }
 
-/** Unzip a docx and validate document.xml sectPr order (+ required parts). */
+/**
+ * Package-level checks that prevent Word freezes:
+ * - settings footnotePr/endnotePr without footnotes.xml/endnotes.xml
+ * - w:t inside w:del (must be w:delText)
+ */
+export function validateDocxPackageParts(bytes: Uint8Array): SectPrValidationIssue[] {
+  return validateEntriesPackageParts(unzipSync(bytes));
+}
+
+/** Unzip a docx once and validate document.xml sectPr order (+ required parts). */
 export function validateDocxSchema(bytes: Uint8Array): DocxSchemaValidation {
   const entries = unzipSync(bytes);
   const issues: SectPrValidationIssue[] = [];
@@ -183,21 +173,21 @@ export function validateDocxSchema(bytes: Uint8Array): DocxSchemaValidation {
   }
   const xml = strFromU8(docBytes);
   const result = validateDocumentSectPr(xml);
-  if (!entries['[Content_Types].xml']) {
+  if (entries['[Content_Types].xml'] === undefined) {
     issues.push({
       sectPrIndex: -1,
       message: 'missing [Content_Types].xml',
       children: [],
     });
   }
-  if (!entries['_rels/.rels']) {
+  if (entries['_rels/.rels'] === undefined) {
     issues.push({
       sectPrIndex: -1,
       message: 'missing _rels/.rels',
       children: [],
     });
   }
-  issues.push(...validateDocxPackageParts(bytes));
+  issues.push(...validateEntriesPackageParts(entries));
   return {
     ok: result.ok && issues.length === 0,
     issues: [...result.issues, ...issues],

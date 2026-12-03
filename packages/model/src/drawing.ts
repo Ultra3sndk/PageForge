@@ -2,7 +2,7 @@
  * Images, shapes, text boxes and wrap helpers.
  */
 
-import { upsertMedia } from './document.js';
+import { insertBlock, upsertMedia } from './document.js';
 import {
   defaultImageGeometry,
   pxToEmu,
@@ -13,11 +13,36 @@ import {
   type TextBoxBlock,
   type WrapMode,
 } from './types.js';
-import { insertBlock } from './document.js';
 
 /** Tiny 1×1 PNG (transparent) as base64 for tests and placeholders. */
 export const TINY_PNG_BASE64 =
   'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==';
+
+function extensionFromContentType(contentType: string): string {
+  const ct = contentType.toLowerCase();
+  if (ct.includes('jpeg') || ct.includes('jpg')) return 'jpeg';
+  if (ct.includes('gif')) return 'gif';
+  if (ct.includes('webp')) return 'webp';
+  if (ct.includes('bmp')) return 'bmp';
+  if (ct.includes('svg')) return 'svg';
+  if (ct.includes('tiff') || ct.includes('tif')) return 'tiff';
+  return 'png';
+}
+
+function nextMediaId(doc: DocumentModel): string {
+  const used = new Set(doc.media.map((m) => m.id));
+  let maxNum = 0;
+  for (const m of doc.media) {
+    const digits = m.id.replace(/\D/g, '');
+    if (digits.length > 0) {
+      const n = Number.parseInt(digits, 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let candidate = maxNum + 1;
+  while (used.has(`img${String(candidate)}`)) candidate += 1;
+  return `img${String(candidate)}`;
+}
 
 /** Inserts an image block with media payload and optional wrap. */
 export function insertImage(
@@ -33,9 +58,10 @@ export function insertImage(
     wrap?: WrapMode;
   },
 ): DocumentModel {
-  const mediaId = args.mediaId ?? `img${String(doc.media.length + 1)}`;
+  const mediaId = args.mediaId ?? nextMediaId(doc);
   const widthPx = args.widthPx ?? 320;
   const heightPx = args.heightPx ?? 240;
+  const contentType = args.contentType ?? 'image/png';
   const geometry: DrawingGeometry = {
     ...defaultImageGeometry(widthPx, heightPx),
     wrap: args.wrap ?? 'inline',
@@ -44,9 +70,9 @@ export function insertImage(
   };
   const next = upsertMedia(doc, {
     id: mediaId,
-    contentType: args.contentType ?? 'image/png',
+    contentType,
     dataBase64: args.dataBase64 ?? TINY_PNG_BASE64,
-    extension: 'png',
+    extension: extensionFromContentType(contentType),
   });
   const block: ImageBlock = {
     type: 'image',
@@ -138,6 +164,42 @@ export function setDrawingWrap(
     };
   } else if (block.type === 'shape' || block.type === 'textBox') {
     next[index] = { ...block, geometry: { ...block.geometry, wrap } };
+  } else {
+    return doc;
+  }
+  return { ...doc, body: next };
+}
+
+/** Resizes an image, shape, or text box block (dimensions clamped to 16..1200 px). */
+export function resizeDrawing(
+  doc: DocumentModel,
+  index: number,
+  widthPx: number,
+  heightPx: number,
+): DocumentModel {
+  const block = doc.body[index];
+  if (block === undefined) return doc;
+  const w = Math.max(16, Math.min(1200, Math.round(widthPx)));
+  const h = Math.max(16, Math.min(1200, Math.round(heightPx)));
+  const widthEmu = pxToEmu(w);
+  const heightEmu = pxToEmu(h);
+  const next = [...doc.body];
+  if (block.type === 'image') {
+    next[index] = {
+      ...block,
+      widthPx: w,
+      heightPx: h,
+      geometry: {
+        ...(block.geometry ?? defaultImageGeometry(w, h)),
+        widthEmu,
+        heightEmu,
+      },
+    };
+  } else if (block.type === 'shape' || block.type === 'textBox') {
+    next[index] = {
+      ...block,
+      geometry: { ...block.geometry, widthEmu, heightEmu },
+    };
   } else {
     return doc;
   }

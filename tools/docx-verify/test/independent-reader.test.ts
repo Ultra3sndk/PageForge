@@ -12,15 +12,17 @@ const root = fileURLToPath(new URL('../../..', import.meta.url));
 const cache = path.join(root, '.cache', 'docx-verify');
 const script = path.join(root, 'tools/docx-verify/python/verify_roundtrip.py');
 
-function pythonBin(): string {
+function pythonBin(): string | undefined {
   const venv = path.join(root, '.cache/venv/bin/python');
-  const probe = spawnSync(venv, ['-c', 'import docx'], { encoding: 'utf8' });
-  if (probe.status === 0) return venv;
-  return 'python3';
+  if (spawnSync(venv, ['-c', 'import docx'], { encoding: 'utf8' }).status === 0) return venv;
+  if (spawnSync('python3', ['-c', 'import docx'], { encoding: 'utf8' }).status === 0) return 'python3';
+  return undefined;
 }
 
+const pyBin = pythonBin();
+
 describe('independent python-docx reader', () => {
-  it('reads paragraphs written by PageForge', () => {
+  it.skipIf(pyBin === undefined)('reads paragraphs written by PageForge', () => {
     mkdirSync(cache, { recursive: true });
     let doc = documentFromPlainText('Bonjour PageForge');
     doc = setParagraphStyle(doc, 0, 'Heading1');
@@ -29,12 +31,7 @@ describe('independent python-docx reader', () => {
     const filePath = path.join(cache, 'independent.docx');
     writeFileSync(filePath, bytes);
 
-    const result = spawnSync(pythonBin(), [script, filePath], { encoding: 'utf8' });
-    if (result.status === 2 && result.stdout.includes('python-docx not installed')) {
-      // Soft-skip when the venv is not set up yet.
-      expect(true).toBe(true);
-      return;
-    }
+    const result = spawnSync(pyBin!, [script, filePath], { encoding: 'utf8' });
     expect(result.status).toBe(0);
     const payload = JSON.parse(result.stdout) as { ok: boolean; paragraphs: string[] };
     expect(payload.ok).toBe(true);

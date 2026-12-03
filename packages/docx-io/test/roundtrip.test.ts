@@ -4,12 +4,21 @@ import {
   documentFromPlainText,
   documentPlainText,
   formatParagraphRuns,
+  insertImage,
   setParagraphAlign,
   setParagraphStyle,
+  TINY_PNG_BASE64,
   type DocumentModel,
 } from '@pageforge/model';
 
-import { isLossless, readDocument, writeDocument } from '../src/index.js';
+import {
+  EncryptedDocumentError,
+  isLossless,
+  isOleCompoundFile,
+  readDocument,
+  writeDocument,
+} from '../src/index.js';
+import { unzip, zip } from '../src/zip.js';
 
 describe('docx round-trip', () => {
   it('preserves plain paragraphs', () => {
@@ -39,12 +48,49 @@ describe('docx round-trip', () => {
     expect(block.runs[0]?.underline).toBe(true);
   });
 
-  it('marks macros as dropped; missing media degrades images', () => {
-    const source = documentFromPlainText('x');
-    source.body.push({ type: 'image', mediaId: 'm1', alt: 'pic' });
-    const { report } = writeDocument(source);
-    expect(report.dropped).toContain('macros');
+  it('is lossless for plain macro-free documents and reports missing media as degraded', () => {
+    const plain = documentFromPlainText('x');
+    const plainOut = writeDocument(plain);
+    expect(plainOut.report.dropped).not.toContain('macros');
+    expect(isLossless(plainOut.report)).toBe(true);
+
+    const broken = documentFromPlainText('x');
+    broken.body.push({ type: 'image', mediaId: 'missing-media', alt: 'pic' });
+    const withValidToo = insertImage(broken, {
+      at: 2,
+      dataBase64: TINY_PNG_BASE64,
+      alt: 'ok',
+    });
+    const { report } = writeDocument(withValidToo);
+    // Monotonicity: a later preserved image must NOT erase the earlier degraded image.
     expect(report.degraded).toContain('images');
+    expect(report.preserved).not.toContain('images');
     expect(isLossless(report)).toBe(false);
+  });
+
+  it('marks macros as dropped only when the package actually contains VBA macros', () => {
+    const { bytes } = writeDocument(documentFromPlainText('Macro host'));
+    const entries = unzip(bytes);
+    entries['word/vbaProject.bin'] = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0]);
+    const macroDocx = zip(entries);
+
+    const { report } = readDocument(macroDocx);
+    expect(report.dropped).toContain('macros');
+    expect(isLossless(report)).toBe(false);
+  });
+
+  it('rejects malformed word/document.xml instead of silently returning an empty document', () => {
+    const { bytes } = writeDocument(documentFromPlainText('Valid'));
+    const entries = unzip(bytes);
+    entries['word/document.xml'] = new TextEncoder().encode('<w:document><w:body><w:p></w:document>');
+    const corrupt = zip(entries);
+
+    expect(() => readDocument(corrupt)).toThrow();
+  });
+
+  it('detects password-protected / encrypted OLE .docx files with EncryptedDocumentError', () => {
+    const oleMagic = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00, 0x00]);
+    expect(isOleCompoundFile(oleMagic)).toBe(true);
+    expect(() => readDocument(oleMagic)).toThrow(EncryptedDocumentError);
   });
 });

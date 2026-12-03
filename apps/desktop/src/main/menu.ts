@@ -56,8 +56,8 @@ export function installApplicationMenu(getWindow: () => BrowserWindow | null): v
     {
       label: 'Édition',
       submenu: [
-        { role: 'undo' },
-        { role: 'redo' },
+        { label: 'Annuler', accelerator: 'CmdOrCtrl+Z', click: () => send({ command: 'undo' }) },
+        { label: 'Rétablir', accelerator: 'CmdOrCtrl+Shift+Z', click: () => send({ command: 'redo' }) },
         { type: 'separator' },
         { role: 'cut' },
         { role: 'copy' },

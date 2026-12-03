@@ -7,7 +7,6 @@
 
 export const IPC = {
   ready: 'pageforge:ready',
-  openFile: 'pageforge:open-file',
   saveFile: 'pageforge:save-file',
   saveText: 'pageforge:save-text',
   pickOpen: 'pageforge:pick-open',
@@ -18,8 +17,8 @@ export const IPC = {
   print: 'pageforge:print',
   exportPdf: 'pageforge:export-pdf',
   spellCheck: 'pageforge:spell-check',
+  addUserWord: 'pageforge:add-user-word',
   menuCommand: 'pageforge:menu-command',
-  smokeResult: 'pageforge:smoke-result',
 } as const;
 
 export type SpellLocale = 'fr' | 'en' | 'de';
@@ -27,6 +26,16 @@ export type SpellLocale = 'fr' | 'en' | 'de';
 export interface SpellCheckRequest {
   text: string;
   locale: SpellLocale;
+}
+
+export interface AddUserWordRequest {
+  word: string;
+  locale: SpellLocale;
+}
+
+export interface AddUserWordResult {
+  ok: true;
+  word: string;
 }
 
 export interface SpellCheckResponse {
@@ -67,6 +76,8 @@ export interface OpenedFile {
 export interface SaveFileRequest {
   path: string;
   bytes: Uint8Array;
+  /** When false (e.g. PDF export), leaves the autosave recovery journal intact. */
+  clearRecovery?: boolean;
 }
 
 export interface SaveFileResult {
@@ -87,6 +98,7 @@ export interface AutosaveRequest {
 
 export interface RecoveredDocument {
   entry: {
+    schemaVersion?: number;
     file: string;
     documentPath?: string;
     name: string;
@@ -102,11 +114,9 @@ export type MenuCommand =
   | { command: 'save-as' }
   | { command: 'export-pdf' }
   | { command: 'print' }
+  | { command: 'undo' }
+  | { command: 'redo' }
   | { command: 'zoom-in' }
   | { command: 'zoom-out' }
   | { command: 'zoom-reset' }
   | { command: 'page-setup' };
-
-export type CommandMessage =
-  | { command: 'check-roundtrip'; path: string }
-  | { command: 'check-autosave'; intervalMs: number };

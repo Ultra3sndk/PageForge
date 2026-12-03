@@ -2,7 +2,7 @@
  * Atomic file writes for the main process.
  */
 
-import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import path from 'node:path';
 
 let temporaryCounter = 0;
@@ -18,17 +18,24 @@ export async function writeFileAtomic(target: string, bytes: Uint8Array): Promis
   );
 
   const handle = await open(temporary, 'w');
+  let writeFailed = false;
   try {
     await handle.writeFile(bytes);
     await handle.sync();
+  } catch (error) {
+    writeFailed = true;
+    throw error;
   } finally {
     await handle.close();
+    if (writeFailed) {
+      await rm(temporary, { force: true }).catch(() => {});
+    }
   }
 
   try {
     await rename(temporary, target);
   } catch (error) {
-    await rm(temporary, { force: true });
+    await rm(temporary, { force: true }).catch(() => {});
     throw error;
   }
 }
@@ -41,13 +48,3 @@ export async function readFileBytes(target: string): Promise<Uint8Array> {
 export async function writeTextFile(target: string, text: string): Promise<void> {
   await writeFileAtomic(target, new TextEncoder().encode(text));
 }
-
-export async function readTextFile(target: string): Promise<string> {
-  return readFile(target, 'utf8');
-}
-
-export async function ensureDir(target: string): Promise<void> {
-  await mkdir(target, { recursive: true });
-}
-
-export { writeFile };

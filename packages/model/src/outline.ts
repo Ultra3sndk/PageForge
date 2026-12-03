@@ -44,27 +44,38 @@ export function collectHeadings(
     const level = resolveOutlineLevel(doc, block.styleId);
     if (level < 1 || level > maxLevel) return;
     const text = block.runs.map((r) => r.text).join('');
-    const bookmark = block.bookmark ?? `_Toc${String(blockIndex + 1)}`;
+    const existingBm =
+      block.bookmark ??
+      block.bookmarks?.[0] ??
+      block.runs.find((r) => (r.bookmarkStart?.length ?? 0) > 0)?.bookmarkStart?.[0];
+    const bookmark = existingBm ?? `_Toc${String(blockIndex + 1)}`;
     out.push({ text, level, blockIndex, bookmark });
   });
   return out;
 }
 
-/** Rebuilds every TOC block from current headings and bookmarks headings. */
+/** Rebuilds every TOC block from current headings and bookmarks headings up to TOC maxLevel. */
 export function updateTableOfContents(doc: DocumentModel): DocumentModel {
   const maxLevels = doc.body
     .filter((b): b is TocBlock => b.type === 'toc')
     .map((t) => t.maxLevel ?? 3);
-  const globalMax = maxLevels.length > 0 ? Math.max(...maxLevels) : 3;
+  const maxBookmarkedLevel = maxLevels.length > 0 ? Math.max(...maxLevels) : 3;
 
   const body: Block[] = doc.body.map((block, index) => {
-    if (block.type === 'paragraph') {
-      if (resolveOutlineLevel(doc, block.styleId) >= 1 && block.bookmark === undefined) {
-        return { ...block, bookmark: `_Toc${String(index + 1)}` };
-      }
-      return block;
-    }
-    return block;
+    if (block.type !== 'paragraph') return block;
+    const level = resolveOutlineLevel(doc, block.styleId);
+    if (level < 1 || level > maxBookmarkedLevel) return block;
+    const existingBm =
+      block.bookmark ??
+      block.bookmarks?.[0] ??
+      block.runs.find((r) => (r.bookmarkStart?.length ?? 0) > 0)?.bookmarkStart?.[0];
+    if (existingBm !== undefined) return block;
+    const bm = `_Toc${String(index + 1)}`;
+    return {
+      ...block,
+      bookmark: bm,
+      bookmarks: [...(block.bookmarks ?? []), bm],
+    };
   });
 
   const provisional = { ...doc, body };
@@ -72,10 +83,9 @@ export function updateTableOfContents(doc: DocumentModel): DocumentModel {
     if (block.type !== 'toc') return block;
     const maxLevel = block.maxLevel ?? 3;
     const headings = collectHeadings(provisional, maxLevel);
-    const entries = headings.map((h, i) => ({
+    const entries = headings.map((h) => ({
       text: h.text,
       level: h.level,
-      page: i + 1,
       bookmark: h.bookmark,
     }));
     const next: TocBlock = {
@@ -83,14 +93,13 @@ export function updateTableOfContents(doc: DocumentModel): DocumentModel {
       entries,
       field: {
         instruction: `TOC \\o "1-${String(maxLevel)}" \\h \\z \\u`,
-        result: entries.map((e) => `${e.text}\t${String(e.page ?? '')}`).join('\n'),
+        result: entries.map((e) => e.text).join('\n'),
         dirty: false,
       },
     };
     return next;
   });
 
-  void globalMax;
   return { ...doc, body: nextBody };
 }
 
@@ -104,35 +113,44 @@ export function insertToc(doc: DocumentModel, at: number, maxLevel = 3): Documen
   return updateTableOfContents(withToc);
 }
 
-/** Adds an XE index mark. */
+/** Adds an XE index mark with a unique id. */
 export function addIndexMark(
   doc: DocumentModel,
   args: { term: string; subTerm?: string; blockIndex: number },
 ): DocumentModel {
+  const existing = doc.indexMarks ?? [];
+  let maxNum = 0;
+  for (const m of existing) {
+    const n = Number.parseInt(m.id.replace(/\D/g, ''), 10);
+    if (Number.isFinite(n) && n > maxNum) maxNum = n;
+  }
   const mark: IndexMark = {
-    id: `xe${String((doc.indexMarks?.length ?? 0) + 1)}`,
+    id: `xe${String(maxNum + 1)}`,
     term: args.term,
     subTerm: args.subTerm,
     blockIndex: args.blockIndex,
   };
-  return { ...doc, indexMarks: [...(doc.indexMarks ?? []), mark] };
+  return { ...doc, indexMarks: [...existing, mark] };
 }
 
-/** Rebuilds INDEX blocks from marks. */
+/** Rebuilds INDEX blocks from marks (preserving distinct term + subTerm entries). */
 export function updateIndex(doc: DocumentModel): DocumentModel {
   const marks = doc.indexMarks ?? [];
-  const byTerm = new Map<string, IndexMark[]>();
+  const byKey = new Map<string, IndexMark>();
   for (const mark of marks) {
-    const list = byTerm.get(mark.term) ?? [];
-    list.push(mark);
-    byTerm.set(mark.term, list);
+    const key = `${mark.term}\0${mark.subTerm ?? ''}`;
+    if (!byKey.has(key)) byKey.set(key, mark);
   }
-  const entries = [...byTerm.entries()]
-    .sort(([a], [b]) => a.localeCompare(b, 'fr'))
-    .map(([term, list]) => ({
-      term,
-      subTerm: list[0]?.subTerm,
-      page: (list[0]?.blockIndex ?? 0) + 1,
+  const entries = [...byKey.values()]
+    .sort((a, b) => {
+      const cmp = a.term.localeCompare(b.term, 'fr');
+      if (cmp !== 0) return cmp;
+      return (a.subTerm ?? '').localeCompare(b.subTerm ?? '', 'fr');
+    })
+    .map((mark) => ({
+      term: mark.term,
+      subTerm: mark.subTerm,
+      page: mark.blockIndex + 1,
     }));
   const body = doc.body.map((block) => {
     if (block.type !== 'index') return block;
@@ -141,7 +159,9 @@ export function updateIndex(doc: DocumentModel): DocumentModel {
       entries,
       field: {
         instruction: 'INDEX \\c "2" \\z "1036"',
-        result: entries.map((e) => `${e.term}\t${String(e.page ?? '')}`).join('\n'),
+        result: entries
+          .map((e) => (e.subTerm !== undefined ? `${e.term}: ${e.subTerm}` : e.term))
+          .join('\n'),
         dirty: false,
       },
     };
@@ -157,36 +177,66 @@ export function insertIndex(doc: DocumentModel, at: number): DocumentModel {
   );
 }
 
-/** Adds a caption paragraph after a block (Figure / Table). */
+/** Adds a caption paragraph after a block (Figure / Table) with a collision-free bookmark. */
 export function insertCaption(
   doc: DocumentModel,
   afterIndex: number,
   label: string,
   text: string,
 ): DocumentModel {
-  const number =
-    doc.body.filter(
-      (b): b is Paragraph => b.type === 'paragraph' && b.caption?.label === label,
-    ).length + 1;
+  const existingCaptions = doc.body.filter(
+    (b): b is Paragraph => b.type === 'paragraph' && b.caption?.label === label,
+  );
+  const number = existingCaptions.length + 1;
+  const usedBookmarks = new Set<string>();
+  for (const b of doc.body) {
+    if (b.type !== 'paragraph') continue;
+    if (b.bookmark !== undefined) usedBookmarks.add(b.bookmark);
+    for (const bm of b.bookmarks ?? []) usedBookmarks.add(bm);
+    for (const r of b.runs) {
+      for (const bm of r.bookmarkStart ?? []) usedBookmarks.add(bm);
+    }
+  }
+  let bmSuffix = number;
+  while (usedBookmarks.has(`_Ref${label}${String(bmSuffix)}`)) bmSuffix += 1;
+  const bookmark = `_Ref${label}${String(bmSuffix)}`;
+
   const caption: Paragraph = {
     type: 'paragraph',
     styleId: 'Caption',
     caption: { label, number },
-    bookmark: `_Ref${label}${String(number)}`,
+    bookmark,
+    bookmarks: [bookmark],
     runs: [{ text: `${label} ${String(number)}. ${text}` }],
   };
   return insertBlock(doc, afterIndex + 1, caption);
 }
 
-/** Resolves a cross-reference display string. */
-export function resolveCrossRef(doc: DocumentModel, ref: CrossRefBlock): string {
+function paragraphHasBookmark(p: Paragraph, target: string): boolean {
+  if (p.bookmark === target) return true;
+  if (p.bookmarks?.includes(target) === true) return true;
+  return p.runs.some((r) => r.bookmarkStart?.includes(target) === true);
+}
+
+/** Resolves a cross-reference display string (checks paragraph and run bookmarks). */
+export function resolveCrossRef(
+  doc: DocumentModel,
+  ref: CrossRefBlock,
+  refBlockIndex?: number,
+): string {
   if (ref.kind === 'bookmark' || ref.kind === 'heading' || ref.kind === 'caption') {
-    const para = doc.body.find(
-      (b): b is Paragraph => b.type === 'paragraph' && b.bookmark === ref.target,
+    const paraIndex = doc.body.findIndex(
+      (b): b is Paragraph => b.type === 'paragraph' && paragraphHasBookmark(b, ref.target),
     );
-    if (para === undefined) return ref.result ?? 'Erreur ! Référence introuvable.';
+    const para = paraIndex >= 0 ? doc.body[paraIndex] : undefined;
+    if (para === undefined || para.type !== 'paragraph') {
+      return ref.result ?? 'Erreur ! Référence introuvable.';
+    }
     const text = para.runs.map((r) => r.text).join('');
-    if (ref.display === 'page') return String(doc.body.indexOf(para) + 1);
+    if (ref.display === 'page') return String(paraIndex + 1);
+    if (ref.display === 'aboveBelow' && refBlockIndex !== undefined) {
+      return paraIndex < refBlockIndex ? 'ci-dessus' : 'ci-dessous';
+    }
     if (ref.display === 'number' && para.caption !== undefined) {
       return String(para.caption.number ?? '');
     }
@@ -205,9 +255,9 @@ export function resolveCrossRef(doc: DocumentModel, ref: CrossRefBlock): string 
 
 /** Updates all cross-ref blocks. */
 export function updateCrossRefs(doc: DocumentModel): DocumentModel {
-  const body = doc.body.map((block) => {
+  const body = doc.body.map((block, index) => {
     if (block.type !== 'crossRef') return block;
-    return { ...block, result: resolveCrossRef(doc, block) };
+    return { ...block, result: resolveCrossRef(doc, block, index) };
   });
   return { ...doc, body };
 }
@@ -219,7 +269,7 @@ export function insertCrossRef(
   ref: Omit<CrossRefBlock, 'type' | 'result'>,
 ): DocumentModel {
   const block: CrossRefBlock = { type: 'crossRef', ...ref };
-  block.result = resolveCrossRef(doc, block);
+  block.result = resolveCrossRef(doc, block, at);
   return insertBlock(doc, at, block);
 }
 
@@ -237,9 +287,4 @@ export function outlineTree(
     level,
     blockIndex,
   }));
-}
-
-/** Type guard helper used by caption inserts. */
-export function isParagraph(block: Block): block is Paragraph {
-  return block.type === 'paragraph';
 }

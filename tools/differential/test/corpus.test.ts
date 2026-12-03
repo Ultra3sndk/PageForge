@@ -3,10 +3,10 @@
  * Microsoft Word (AppleScript) and LibreOffice when env flags are set.
  */
 
-import { existsSync, mkdirSync, writeFileSync, readFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
@@ -22,14 +22,25 @@ import {
 } from '@pageforge/model';
 import { readDocument, writeDocument } from '@pageforge/docx-io';
 
+import {
+  findSoffice,
+  withSofficeLockSync,
+} from '../../../apps/desktop/src/main/libreoffice-pdf.js';
+
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const cache = path.join(root, '.cache', 'differential');
 const wordApp = '/Applications/Microsoft Word.app';
 const openScript = path.join(root, 'tools/word/open-roundtrip.applescript');
 
-const runWord = process.env.PAGEFORGE_VERIFY_WORD === '1';
-const runLo = process.env.PAGEFORGE_VERIFY_LIBREOFFICE === '1';
-const wordAvailable = existsSync(wordApp);
+const wordEnabled = process.env.PAGEFORGE_VERIFY_WORD === '1' && existsSync(wordApp);
+const loSoffice = (() => {
+  if (process.env.PAGEFORGE_VERIFY_LIBREOFFICE !== '1') return undefined;
+  try {
+    return findSoffice();
+  } catch {
+    return undefined;
+  }
+})();
 
 function buildCorpusDoc() {
   let doc = documentFromPlainText('Titre corpus');
@@ -59,11 +70,7 @@ describe('Differential corpus (PageForge always; Word/LO opt-in)', () => {
     expect(round.document.body.some((b) => b.type === 'image' || b.type === 'toc')).toBe(true);
   });
 
-  it('opens corpus in Microsoft Word when opted in', () => {
-    if (!runWord || !wordAvailable) {
-      expect(true).toBe(true);
-      return;
-    }
+  it.skipIf(!wordEnabled)('opens corpus in Microsoft Word when opted in', () => {
     mkdirSync(cache, { recursive: true });
     const input = path.join(cache, 'corpus-pageforge.docx');
     const output = path.join(cache, 'corpus-word.docx');
@@ -79,27 +86,37 @@ describe('Differential corpus (PageForge always; Word/LO opt-in)', () => {
     expect(documentPlainText(round.document)).toContain('Titre');
   });
 
-  it('converts corpus with LibreOffice when opted in', async () => {
-    if (!runLo) {
-      expect(true).toBe(true);
-      return;
-    }
-    const { findSoffice } = await import('../libreoffice/soffice.mjs');
-    const soffice = findSoffice();
-    if (soffice === undefined) {
-      expect(true).toBe(true);
-      return;
-    }
+  it.skipIf(loSoffice === undefined)('converts corpus with LibreOffice when opted in', () => {
+    const soffice = loSoffice!;
     mkdirSync(cache, { recursive: true });
     const input = path.join(cache, 'corpus-lo.docx');
     writeFileSync(input, writeDocument(buildCorpusDoc()).bytes);
     const outdir = path.join(cache, 'lo-out');
+    const profileDir = path.join(cache, `lo-profile-${String(process.pid)}`);
     mkdirSync(outdir, { recursive: true });
-    const result = spawnSync(
-      soffice,
-      ['--headless', '--convert-to', 'txt:Text', '--outdir', outdir, input],
-      { encoding: 'utf8', timeout: 120_000 },
-    );
-    expect(result.status).toBe(0);
+    mkdirSync(profileDir, { recursive: true });
+    try {
+      const result = withSofficeLockSync(() =>
+        spawnSync(
+          soffice,
+          [
+            `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
+            '--headless',
+            '--norestore',
+            '--nologo',
+            '--nofirststartwizard',
+            '--convert-to',
+            'txt:Text',
+            '--outdir',
+            outdir,
+            input,
+          ],
+          { encoding: 'utf8', timeout: 120_000 },
+        ),
+      );
+      expect(result.status).toBe(0);
+    } finally {
+      rmSync(profileDir, { recursive: true, force: true });
+    }
   });
 });

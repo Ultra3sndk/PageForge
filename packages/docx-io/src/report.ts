@@ -16,6 +16,7 @@ export type ReportFeature =
   | 'images'
   | 'headersFooters'
   | 'pageSetup'
+  | 'watermark'
   | 'footnotes'
   | 'endnotes'
   | 'comments'
@@ -41,35 +42,37 @@ export function emptyReport(): CompatibilityReport {
   return { preserved: [], degraded: [], dropped: [], parts: [] };
 }
 
-/** Adds a feature to a list if not already present. */
+/**
+ * Adds a feature to a bucket monotonically: `dropped` > `degraded` > `preserved`.
+ *
+ * Honesty rule: once a feature has been marked `degraded` or `dropped` anywhere
+ * in a document, a later `preserved` instance of that same feature must never
+ * erase the earlier loss.
+ */
 export function mark(
   report: CompatibilityReport,
   bucket: 'preserved' | 'degraded' | 'dropped',
   feature: ReportFeature,
 ): void {
-  // Honesty: a feature cannot be both preserved and degraded/dropped.
   if (bucket === 'preserved') {
-    report.degraded = report.degraded.filter((f) => f !== feature);
-    report.dropped = report.dropped.filter((f) => f !== feature);
-  } else {
-    report.preserved = report.preserved.filter((f) => f !== feature);
-    if (bucket === 'dropped') {
-      report.degraded = report.degraded.filter((f) => f !== feature);
+    if (report.degraded.includes(feature) || report.dropped.includes(feature)) {
+      return;
     }
+    if (!report.preserved.includes(feature)) report.preserved.push(feature);
+    return;
   }
-  if (!report[bucket].includes(feature)) report[bucket].push(feature);
-}
 
-/**
- * Downgrades a feature that was optimistically marked preserved when evidence
- * shows loss (e.g. empty text boxes, tables without any cell text).
- */
-export function demote(
-  report: CompatibilityReport,
-  feature: ReportFeature,
-  to: 'degraded' | 'dropped' = 'degraded',
-): void {
-  mark(report, to, feature);
+  if (bucket === 'degraded') {
+    if (report.dropped.includes(feature)) return;
+    report.preserved = report.preserved.filter((f) => f !== feature);
+    if (!report.degraded.includes(feature)) report.degraded.push(feature);
+    return;
+  }
+
+  // bucket === 'dropped'
+  report.preserved = report.preserved.filter((f) => f !== feature);
+  report.degraded = report.degraded.filter((f) => f !== feature);
+  if (!report.dropped.includes(feature)) report.dropped.push(feature);
 }
 
 /** True when nothing was degraded or dropped. */

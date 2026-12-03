@@ -1,5 +1,5 @@
 /**
- * DrawingML writers for images, shapes and text boxes.
+ * DrawingML writers for images, shapes, text boxes, and charts.
  */
 
 import {
@@ -15,24 +15,10 @@ import {
 
 import { escapeXml } from './xml.js';
 
-export interface DrawingRel {
-  rid: string;
-  mediaPath: string;
-  contentType: string;
-}
-
-let drawingId = 1;
-
-/** Resets auto ids (tests). */
-export function resetDrawingIds(): void {
-  drawingId = 1;
-}
-
-function nextId(): number {
-  const id = drawingId;
-  drawingId += 1;
-  return id;
-}
+const DEFAULT_WRAP_POLYGON =
+  `<wp:wrapPolygon edited="0"><wp:start x="0" y="0"/>` +
+  `<wp:lineTo x="0" y="21600"/><wp:lineTo x="21600" y="21600"/>` +
+  `<wp:lineTo x="21600" y="0"/><wp:lineTo x="0" y="0"/></wp:wrapPolygon>`;
 
 function wrapElement(wrap: WrapMode, dist: DrawingGeometry['distEmu']): string {
   const t = String(dist?.top ?? 0);
@@ -46,13 +32,12 @@ function wrapElement(wrap: WrapMode, dist: DrawingGeometry['distEmu']): string {
     case 'square':
       return `<wp:wrapSquare wrapText="bothSides" ${distAttrs}/>`;
     case 'tight':
-      return `<wp:wrapTight wrapText="bothSides" ${distAttrs}/>`;
+      return `<wp:wrapTight wrapText="bothSides" ${distAttrs}>${DEFAULT_WRAP_POLYGON}</wp:wrapTight>`;
     case 'through':
-      return `<wp:wrapThrough wrapText="bothSides" ${distAttrs}/>`;
+      return `<wp:wrapThrough wrapText="bothSides" ${distAttrs}>${DEFAULT_WRAP_POLYGON}</wp:wrapThrough>`;
     case 'topAndBottom':
       return `<wp:wrapTopAndBottom ${distAttrs}/>`;
     case 'behind':
-      return `<wp:wrapNone/>`;
     case 'inFront':
       return `<wp:wrapNone/>`;
   }
@@ -104,10 +89,21 @@ function anchorOrInline(
   );
 }
 
+/** Converts a 0-based spreadsheet column index (0=A, 1=B, …, 26=AA) to Excel letters. */
+function excelColName(zeroBased: number): string {
+  let n = zeroBased + 1;
+  let col = '';
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    col = String.fromCharCode(65 + rem) + col;
+    n = Math.floor((n - 1) / 26);
+  }
+  return col;
+}
+
 /** DrawingML host for an embedded chart (c:chart relationship). */
-export function chartDrawingXml(block: ChartBlock, chartRid: string): string {
+export function chartDrawingXml(block: ChartBlock, chartRid: string, id: number): string {
   const geo = defaultImageGeometry(480, 320);
-  const id = nextId();
   const title = escapeXml(block.title ?? block.chartType);
   const graphic =
     `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
@@ -138,13 +134,6 @@ export function minimalChartPartXml(
   const seriesList =
     series.length > 0 ? series : [{ name: 'Série 1', values: cats.map(() => 1) }];
 
-  const catCache =
-    `<c:numCache><c:ptCount val="${String(cats.length)}"/>` +
-    cats
-      .map((c, i) => `<c:pt idx="${String(i)}"><c:v>${escapeXml(c)}</c:v></c:pt>`)
-      .join('') +
-    `</c:numCache>`;
-  // Categories are strings — use strCache for axis labels.
   const catStrCache =
     `<c:strCache><c:ptCount val="${String(cats.length)}"/>` +
     cats
@@ -155,6 +144,7 @@ export function minimalChartPartXml(
   const seriesXml = seriesList
     .map((s, si) => {
       const vals = cats.map((_, i) => s.values[i] ?? 0);
+      const col = excelColName(si + 1);
       const valCache =
         `<c:numCache><c:ptCount val="${String(vals.length)}"/>` +
         vals
@@ -166,7 +156,7 @@ export function minimalChartPartXml(
         `<c:idx val="${String(si)}"/><c:order val="${String(si)}"/>` +
         `<c:tx><c:v>${escapeXml(s.name)}</c:v></c:tx>` +
         `<c:cat><c:strRef><c:f>Sheet1!$A$1:$A$${String(cats.length)}</c:f>${catStrCache}</c:strRef></c:cat>` +
-        `<c:val><c:numRef><c:f>Sheet1!$${String.fromCharCode(66 + si)}$1:$${String.fromCharCode(66 + si)}$${String(vals.length)}</c:f>${valCache}</c:numRef></c:val>` +
+        `<c:val><c:numRef><c:f>Sheet1!$${col}$1:$${col}$${String(vals.length)}</c:f>${valCache}</c:numRef></c:val>` +
         `</c:ser>`
       );
     })
@@ -186,8 +176,15 @@ export function minimalChartPartXml(
       : chartTag === 'pieChart'
         ? ''
         : '<c:grouping val="standard"/>';
+  const isPie = chartTag === 'pieChart';
+  const axIds = isPie ? '' : '<c:axId val="1"/><c:axId val="2"/>';
+  const axes = isPie
+    ? ''
+    : `<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
+      `<c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>` +
+      `<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
+      `<c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`;
 
-  void catCache;
   return (
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<c:chartSpace xmlns:c="http://schemas.openxmlformats.org/drawingml/2006/chart" ` +
@@ -196,26 +193,20 @@ export function minimalChartPartXml(
     `<c:chart><c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/>` +
     `<a:p><a:r><a:t>${t}</a:t></a:r></a:p></c:rich></c:tx></c:title>` +
     `<c:plotArea><c:layout/>` +
-    `<c:${chartTag}>${grouping}${seriesXml}<c:axId val="1"/><c:axId val="2"/></c:${chartTag}>` +
-    (chartTag === 'pieChart'
-      ? ''
-      : `<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
-        `<c:delete val="0"/><c:axPos val="b"/><c:crossAx val="2"/></c:catAx>` +
-        `<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling>` +
-        `<c:delete val="0"/><c:axPos val="l"/><c:crossAx val="1"/></c:valAx>`) +
+    `<c:${chartTag}>${grouping}${seriesXml}${axIds}</c:${chartTag}>` +
+    `${axes}` +
     `</c:plotArea></c:chart></c:chartSpace>`
   );
 }
 
 /** DrawingML for an image blip. */
-export function imageDrawingXml(block: ImageBlock, rid: string): string {
+export function imageDrawingXml(block: ImageBlock, rid: string, id: number): string {
   const geo = block.geometry ?? defaultImageGeometry(block.widthPx ?? 320, block.heightPx ?? 240);
-  const id = nextId();
   const graphic =
     `<a:graphic xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">` +
     `<a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
     `<pic:pic xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture">` +
-    `<pic:nvPicPr><pic:cNvPr id="0" name="${escapeXml(geo.name ?? block.mediaId)}"/>` +
+    `<pic:nvPicPr><pic:cNvPr id="${String(id)}" name="${escapeXml(geo.name ?? block.mediaId)}"/>` +
     `<pic:cNvPicPr/></pic:nvPicPr>` +
     `<pic:blipFill><a:blip r:embed="${escapeXml(rid)}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill>` +
     `<pic:spPr><a:xfrm><a:off x="0" y="0"/>` +
@@ -238,9 +229,12 @@ const SHAPE_PRST: Record<ShapeBlock['shapeType'], string> = {
 };
 
 /** DrawingML for a preset shape (wps). */
-export function shapeDrawingXml(block: ShapeBlock, paragraphXml: (p: Paragraph) => string): string {
+export function shapeDrawingXml(
+  block: ShapeBlock,
+  paragraphXml: (p: Paragraph) => string,
+  id: number,
+): string {
   const geo = block.geometry;
-  const id = nextId();
   const prst = SHAPE_PRST[block.shapeType];
   const fill =
     block.fill !== undefined
@@ -273,9 +267,9 @@ export function shapeDrawingXml(block: ShapeBlock, paragraphXml: (p: Paragraph) 
 export function textBoxDrawingXml(
   block: TextBoxBlock,
   blocksXml: string,
+  id: number,
 ): string {
   const geo = block.geometry;
-  const id = nextId();
   const fill =
     block.fill !== undefined
       ? `<a:solidFill><a:srgbClr val="${escapeXml(block.fill)}"/></a:solidFill>`
@@ -297,60 +291,4 @@ export function textBoxDrawingXml(
     `<w:drawing xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing">` +
     `${anchorOrInline(geo, id, graphic)}</w:drawing>`
   );
-}
-
-/** Parses wrap mode from drawing XML fragment. */
-export function parseWrapMode(drawingXml: string): WrapMode {
-  if (/wp:wrapSquare/.test(drawingXml)) return 'square';
-  if (/wp:wrapTight/.test(drawingXml)) return 'tight';
-  if (/wp:wrapThrough/.test(drawingXml)) return 'through';
-  if (/wp:wrapTopAndBottom/.test(drawingXml)) return 'topAndBottom';
-  if (/behindDoc="1"/.test(drawingXml)) return 'behind';
-  if (/wp:anchor/.test(drawingXml) && /wp:wrapNone/.test(drawingXml)) return 'inFront';
-  if (/wp:anchor/.test(drawingXml)) return 'square';
-  return 'inline';
-}
-
-/** Parses extent from drawing XML. */
-export function parseExtent(drawingXml: string): { widthEmu: number; heightEmu: number } {
-  const m = /wp:extent[^>]*cx="(\d+)"[^>]*cy="(\d+)"/.exec(drawingXml)
-    ?? /wp:extent[^>]*cy="(\d+)"[^>]*cx="(\d+)"/.exec(drawingXml);
-  if (m === null) return { widthEmu: 3048000, heightEmu: 2286000 };
-  // First pattern has cx then cy
-  if (/cx="\d+"[^>]*cy=/.test(m[0] ?? '')) {
-    return { widthEmu: Number(m[1]), heightEmu: Number(m[2]) };
-  }
-  return { widthEmu: Number(m[2]), heightEmu: Number(m[1]) };
-}
-
-/** Extracts r:embed id from a blip. */
-export function parseBlipRid(drawingXml: string): string | undefined {
-  return /r:embed="([^"]+)"/.exec(drawingXml)?.[1];
-}
-
-/** Detects shape vs picture vs text box. */
-export function detectDrawingKind(
-  drawingXml: string,
-): 'image' | 'shape' | 'textBox' {
-  if (/pic:pic/.test(drawingXml) || /a:blip/.test(drawingXml)) return 'image';
-  if (/txBox="1"/i.test(drawingXml)) return 'textBox';
-  if (/wps:wsp/.test(drawingXml) || /prstGeom/.test(drawingXml)) return 'shape';
-  return 'image';
-}
-
-/** Parses preset shape type. */
-export function parseShapeType(drawingXml: string): ShapeBlock['shapeType'] {
-  const prst = /prst="([^"]+)"/.exec(drawingXml)?.[1];
-  switch (prst) {
-    case 'ellipse':
-      return 'ellipse';
-    case 'line':
-      return 'line';
-    case 'roundRect':
-      return 'roundRect';
-    case 'triangle':
-      return 'triangle';
-    default:
-      return 'rect';
-  }
 }

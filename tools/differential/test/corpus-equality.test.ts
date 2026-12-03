@@ -1,14 +1,16 @@
 /**
  * Equality regression vs fixtures/corpus (full audit corpus).
- * Asserts OOXML counters AND paragraph text / run properties — not mere presence.
- * PDF: PageForge (docx → LibreOffice) vs LibreOffice direct on the same PF docx.
- * No assertions keyed on fixture file names.
+ * - OOXML counters + exact paragraph texts after readDocument → writeDocument.
+ * - PDF: PageForge round-trip docx PDF vs original corpus docx PDF, both via
+ *   `docxBytesToPdf` from `libreoffice-pdf.ts` (Rule 7 — zero copied soffice args,
+ *   zero tautological self-comparison, zero per-filename rules).
+ * - Word opt-in (PAGEFORGE_VERIFY_WORD=1): targeted document close only (Rule 5 — never pkill).
  */
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
@@ -24,8 +26,6 @@ import {
 import {
   docxBytesToPdf,
   findSoffice,
-  withSofficeLockSync,
-  WRITER_PDF_FILTER,
 } from '../../../apps/desktop/src/main/libreoffice-pdf.js';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -37,6 +37,17 @@ const wordApp = '/Applications/Microsoft Word.app';
 const runWord = process.env.PAGEFORGE_VERIFY_WORD === '1';
 /** LibreOffice runs by default when soffice is installed; set =0 to skip. */
 const runLo = process.env.PAGEFORGE_VERIFY_LIBREOFFICE !== '0';
+
+function sofficeIsAvailable(): boolean {
+  try {
+    return findSoffice() !== undefined;
+  } catch {
+    return false;
+  }
+}
+
+const loEnabled = runLo && sofficeIsAvailable();
+const wordEnabled = runWord && existsSync(wordApp);
 
 const EQUALITY_KEYS = [
   'paras',
@@ -110,7 +121,7 @@ function pdfPageCount(pdfPath: string): number {
   return matches?.length ?? 0;
 }
 
-/** Close only documents whose names we opened — never `close every document`. */
+/** Close only documents whose names we opened — never `close every document` or `pkill`. */
 function closeWordDocumentsByName(names: string[]): void {
   for (const name of names) {
     const script =
@@ -246,39 +257,6 @@ function footnoteTexts(doc: DocumentModel): string[] {
   );
 }
 
-/** Direct LibreOffice conversion of a docx path (same filter as the app). */
-function convertDocxWithSoffice(docxPath: string, outDir: string, profileDir: string): string {
-  mkdirSync(outDir, { recursive: true });
-  mkdirSync(profileDir, { recursive: true });
-  const soffice = findSoffice();
-  if (soffice === undefined) throw new Error('soffice missing');
-  const result = withSofficeLockSync(() =>
-    spawnSync(
-      soffice,
-      [
-        `-env:UserInstallation=${pathToFileURL(profileDir).href}`,
-        '--headless',
-        '--norestore',
-        '--nologo',
-        '--nofirststartwizard',
-        '--convert-to',
-        WRITER_PDF_FILTER,
-        '--outdir',
-        outDir,
-        docxPath,
-      ],
-      { encoding: 'utf8', timeout: 180_000 },
-    ),
-  );
-  if (result.status !== 0) {
-    throw new Error(`soffice failed: ${result.stderr || result.stdout}`);
-  }
-  const base = path.basename(docxPath).replace(/\.docx$/i, '.pdf');
-  const pdfPath = path.join(outDir, base);
-  if (!existsSync(pdfPath)) throw new Error(`PDF missing: ${pdfPath}`);
-  return pdfPath;
-}
-
 describe('corpus equality (python-docx + OOXML counts)', () => {
   mkdirSync(cache, { recursive: true });
 
@@ -322,130 +300,120 @@ describe('corpus equality (python-docx + OOXML counts)', () => {
 
 describe('corpus PageForge PDF via LibreOffice', () => {
   for (const file of files) {
-    it(
-      `${file}: pages match LO of PF docx; content-driven checks`,
+    it.skipIf(!loEnabled)(
+      `${file}: PF PDF pages match original corpus docx PDF; content-driven checks`,
       { timeout: 240_000 },
       async () => {
-        const soffice = findSoffice();
-        if (!runLo || soffice === undefined) {
-          expect(runLo && soffice !== undefined).toBeFalsy();
-          return;
-        }
-
         const srcPath = path.join(corpusDir, file);
-        const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-        const { bytes: docxBytes } = writeDocument(document);
+        const srcBytes = new Uint8Array(readFileSync(srcPath));
+        const { document } = readDocument(srcBytes);
+        const { bytes: pfDocxBytes } = writeDocument(document);
 
         const work = path.join(cache, 'pf-pdf', file.replace(/\.docx$/i, ''));
         rmSync(work, { recursive: true, force: true });
         mkdirSync(work, { recursive: true });
-        const pfDocxPath = path.join(work, 'pf.docx');
-        writeFileSync(pfDocxPath, docxBytes);
+        try {
+          // Both conversions go through `docxBytesToPdf` (Rule 7):
+          // PageForge round-trip docx vs ORIGINAL corpus docx (non-tautological).
+          const appPdfBytes = await docxBytesToPdf(pfDocxBytes);
+          const origPdfBytes = await docxBytesToPdf(srcBytes);
 
-        // App path: same module as Electron main.
-        const appPdfBytes = await docxBytesToPdf(docxBytes);
-        const appPdfPath = path.join(work, 'app.pdf');
-        writeFileSync(appPdfPath, appPdfBytes);
+          const appPdfPath = path.join(work, 'app.pdf');
+          const origPdfPath = path.join(work, 'orig.pdf');
+          writeFileSync(appPdfPath, appPdfBytes);
+          writeFileSync(origPdfPath, origPdfBytes);
 
-        // Direct LibreOffice of the same PF docx (reference).
-        const directPdfPath = convertDocxWithSoffice(
-          pfDocxPath,
-          path.join(work, 'lo-direct'),
-          path.join(work, 'lo-profile'),
-        );
+          const appPages = pdfPageCount(appPdfPath);
+          const origPages = pdfPageCount(origPdfPath);
+          expect(appPages).toBeGreaterThan(0);
+          expect(appPages).toBe(origPages);
 
-        const appPages = pdfPageCount(appPdfPath);
-        const directPages = pdfPageCount(directPdfPath);
-        expect(appPages).toBeGreaterThan(0);
-        expect(appPages).toBe(directPages);
+          const info = extractPdfInfo(appPdfPath);
+          const origInfo = extractPdfInfo(origPdfPath);
+          expect(info.pages).toBe(appPages);
 
-        const info = extractPdfInfo(appPdfPath);
-        const directInfo = extractPdfInfo(directPdfPath);
-        expect(info.pages).toBe(appPages);
-
-        // Accents: app PDF must preserve every accent that LibreOffice itself
-        // extracts from the same PF docx (field-refresh losses are LO-side).
-        const plain = documentPlainText(document);
-        const accents = ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç'].filter((ch) => plain.includes(ch));
-        for (const ch of accents) {
-          if (directInfo.text.includes(ch)) {
-            expect(info.text, `accent ${ch} present in LO-direct but missing in app PDF`).toContain(
-              ch,
-            );
+          // Accents: app PDF must preserve every accent present in original docx's LO PDF.
+          const plain = documentPlainText(document);
+          const accents = ['é', 'è', 'à', 'ù', 'ô', 'É', 'ç'].filter((ch) => plain.includes(ch));
+          for (const ch of accents) {
+            if (origInfo.text.includes(ch)) {
+              expect(info.text, `accent ${ch} present in orig PDF but missing in app PDF`).toContain(
+                ch,
+              );
+            }
           }
-        }
-        // Stable body runs (no field / rawXml) must still round-trip accents.
-        const stable = document.body
-          .filter((b): b is Paragraph => b.type === 'paragraph')
-          .flatMap((p) =>
-            p.runs
-              .filter((r) => r.field === undefined && r.rawXml === undefined)
-              .map((r) => r.text),
-          )
-          .join('');
-        const stableAccents = accents.filter((ch) => stable.includes(ch));
-        if (stableAccents.length > 0) {
-          expect(
-            stableAccents.some((ch) => info.text.includes(ch)),
-            `stable accents lost; need=${stableAccents.join('')} sample=${info.text.slice(0, 160)}`,
-          ).toBe(true);
-        }
-
-        const headings = collectHeadings(document, 9);
-        if (headings.length > 0) {
-          expect(info.outlines).toBeGreaterThan(0);
-          const latin = new TextDecoder('latin1').decode(appPdfBytes);
-          expect(latin).toContain('/Outlines');
-        }
-
-        if (hasPageNumberFields(document)) {
-          expect(info.text).toMatch(/Page\s*\d+/i);
-          const pairs = [...info.text.matchAll(/Page\s*(\d+)\s*sur\s*(\d+)/gi)];
-          for (const m of pairs) {
-            const n = Number(m[1]);
-            const mTotal = Number(m[2]);
-            expect(n).toBeGreaterThan(0);
-            expect(mTotal).toBe(info.pages);
-            expect(n).toBeLessThanOrEqual(mTotal);
-          }
-        }
-
-        const hfTexts = sectionHeaderFooterTexts(document);
-        for (const hf of hfTexts) {
-          // Use a stable token (≥4 letters/digits) from each HF when present.
-          const token = hf.replace(/\s+/g, ' ').trim().slice(0, 24);
-          const probe = token.split(/\s+/).find((w) => /[A-Za-zÀ-ÿ]{3,}/.test(w));
-          if (probe !== undefined) {
+          const stable = document.body
+            .filter((b): b is Paragraph => b.type === 'paragraph')
+            .flatMap((p) =>
+              p.runs
+                .filter((r) => r.field === undefined && r.rawXml === undefined)
+                .map((r) => r.text),
+            )
+            .join('');
+          const stableAccents = accents.filter((ch) => stable.includes(ch));
+          if (stableAccents.length > 0) {
             expect(
-              info.text.includes(probe) || info.text.toLowerCase().includes(probe.toLowerCase()),
-              `header/footer token missing in PDF: ${probe}`,
+              stableAccents.some((ch) => info.text.includes(ch)),
+              `stable accents lost; need=${stableAccents.join('')} sample=${info.text.slice(0, 160)}`,
             ).toBe(true);
           }
-        }
 
-        if (document.sections.some((s) => s.pageSetup.orientation === 'landscape')) {
-          expect(info.landscapePages).toBeGreaterThan(0);
-        }
+          const headings = collectHeadings(document, 9);
+          if (headings.length > 0) {
+            expect(info.outlines).toBeGreaterThan(0);
+            const latin = new TextDecoder('latin1').decode(appPdfBytes);
+            expect(latin).toContain('/Outlines');
+          }
 
-        if (hasEquations(document)) {
-          // OMML rendered by LO — expect math-ish glyphs or residual formula text.
-          expect(info.text.length).toBeGreaterThan(10);
-          expect(
-            /[=∫∑√×÷]|E\s*=\s*mc|dx|matrix|formule/i.test(info.text) ||
-              info.text.includes('²') ||
-              info.text.includes('x2'),
-          ).toBe(true);
-        }
+          if (hasPageNumberFields(document)) {
+            expect(info.text).toMatch(/Page\s*\d+/i);
+            const pairs = [...info.text.matchAll(/Page\s*(\d+)\s*sur\s*(\d+)/gi)];
+            for (const m of pairs) {
+              const n = Number(m[1]);
+              const mTotal = Number(m[2]);
+              expect(n).toBeGreaterThan(0);
+              expect(mTotal).toBe(info.pages);
+              expect(n).toBeLessThanOrEqual(mTotal);
+            }
+          }
 
-        const notes = footnoteTexts(document);
-        for (const note of notes) {
-          const probe = note.split(/\s+/).find((w) => /[A-Za-zÀ-ÿ]{4,}/.test(w));
-          if (probe !== undefined) {
+          const hfTexts = sectionHeaderFooterTexts(document);
+          for (const hf of hfTexts) {
+            const token = hf.replace(/\s+/g, ' ').trim().slice(0, 24);
+            const probe = token.split(/\s+/).find((w) => /[A-Za-zÀ-ÿ]{3,}/.test(w));
+            if (probe !== undefined) {
+              expect(
+                info.text.includes(probe) || info.text.toLowerCase().includes(probe.toLowerCase()),
+                `header/footer token missing in PDF: ${probe}`,
+              ).toBe(true);
+            }
+          }
+
+          if (document.sections.some((s) => s.pageSetup.orientation === 'landscape')) {
+            expect(info.landscapePages).toBeGreaterThan(0);
+          }
+
+          if (hasEquations(document)) {
+            expect(info.text.length).toBeGreaterThan(10);
             expect(
-              info.text.includes(probe) || info.text.toLowerCase().includes(probe.toLowerCase()),
-              `footnote token missing: ${probe}`,
+              /[=∫∑√×÷]|E\s*=\s*mc|dx|matrix|formule/i.test(info.text) ||
+                info.text.includes('²') ||
+                info.text.includes('x2'),
             ).toBe(true);
           }
+
+          const notes = footnoteTexts(document);
+          for (const note of notes) {
+            const probe = note.split(/\s+/).find((w) => /[A-Za-zÀ-ÿ]{4,}/.test(w));
+            if (probe !== undefined) {
+              expect(
+                info.text.includes(probe) || info.text.toLowerCase().includes(probe.toLowerCase()),
+                `footnote token missing: ${probe}`,
+              ).toBe(true);
+            }
+          }
+        } finally {
+          rmSync(work, { recursive: true, force: true });
         }
       },
     );
@@ -455,9 +423,9 @@ describe('corpus PageForge PDF via LibreOffice', () => {
 const openCheckScript = path.join(root, 'tools/word/open-check.applescript');
 
 /**
- * Open a PF docx in Word with a hard 40s cap.
- * On hang: `pkill -9 -x "Microsoft Word"` is allowed (audit 7), then continue.
- * Never closes documents Word had open before the test started.
+ * Open a PF docx in Word with a 40s cap.
+ * Rule 5: NEVER kill Word globally (`pkill`/`killall`) and never `close every document`.
+ * Only attempts targeted close of `expectedName` with `saving no`.
  */
 function openCheckWithTimeout(
   docxPath: string,
@@ -469,8 +437,8 @@ function openCheckWithTimeout(
     timeout: timeoutMs,
   });
   if (check.error && (check.error as NodeJS.ErrnoException).code === 'ETIMEDOUT') {
-    spawnSync('pkill', ['-9', '-x', 'Microsoft Word'], { encoding: 'utf8' });
-    return { ok: false, detail: `TIMEOUT ${String(timeoutMs)}ms (Word frozen; pkill issued)` };
+    closeWordDocumentsByName([expectedName]);
+    return { ok: false, detail: `TIMEOUT ${String(timeoutMs)}ms (Word unresponsive on ${expectedName})` };
   }
   const out = (check.stdout || '').trim();
   if (check.status === 0 && out.startsWith('ok|')) {
@@ -481,66 +449,66 @@ function openCheckWithTimeout(
 }
 
 describe('corpus Word open (PAGEFORGE_VERIFY_WORD=1)', () => {
-  it('Word opens every PF round-trip without repair dialog (40s cap)', { timeout: 600_000 }, () => {
-    if (!runWord || !existsSync(wordApp)) {
-      expect(runWord ? existsSync(wordApp) : true).toBe(true);
-      return;
-    }
-    mkdirSync(cache, { recursive: true });
-    const openedNames: string[] = [];
-    const failures: string[] = [];
+  it.skipIf(!wordEnabled)(
+    'Word opens every PF round-trip without repair dialog (40s cap)',
+    { timeout: 600_000 },
+    () => {
+      mkdirSync(cache, { recursive: true });
+      const openedNames: string[] = [];
+      const failures: string[] = [];
 
-    const probe = spawnSync(
-      'osascript',
-      [
-        '-e',
-        'tell application "Microsoft Word" to try\n' +
-          'return name of every document as text\n' +
-          'on error errMsg\n' +
-          'return "ERR:" & errMsg\n' +
-          'end try',
-      ],
-      { encoding: 'utf8', timeout: 30_000 },
-    );
-    const preexisting = (probe.stdout || '').trim();
-    if (preexisting.startsWith('ERR:')) {
-      expect(
-        false,
-        `Word not responding (probable modal from another document): ${preexisting}. ` +
-          'This test never closes documents it did not open.',
-      ).toBe(true);
-      return;
-    }
+      const probe = spawnSync(
+        'osascript',
+        [
+          '-e',
+          'tell application "Microsoft Word" to try\n' +
+            'return name of every document as text\n' +
+            'on error errMsg\n' +
+            'return "ERR:" & errMsg\n' +
+            'end try',
+        ],
+        { encoding: 'utf8', timeout: 30_000 },
+      );
+      const preexisting = (probe.stdout || '').trim();
+      if (preexisting.startsWith('ERR:')) {
+        expect(
+          false,
+          `Word not responding (probable modal from another document): ${preexisting}. ` +
+            'This test never closes documents it did not open.',
+        ).toBe(true);
+        return;
+      }
 
-    try {
-      for (const file of files) {
-        const srcPath = path.join(corpusDir, file);
-        const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
-        const pfName = `pf-eq-${file}`;
-        const pfPath = path.join(cache, pfName);
-        const { bytes } = writeDocument(document);
-        const schema = validateDocxSchema(bytes);
-        if (!schema.ok) {
-          failures.push(`${pfName}: schema ${schema.issues.map((i) => i.message).join('; ')}`);
-          continue;
-        }
-        writeFileSync(pfPath, bytes);
-        openedNames.push(pfName);
+      try {
+        for (const file of files) {
+          const srcPath = path.join(corpusDir, file);
+          const { document } = readDocument(new Uint8Array(readFileSync(srcPath)));
+          const pfName = `pf-eq-${file}`;
+          const pfPath = path.join(cache, pfName);
+          const { bytes } = writeDocument(document);
+          const schema = validateDocxSchema(bytes);
+          if (!schema.ok) {
+            failures.push(`${pfName}: schema ${schema.issues.map((i) => i.message).join('; ')}`);
+            continue;
+          }
+          writeFileSync(pfPath, bytes);
+          openedNames.push(pfName);
 
-        const result = openCheckWithTimeout(pfPath, pfName, 40_000);
-        if (!result.ok) {
-          failures.push(`${pfName}: ${result.detail}`);
-          if (
-            result.detail.includes('refuse to touch it') ||
-            result.detail.includes('probable modal')
-          ) {
-            break;
+          const result = openCheckWithTimeout(pfPath, pfName, 40_000);
+          if (!result.ok) {
+            failures.push(`${pfName}: ${result.detail}`);
+            if (
+              result.detail.includes('refuse to touch it') ||
+              result.detail.includes('probable modal')
+            ) {
+              break;
+            }
           }
         }
+      } finally {
+        closeWordDocumentsByName(openedNames);
       }
-    } finally {
-      closeWordDocumentsByName(openedNames);
-    }
-    expect(failures, failures.join('\n')).toEqual([]);
-  });
+      expect(failures, failures.join('\n')).toEqual([]);
+    },
+  );
 });

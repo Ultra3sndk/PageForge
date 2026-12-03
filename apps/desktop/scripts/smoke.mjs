@@ -20,7 +20,7 @@ function printLog() {
   }
 }
 
-await buildApplication();
+buildApplication();
 
 mkdirSync(profileDirectory, { recursive: true });
 rmSync(logPath, { force: true });

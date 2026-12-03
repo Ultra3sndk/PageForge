@@ -16,36 +16,46 @@ import {
 } from '@pageforge/model';
 import { createElement, type ReactElement } from 'react';
 
+import type { PromptRequest } from './PromptDialog.js';
+
 export interface ReviewsPanelProps {
   document: DocumentModel;
   onChange: (doc: DocumentModel) => void;
   selectedBlock: number;
+  onRequestPrompt: (request: PromptRequest) => void;
 }
 
 export function ReviewsPanel(props: ReviewsPanelProps): ReactElement {
-  const { document: doc, onChange, selectedBlock } = props;
+  const { document: doc, onChange, selectedBlock, onRequestPrompt } = props;
 
   const addFn = () => {
-    const text = window.prompt('Note de bas de page', '');
-    if (text === null || text === '') return;
-    onChange(addFootnote(doc, text).document);
+    onRequestPrompt({
+      title: 'Note de bas de page',
+      placeholder: 'Texte de la note…',
+      onSubmit: (text) => onChange(addFootnote(doc, text, selectedBlock).document),
+    });
   };
   const addEn = () => {
-    const text = window.prompt('Note de fin', '');
-    if (text === null || text === '') return;
-    onChange(addEndnote(doc, text).document);
+    onRequestPrompt({
+      title: 'Note de fin',
+      placeholder: 'Texte de la note de fin…',
+      onSubmit: (text) => onChange(addEndnote(doc, text, selectedBlock).document),
+    });
   };
   const addCm = () => {
-    const text = window.prompt('Commentaire', '');
-    if (text === null || text === '') return;
-    onChange(
-      addComment(doc, {
-        author: doc.meta.author ?? 'Auteur',
-        text,
-        startBlock: selectedBlock,
-        endBlock: selectedBlock,
-      }).document,
-    );
+    onRequestPrompt({
+      title: 'Commentaire',
+      placeholder: 'Votre commentaire…',
+      onSubmit: (text) =>
+        onChange(
+          addComment(doc, {
+            author: doc.meta.author ?? 'Auteur',
+            text,
+            startBlock: selectedBlock,
+            endBlock: selectedBlock,
+          }).document,
+        ),
+    });
   };
 
   return createElement(

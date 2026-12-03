@@ -3,7 +3,15 @@
  * Import this from Electron main / tests only, never from the renderer.
  */
 
-export { ensureDictionaries, DICTIONARIES, GRAMMAR_RULES, loadHunspellWords } from './dictionaries.js';
+export {
+  ensureDictionaries,
+  getDictionary,
+  DICTIONARIES,
+  GRAMMAR_RULES,
+  loadHunspellWords,
+  normalizeLocale,
+  registerPersonalWords,
+} from './dictionaries.js';
 export {
   checkDocument,
   checkText,

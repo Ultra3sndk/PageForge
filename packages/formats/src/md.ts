@@ -1,10 +1,11 @@
 /**
- * Markdown subset: ATX headings, bold/italic, bullet/numbered lists, links.
+ * Markdown subset: ATX headings (1–6), bold/italic/bold+italic, code,
+ * bullet/numbered lists, formatted links, and GFM tables.
  */
 
 import {
   createEmptyDocument,
-  documentPlainText,
+  resolveOutlineLevel,
   type DocumentModel,
   type Paragraph,
   type Run,
@@ -13,15 +14,65 @@ import {
   type TableRow,
 } from '@pageforge/model';
 
+function isTableRowLine(line: string): boolean {
+  const t = line.trim();
+  return t.startsWith('|') && t.endsWith('|') && t.length >= 2;
+}
+
+function isTableSeparatorLine(line: string): boolean {
+  if (!isTableRowLine(line)) return false;
+  const cells = splitTableLine(line);
+  return cells.length > 0 && cells.every((c) => /^:?-{3,}:?$/.test(c.trim()));
+}
+
+function splitTableLine(line: string): string[] {
+  const trimmed = line.trim().slice(1, -1);
+  const cells: string[] = [];
+  let cur = '';
+  for (let i = 0; i < trimmed.length; i += 1) {
+    if (trimmed[i] === '\\' && trimmed[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+    } else if (trimmed[i] === '|') {
+      cells.push(cur.trim());
+      cur = '';
+    } else {
+      cur += trimmed[i]!;
+    }
+  }
+  cells.push(cur.trim());
+  return cells;
+}
+
 export function readMarkdown(text: string, title = 'Untitled'): DocumentModel {
   const doc = createEmptyDocument(title);
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const body: DocumentModel['body'] = [];
 
-  for (const line of lines) {
-    const heading = /^(#{1,3})\s+(.*)$/.exec(line);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    // GFM table block
+    if (isTableRowLine(line) && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]!)) {
+      const rows: TableRow[] = [];
+      const addRow = (rowLine: string): void => {
+        const cells: TableCell[] = splitTableLine(rowLine).map((cell) => ({
+          blocks: [{ type: 'paragraph', styleId: 'Normal', runs: parseInline(cell) }],
+        }));
+        rows.push({ cells });
+      };
+      addRow(line);
+      i += 1; // skip separator
+      while (i + 1 < lines.length && isTableRowLine(lines[i + 1]!)) {
+        i += 1;
+        addRow(lines[i]!);
+      }
+      body.push({ type: 'table', rows });
+      continue;
+    }
+
+    const heading = /^(#{1,6})\s+(.*)$/.exec(line);
     if (heading) {
-      const level = heading[1]?.length ?? 1;
+      const level = Math.min(3, heading[1]?.length ?? 1);
       body.push({
         type: 'paragraph',
         styleId: level === 1 ? 'Heading1' : level === 2 ? 'Heading2' : 'Heading3',
@@ -67,9 +118,8 @@ export function writeMarkdown(doc: DocumentModel): string {
       continue;
     }
     const text = runsToMarkdown(block.runs);
-    if (block.styleId === 'Heading1') lines.push(`# ${text}`);
-    else if (block.styleId === 'Heading2') lines.push(`## ${text}`);
-    else if (block.styleId === 'Heading3') lines.push(`### ${text}`);
+    const level = resolveOutlineLevel(doc, block.styleId);
+    if (level >= 1 && level <= 6) lines.push(`${'#'.repeat(level)} ${text}`);
     else if (block.list?.type === 'bullet') lines.push(`- ${text}`);
     else if (block.list?.type === 'number') lines.push(`1. ${text}`);
     else lines.push(text);
@@ -77,27 +127,31 @@ export function writeMarkdown(doc: DocumentModel): string {
   return lines.join('\n');
 }
 
-/** Fallback plain dump used by tests that only care about text. */
-export function markdownPlainFallback(doc: DocumentModel): string {
-  return documentPlainText(doc);
-}
-
 function parseInline(text: string): Run[] {
   const runs: Run[] = [];
-  const re = /(\*\*[^*]+\*\*|\*[^*]+\*|_[^_]+_|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
+  // Require word boundaries around `_..._` so snake_case_identifiers stay plain text.
+  const re =
+    /(\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|\*[^*]+\*|(?<![A-Za-z0-9_])_[^_\s][^_]*_(?![A-Za-z0-9_])|`[^`]+`|\[[^\]]+\]\([^)]+\))/g;
   let last = 0;
   let match: RegExpExecArray | null;
   while ((match = re.exec(text)) !== null) {
     if (match.index > last) runs.push({ text: text.slice(last, match.index) });
     const token = match[0];
-    if (token.startsWith('**')) runs.push({ text: token.slice(2, -2), bold: true });
+    if (token.startsWith('***')) runs.push({ text: token.slice(3, -3), bold: true, italic: true });
+    else if (token.startsWith('**')) runs.push({ text: token.slice(2, -2), bold: true });
     else if (token.startsWith('*') || token.startsWith('_'))
       runs.push({ text: token.slice(1, -1), italic: true });
     else if (token.startsWith('`')) runs.push({ text: token.slice(1, -1), font: 'Consolas' });
     else {
       const link = /^\[([^\]]+)\]\(([^)]+)\)$/.exec(token);
-      if (link) runs.push({ text: link[1] ?? '', link: link[2] });
-      else runs.push({ text: token });
+      if (link) {
+        const innerRuns = parseInline(link[1] ?? '');
+        for (const ir of innerRuns) {
+          runs.push({ ...ir, link: link[2] });
+        }
+      } else {
+        runs.push({ text: token });
+      }
     }
     last = match.index + token.length;
   }
@@ -141,9 +195,10 @@ function runsToMarkdown(runs: Run[]): string {
   return runs
     .map((run) => {
       let t = run.text;
-      if (run.bold === true) t = `**${t}**`;
+      if (run.bold === true && run.italic === true) t = `***${t}***`;
+      else if (run.bold === true) t = `**${t}**`;
       else if (run.italic === true) t = `*${t}*`;
-      if (run.link !== undefined) t = `[${run.text}](${run.link})`;
+      if (run.link !== undefined) t = `[${t}](${run.link})`;
       return t;
     })
     .join('');

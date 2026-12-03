@@ -12,12 +12,23 @@ import {
 
 export type { XmlDocument, XmlElement, XmlNode };
 
-/** Parses an XML string into a Document. */
+/** Parses an XML string into a Document, throwing on fatal or structural errors. */
 export function parseXml(xml: string): XmlDocument {
-  const doc = new DOMParser().parseFromString(xml, 'text/xml');
-  const err = doc.getElementsByTagName('parsererror')[0];
-  if (err !== undefined) {
-    throw new Error(`XML parse error: ${err.textContent ?? 'unknown'}`);
+  let parseFailure: string | undefined;
+  const parser = new DOMParser({
+    onError(level, message) {
+      if (level === 'fatalError' || level === 'error') {
+        if (parseFailure === undefined) parseFailure = message;
+        if (level === 'fatalError') throw new Error(`XML parse error: ${message}`);
+      }
+    },
+  });
+  const doc = parser.parseFromString(xml, 'text/xml');
+  if (parseFailure !== undefined) {
+    throw new Error(`XML parse error: ${parseFailure}`);
+  }
+  if (doc.documentElement === null) {
+    throw new Error('XML parse error: missing document element');
   }
   return doc;
 }
@@ -36,7 +47,7 @@ export function localName(node: XmlNode | null | undefined): string {
 }
 
 /** True when element local name matches (any namespace). */
-export function isElement(node: XmlNode | null | undefined, name: string): boolean {
+function isElement(node: XmlNode | null | undefined, name: string): boolean {
   return node !== null && node !== undefined && node.nodeType === 1 && localName(node) === name;
 }
 
@@ -60,10 +71,16 @@ export function child(
   parent: XmlElement | XmlDocument | null | undefined,
   name: string,
 ): XmlElement | undefined {
-  return children(parent, name)[0];
+  if (parent === null || parent === undefined) return undefined;
+  const list = parent.childNodes;
+  for (let i = 0; i < list.length; i += 1) {
+    const n = list.item(i);
+    if (n !== null && isElement(n, name)) return n as XmlElement;
+  }
+  return undefined;
 }
 
-/** All descendant elements with the given local name (document order). */
+/** All descendant elements (including `root` if matching) with the given local name in document order. */
 export function descendants(
   root: XmlElement | XmlDocument | null | undefined,
   name: string,
@@ -78,18 +95,7 @@ export function descendants(
       if (k !== null) walk(k);
     }
   };
-  const start =
-    (root as XmlDocument).documentElement !== undefined
-      ? ((root as XmlDocument).documentElement ?? (root as XmlElement))
-      : (root as XmlElement);
-  const kids = start === root ? root.childNodes : (root as XmlElement).childNodes;
-  if ((root as XmlElement).nodeType === 1 && localName(root as XmlElement) === name) {
-    out.push(root as XmlElement);
-  }
-  for (let i = 0; i < kids.length; i += 1) {
-    const k = kids.item(i);
-    if (k !== null) walk(k);
-  }
+  walk(root);
   return out;
 }
 
@@ -166,26 +172,23 @@ export function childElements(parent: XmlElement | null | undefined): XmlElement
   return out;
 }
 
-/** Finds first element with local name under root. */
+/** Finds first element with local name under root (early-exit DFS). */
 export function first(
   root: XmlElement | XmlDocument | null | undefined,
   name: string,
 ): XmlElement | undefined {
   if (root === null || root === undefined) return undefined;
-  if ((root as XmlElement).nodeType === 1 && localName(root as XmlElement) === name) {
-    return root as XmlElement;
-  }
-  return descendants(root, name)[0];
-}
-
-/** Inner XML of an element's children. */
-export function innerXml(el: XmlElement | null | undefined): string {
-  if (el === null || el === undefined) return '';
-  let out = '';
-  const kids = el.childNodes;
-  for (let i = 0; i < kids.length; i += 1) {
-    const k = kids.item(i);
-    if (k !== null) out += serializeXml(k);
-  }
-  return out;
+  const search = (node: XmlNode): XmlElement | undefined => {
+    if (node.nodeType === 1 && localName(node) === name) return node as XmlElement;
+    const kids = node.childNodes;
+    for (let i = 0; i < kids.length; i += 1) {
+      const k = kids.item(i);
+      if (k !== null) {
+        const found = search(k);
+        if (found !== undefined) return found;
+      }
+    }
+    return undefined;
+  };
+  return search(root);
 }

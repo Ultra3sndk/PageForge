@@ -1,16 +1,25 @@
 /**
- * Main process — window, menu, disk, recovery.
+ * Main process — window, menu, disk, recovery, spellcheck, PDF export.
  */
 
 import { appendFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import { BrowserWindow, app, dialog, ipcMain } from 'electron';
-import { checkText } from '@pageforge/spell/node';
+import {
+  BrowserWindow,
+  app,
+  dialog,
+  ipcMain,
+  shell,
+  type OpenDialogOptions,
+  type SaveDialogOptions,
+} from 'electron';
+import { checkText, normalizeLocale } from '@pageforge/spell/node';
 
 import {
   IPC,
+  type AddUserWordRequest,
   type AutosaveRequest,
   type ExportPdfRequest,
   type ExportPdfResult,
@@ -27,6 +36,12 @@ import {
   LibreOfficeMissingError,
 } from './libreoffice-pdf.js';
 import { clearRecovery, readRecovery, writeRecovery } from './recovery.js';
+import {
+  classifyNavigationUrl,
+  PathAllowlist,
+  sanitizeSpellCheckRequest,
+} from './security.js';
+import { addUserDictionaryWord, loadUserDictionary } from './user-dict.js';
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const preloadPath = path.join(currentDirectory, '..', 'preload', 'preload.cjs');
@@ -36,6 +51,17 @@ const smokeTest = process.argv.includes('--smoke-test');
 const WINDOW_BACKGROUND = '#f7f4ef';
 const SMOKE_TEST_TIMEOUT_MS =
   Number.parseInt(process.env.PAGEFORGE_SMOKE_TIMEOUT_MS ?? '', 10) || 60_000;
+
+/** User-approved file paths (populated only via OS pickers or recovery metadata). */
+const authorizedPaths = new PathAllowlist();
+
+function authorizePath(filePath: string): string {
+  return authorizedPaths.authorize(filePath);
+}
+
+function assertAuthorizedWritePath(filePath: string): string {
+  return authorizedPaths.assertWritable(filePath);
+}
 
 function recoveryDirectory(): string {
   return path.join(app.getPath('userData'), 'recovery');
@@ -70,6 +96,25 @@ function createWindow(): BrowserWindow {
     },
   });
 
+  // Never open external URLs inside an Electron BrowserWindow; route safe http(s) to OS browser.
+  const allowedOrigin =
+    developmentServerUrl !== undefined ? new URL(developmentServerUrl).origin : 'file://';
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (classifyNavigationUrl(url, allowedOrigin) === 'external') {
+      void shell.openExternal(url);
+    }
+    return { action: 'deny' };
+  });
+  win.webContents.on('will-navigate', (event, url) => {
+    const decision = classifyNavigationUrl(url, allowedOrigin);
+    if (decision !== 'allow') {
+      event.preventDefault();
+      if (decision === 'external') {
+        void shell.openExternal(url);
+      }
+    }
+  });
+
   if (developmentServerUrl !== undefined) {
     void win.loadURL(developmentServerUrl);
   } else {
@@ -85,22 +130,26 @@ function createWindow(): BrowserWindow {
 
 function registerIpc(): void {
   ipcMain.handle(IPC.pickOpen, async () => {
-    const result = await dialog.showOpenDialog(mainWindow!, {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const opts: OpenDialogOptions = {
       properties: ['openFile'],
       filters: [
         { name: 'Documents', extensions: ['docx', 'odt', 'rtf', 'txt', 'md', 'html', 'htm'] },
         { name: 'Word', extensions: ['docx'] },
         { name: 'All', extensions: ['*'] },
       ],
-    });
+    };
+    const result = win !== null ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     const filePath = result.filePaths[0];
     if (result.canceled || filePath === undefined) return null;
-    const bytes = await readFileBytes(filePath);
-    return { path: filePath, bytes };
+    const approved = authorizePath(filePath);
+    const bytes = await readFileBytes(approved);
+    return { path: approved, bytes };
   });
 
   ipcMain.handle(IPC.pickSave, async (_event, defaultPath?: string) => {
-    const result = await dialog.showSaveDialog(mainWindow!, {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const opts: SaveDialogOptions = {
       defaultPath,
       filters: [
         { name: 'Word (.docx)', extensions: ['docx'] },
@@ -111,41 +160,53 @@ function registerIpc(): void {
         { name: 'HTML (.html)', extensions: ['html'] },
         { name: 'PDF (.pdf)', extensions: ['pdf'] },
       ],
-    });
+    };
+    const result = win !== null ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
     if (result.canceled || result.filePath === undefined) return null;
-    return result.filePath;
-  });
-
-  ipcMain.handle(IPC.openFile, async (_event, filePath: string) => {
-    const bytes = await readFileBytes(filePath);
-    return { path: filePath, bytes };
+    return authorizePath(result.filePath);
   });
 
   ipcMain.handle(IPC.saveFile, async (_event, request: SaveFileRequest) => {
-    await writeFileAtomic(request.path, request.bytes);
-    await clearRecovery(recoveryDirectory());
-    return { ok: true as const, path: request.path };
+    const target = assertAuthorizedWritePath(request.path);
+    await writeFileAtomic(target, request.bytes);
+    if (request.clearRecovery !== false) {
+      await clearRecovery(recoveryDirectory());
+    }
+    return { ok: true as const, path: target };
   });
 
   ipcMain.handle(IPC.saveText, async (_event, request: SaveTextRequest) => {
-    await writeTextFile(request.path, request.text);
-    return { ok: true as const, path: request.path };
+    const target = assertAuthorizedWritePath(request.path);
+    await writeTextFile(target, request.text);
+    await clearRecovery(recoveryDirectory());
+    return { ok: true as const, path: target };
   });
 
   ipcMain.handle(IPC.autosave, async (_event, request: AutosaveRequest) => {
     await writeRecovery(recoveryDirectory(), request);
   });
 
-  ipcMain.handle(IPC.getRecovery, async () => readRecovery(recoveryDirectory()));
+  ipcMain.handle(IPC.getRecovery, async () => {
+    const recovered = await readRecovery(recoveryDirectory());
+    if (recovered?.entry.documentPath !== undefined) {
+      authorizePath(recovered.entry.documentPath);
+    }
+    return recovered;
+  });
 
   ipcMain.handle(IPC.clearRecovery, async () => {
     await clearRecovery(recoveryDirectory());
   });
 
   ipcMain.handle(IPC.print, async () => {
-    const win = mainWindow;
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
     if (win === null) return;
-    await win.webContents.print({ silent: false });
+    await new Promise<void>((resolve, reject) => {
+      win.webContents.print({ silent: false }, (success, failureReason) => {
+        if (success || failureReason === 'cancelled') resolve();
+        else reject(new Error(failureReason || 'Impression annulée ou en échec.'));
+      });
+    });
   });
 
   ipcMain.handle(IPC.exportPdf, async (_event, request: ExportPdfRequest): Promise<ExportPdfResult> => {
@@ -174,21 +235,30 @@ function registerIpc(): void {
   });
 
   ipcMain.handle(IPC.spellCheck, async (_event, request: SpellCheckRequest) => {
-    return checkText(request.text, request.locale);
+    const { text, locale } = sanitizeSpellCheckRequest(request);
+    return checkText(text, locale);
+  });
+
+  ipcMain.handle(IPC.addUserWord, async (_event, request: AddUserWordRequest) => {
+    const locale = normalizeLocale(request?.locale);
+    return addUserDictionaryWord(app.getPath('userData'), request?.word, locale);
   });
 
   ipcMain.on(IPC.ready, (event) => {
     smokeLog('PAGEFORGE_READY');
     if (smokeTest) {
       event.sender.send(IPC.menuCommand, { command: 'new' });
-      smokeLog('PAGEFORGE_SMOKE_OK');
-      app.exit(0);
+      setTimeout(() => {
+        smokeLog('PAGEFORGE_SMOKE_OK');
+        app.exit(0);
+      }, 50);
     }
   });
 }
 
 app.whenReady().then(() => {
   smokeLog('PAGEFORGE_MAIN_READY');
+  void loadUserDictionary(app.getPath('userData'));
   registerIpc();
   installApplicationMenu(() => mainWindow);
   mainWindow = createWindow();

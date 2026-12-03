@@ -3,10 +3,15 @@
  */
 
 import {
+  addIndexMark,
+  addSection,
   compareDocuments,
+  insertCaption,
   insertChart,
+  insertCrossRef,
   insertEquation,
   insertFormField,
+  insertIndex,
   insertMergeField,
   insertToc,
   mergeActiveRecord,
@@ -15,9 +20,13 @@ import {
   setOrientation,
   setUniformPageBorder,
   setWatermark,
+  updateAllFields,
+  type ChartBlock,
   type DocumentModel,
 } from '@pageforge/model';
 import { createElement, useState, type ReactElement } from 'react';
+
+import type { PromptRequest } from './PromptDialog.js';
 
 export interface ToolsPanelProps {
   document: DocumentModel;
@@ -25,40 +34,87 @@ export interface ToolsPanelProps {
   selectedBlock: number;
   /** Optional baseline for comparison. */
   compareBaseline?: DocumentModel | null;
-  onSetBaseline?: (doc: DocumentModel) => void;
+  onSetBaseline?: (doc: DocumentModel | null) => void;
+  onRequestPrompt: (request: PromptRequest) => void;
+}
+
+/** RFC-4180-compatible single CSV row parser (handles quoted commas and escaped quotes). */
+function parseCsvRow(line: string): string[] {
+  const out: string[] = [];
+  let cur = '';
+  let inQuotes = false;
+  for (let i = 0; i < line.length; i += 1) {
+    const ch = line[i]!;
+    if (inQuotes) {
+      if (ch === '"' && line[i + 1] === '"') {
+        cur += '"';
+        i += 1;
+      } else if (ch === '"') {
+        inQuotes = false;
+      } else {
+        cur += ch;
+      }
+    } else if (ch === '"') {
+      inQuotes = true;
+    } else if (ch === ',') {
+      out.push(cur.trim());
+      cur = '';
+    } else {
+      cur += ch;
+    }
+  }
+  out.push(cur.trim());
+  return out;
 }
 
 export function ToolsPanel(props: ToolsPanelProps): ReactElement {
-  const { document: doc, onChange, selectedBlock, compareBaseline, onSetBaseline } = props;
+  const { document: doc, onChange, selectedBlock, compareBaseline, onSetBaseline, onRequestPrompt } = props;
   const [mergeCsv, setMergeCsv] = useState('Nom,Ville\nAlice,Paris\nBob,Lyon');
+  const [selectedMergeField, setSelectedMergeField] = useState('');
+  const [sectionIndex, setSectionIndex] = useState(0);
   const [eqLinear, setEqLinear] = useState('E = mc^2');
+  const [chartType, setChartType] = useState<ChartBlock['chartType']>('bar');
   const [chartTitle, setChartTitle] = useState('Ventes');
   const [chartCats, setChartCats] = useState('Q1,Q2,Q3');
   const [chartSeries, setChartSeries] = useState('CA:12,18,9');
   const [compareSummary, setCompareSummary] = useState('');
 
+  const safeSectionIdx = Math.min(sectionIndex, Math.max(0, doc.sections.length - 1));
+
   const applyMergeSource = () => {
     const lines = mergeCsv
-      .split(/\n/)
+      .split(/\r?\n/)
       .map((l) => l.trim())
       .filter((l) => l.length > 0);
     if (lines.length < 2) return;
-    const fields = (lines[0] ?? '').split(',').map((f) => f.trim());
+    const fields = parseCsvRow(lines[0] ?? '').filter(Boolean);
+    if (fields.length === 0) return;
     const records = lines.slice(1).map((line) => {
-      const cells = line.split(',').map((c) => c.trim());
+      const cells = parseCsvRow(line);
       const row: Record<string, string> = {};
       fields.forEach((f, i) => {
         row[f] = cells[i] ?? '';
       });
       return row;
     });
+    setSelectedMergeField(fields[0] ?? '');
     onChange(setMailMerge(doc, { fields, records, activeRecord: 0 }));
   };
 
   const insertField = () => {
-    const name = doc.mailMerge?.fields[0] ?? window.prompt('Nom du champ MERGEFIELD', 'Nom');
-    if (name === null || name === '') return;
-    onChange(insertMergeField(doc, selectedBlock, name));
+    const available = doc.mailMerge?.fields ?? [];
+    if (available.length > 0) {
+      const chosen = available.includes(selectedMergeField)
+        ? selectedMergeField
+        : (available[0] ?? '');
+      if (chosen !== '') onChange(insertMergeField(doc, selectedBlock, chosen));
+      return;
+    }
+    onRequestPrompt({
+      title: 'Nom du champ MERGEFIELD',
+      defaultValue: 'Nom',
+      onSubmit: (name) => onChange(insertMergeField(doc, selectedBlock, name)),
+    });
   };
 
   const runMerge = () => {
@@ -66,16 +122,19 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
   };
 
   const addForm = (kind: 'text' | 'checkbox' | 'dropdown') => {
-    const name = window.prompt('Nom du champ formulaire', kind === 'checkbox' ? 'Accord' : 'Champ');
-    if (name === null || name === '') return;
-    onChange(
-      insertFormField(doc, selectedBlock + 1, {
-        name,
-        kind,
-        value: kind === 'checkbox' ? false : '',
-        options: kind === 'dropdown' ? ['A', 'B', 'C'] : undefined,
-      }),
-    );
+    onRequestPrompt({
+      title: 'Nom du champ formulaire',
+      defaultValue: kind === 'checkbox' ? 'Accord' : 'Champ',
+      onSubmit: (name) =>
+        onChange(
+          insertFormField(doc, selectedBlock + 1, {
+            name,
+            kind,
+            value: kind === 'checkbox' ? false : '',
+            options: kind === 'dropdown' ? ['A', 'B', 'C'] : undefined,
+          }),
+        ),
+    });
   };
 
   const addEquation = () => {
@@ -96,7 +155,7 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
     onChange(
       insertChart(doc, selectedBlock + 1, {
         title: chartTitle,
-        chartType: 'bar',
+        chartType,
         categories,
         series,
       }),
@@ -104,35 +163,97 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
   };
 
   const addToc = () => {
-    onChange(insertToc(doc, selectedBlock + 1));
+    onChange(updateAllFields(insertToc(doc, selectedBlock + 1)));
+  };
+
+  const refreshFields = () => {
+    onChange(updateAllFields(doc));
+  };
+
+  const addCaptionBlock = () => {
+    onRequestPrompt({
+      title: 'Texte de la légende (Figure)',
+      defaultValue: 'Schéma',
+      onSubmit: (text) => onChange(insertCaption(doc, selectedBlock + 1, 'Figure', text)),
+    });
+  };
+
+  const addCrossRefBlock = () => {
+    const firstBookmark = doc.body.find(
+      (b) => b.type === 'paragraph' && b.bookmark !== undefined,
+    );
+    const defaultTarget =
+      firstBookmark?.type === 'paragraph' && firstBookmark.bookmark !== undefined
+        ? firstBookmark.bookmark
+        : '_Ref1';
+    onRequestPrompt({
+      title: 'Signet cible du renvoi',
+      defaultValue: defaultTarget,
+      onSubmit: (target) =>
+        onChange(
+          updateAllFields(
+            insertCrossRef(doc, selectedBlock + 1, {
+              target,
+              kind: 'bookmark',
+              display: 'text',
+            }),
+          ),
+        ),
+    });
+  };
+
+  const addIndexTerm = () => {
+    onRequestPrompt({
+      title: 'Terme à indexer',
+      placeholder: 'Mot-clé…',
+      onSubmit: (term) => onChange(addIndexMark(doc, { term, blockIndex: selectedBlock })),
+    });
+  };
+
+  const addIndexBlock = () => {
+    onChange(updateAllFields(insertIndex(doc, selectedBlock + 1)));
+  };
+
+  const insertSectionBreak = () => {
+    onChange(addSection(doc));
   };
 
   const applyColumns = (count: number) => {
-    onChange(setColumns(doc, 0, { count, spaceTwips: 720, equalWidth: true }));
+    onChange(setColumns(doc, safeSectionIdx, { count, spaceTwips: 720, equalWidth: true }));
   };
 
   const toggleLandscape = () => {
     const orient =
-      doc.sections[0]?.pageSetup.orientation === 'landscape' ? 'portrait' : 'landscape';
-    onChange(setOrientation(doc, 0, orient));
+      doc.sections[safeSectionIdx]?.pageSetup.orientation === 'landscape' ? 'portrait' : 'landscape';
+    onChange(setOrientation(doc, safeSectionIdx, orient));
   };
 
   const addBorder = () => {
-    onChange(setUniformPageBorder(doc, 0, { style: 'single', size: 24, color: '000000', space: 24 }));
+    onChange(
+      setUniformPageBorder(doc, safeSectionIdx, {
+        style: 'single',
+        size: 24,
+        color: '000000',
+        space: 24,
+      }),
+    );
   };
 
   const addWatermark = () => {
-    const text = window.prompt('Texte du filigrane', 'BROUILLON');
-    if (text === null || text === '') return;
-    onChange(
-      setWatermark(doc, 0, {
-        kind: 'text',
-        text,
-        opacity: 0.3,
-        rotationDeg: -45,
-        color: 'C0C0C0',
-      }),
-    );
+    onRequestPrompt({
+      title: 'Texte du filigrane',
+      defaultValue: 'BROUILLON',
+      onSubmit: (text) =>
+        onChange(
+          setWatermark(doc, safeSectionIdx, {
+            kind: 'text',
+            text,
+            opacity: 0.3,
+            rotationDeg: -45,
+            color: 'C0C0C0',
+          }),
+        ),
+    });
   };
 
   const doCompare = () => {
@@ -148,6 +269,8 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
     );
   };
 
+  const mergeFields = doc.mailMerge?.fields ?? [];
+
   return createElement(
     'aside',
     { className: 'pf-tools', 'aria-label': 'Outils avancés' },
@@ -160,6 +283,18 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
       onChange: (e: { target: { value: string } }) => setMergeCsv(e.target.value),
       style: { width: '100%', fontFamily: 'ui-monospace, monospace', fontSize: '12px' },
     }),
+    mergeFields.length > 0
+      ? createElement(
+          'select',
+          {
+            'aria-label': 'Champ de fusion',
+            value: mergeFields.includes(selectedMergeField) ? selectedMergeField : mergeFields[0],
+            onChange: (e: { target: { value: string } }) => setSelectedMergeField(e.target.value),
+            style: { width: '100%', marginBottom: 4 },
+          },
+          ...mergeFields.map((f) => createElement('option', { key: f, value: f }, f)),
+        )
+      : null,
     createElement(
       'div',
       { className: 'pf-reviews-actions' },
@@ -193,6 +328,19 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
     createElement('p', { className: 'pf-hint' }, '^ exposant · _ indice · a/b fraction · sqrt(x)'),
     createElement('button', { type: 'button', onClick: addEquation }, 'Insérer équation'),
     createElement('h3', null, 'Graphique'),
+    createElement(
+      'select',
+      {
+        'aria-label': 'Type de graphique',
+        value: chartType,
+        onChange: (e: { target: { value: string } }) =>
+          setChartType(e.target.value as ChartBlock['chartType']),
+        style: { width: '100%', marginBottom: 4 },
+      },
+      createElement('option', { value: 'bar' }, 'Barres'),
+      createElement('option', { value: 'line' }, 'Courbes'),
+      createElement('option', { value: 'pie' }, 'Secteurs (camembert)'),
+    ),
     createElement('input', {
       'aria-label': 'Titre du graphique',
       value: chartTitle,
@@ -214,10 +362,38 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
       style: { width: '100%', marginBottom: 4 },
       placeholder: 'CA:12,18,9',
     }),
-    createElement('button', { type: 'button', onClick: addChart }, 'Insérer graphique barre'),
-    createElement('h3', null, 'Table des matières'),
-    createElement('button', { type: 'button', onClick: addToc }, 'Insérer TdM'),
+    createElement('button', { type: 'button', onClick: addChart }, 'Insérer graphique'),
+    createElement('h3', null, 'Références'),
+    createElement(
+      'div',
+      { className: 'pf-reviews-actions' },
+      createElement('button', { type: 'button', onClick: addToc }, 'Insérer TdM'),
+      createElement('button', { type: 'button', onClick: refreshFields }, 'Actualiser champs'),
+      createElement('button', { type: 'button', onClick: addCaptionBlock }, 'Légende'),
+      createElement('button', { type: 'button', onClick: addCrossRefBlock }, 'Renvoi'),
+      createElement('button', { type: 'button', onClick: addIndexTerm }, 'Marquer index'),
+      createElement('button', { type: 'button', onClick: addIndexBlock }, 'Insérer index'),
+    ),
     createElement('h3', null, 'Mise en page'),
+    doc.sections.length > 1
+      ? createElement(
+          'select',
+          {
+            'aria-label': 'Section cible',
+            value: String(safeSectionIdx),
+            onChange: (e: { target: { value: string } }) =>
+              setSectionIndex(Number.parseInt(e.target.value, 10) || 0),
+            style: { width: '100%', marginBottom: 4 },
+          },
+          ...doc.sections.map((s, i) =>
+            createElement(
+              'option',
+              { key: i, value: String(i) },
+              `Section ${String(i + 1)} (${s.pageSetup.orientation})`,
+            ),
+          ),
+        )
+      : null,
     createElement(
       'div',
       { className: 'pf-reviews-actions' },
@@ -227,9 +403,27 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
       createElement('button', { type: 'button', onClick: toggleLandscape }, 'Orientation'),
       createElement('button', { type: 'button', onClick: addBorder }, 'Bordures'),
       createElement('button', { type: 'button', onClick: addWatermark }, 'Filigrane'),
+      createElement('button', { type: 'button', onClick: insertSectionBreak }, '+ Section'),
     ),
     createElement('h3', null, 'Comparaison'),
-    createElement('button', { type: 'button', onClick: doCompare }, 'Comparer / référence'),
+    createElement(
+      'div',
+      { className: 'pf-reviews-actions' },
+      createElement('button', { type: 'button', onClick: doCompare }, 'Comparer / référence'),
+      compareBaseline !== null && compareBaseline !== undefined
+        ? createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: () => {
+                onSetBaseline?.(null);
+                setCompareSummary('');
+              },
+            },
+            'Effacer réf.',
+          )
+        : null,
+    ),
     compareSummary !== ''
       ? createElement('p', { className: 'pf-hint' }, compareSummary)
       : null,

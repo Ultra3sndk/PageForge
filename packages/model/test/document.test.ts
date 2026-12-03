@@ -3,19 +3,37 @@ import { describe, expect, it } from 'vitest';
 import {
   addComment,
   addFootnote,
+  addIndexMark,
   addRevision,
+  addSection,
+  addTableColumn,
+  addTableRow,
   createEmptyDocument,
   createHistory,
+  deleteComment,
+  DOCUMENT_SCHEMA_VERSION,
   documentFromPlainText,
   documentPlainText,
+  documentStats,
   ensureHeaderFooter,
   findInDocument,
+  formatParagraphRange,
   formatParagraphRuns,
+  insertBlock,
   pushHistory,
+  redo,
+  removeBlock,
+  removeTableColumn,
+  removeTableRow,
   replaceAllInDocument,
   setParagraphAlign,
   setParagraphStyle,
   undo,
+  updateHeaderFooterText,
+  updateParagraphTextPreservingRuns,
+  updateTableCellText,
+  type Paragraph,
+  type Table,
 } from '../src/index.js';
 
 describe('DocumentModel', () => {
@@ -47,43 +65,185 @@ describe('DocumentModel', () => {
     expect(block.runs[0]?.color).toBe('C41E3A');
   });
 
-  it('finds and replaces text', () => {
-    const doc = documentFromPlainText('foo bar foo');
+  it('finds and replaces text while preserving run formatting and Unicode case-folding', () => {
+    let doc = createEmptyDocument();
+    doc = {
+      ...doc,
+      body: [
+        {
+          type: 'paragraph',
+          runs: [
+            { text: 'foo ', bold: true },
+            { text: 'bar', link: 'https://example.org' },
+            { text: ' foo', italic: true },
+            { text: '', noteRef: { kind: 'footnote', id: 'fn-1' } },
+          ],
+        },
+      ],
+    };
     expect(findInDocument(doc, 'foo')).toHaveLength(2);
     const result = replaceAllInDocument(doc, 'foo', 'baz');
     expect(result.count).toBe(2);
     expect(documentPlainText(result.document)).toBe('baz bar baz');
+    const p = result.document.body[0] as Paragraph;
+    expect(p.runs.some((r) => r.bold === true && r.text.includes('baz'))).toBe(true);
+    expect(p.runs.some((r) => r.link === 'https://example.org')).toBe(true);
+    expect(p.runs.some((r) => r.noteRef?.id === 'fn-1')).toBe(true);
+
+    // Unicode case-folding where toLowerCase() changes string length (İ -> i + U+0307)
+    const uni = documentFromPlainText('İstanbul foo');
+    const uniMatches = findInDocument(uni, 'foo');
+    expect(uniMatches).toHaveLength(1);
+    expect(uniMatches[0]?.start).toBe(9);
+    const uniRep = replaceAllInDocument(uni, 'foo', 'bar');
+    expect(documentPlainText(uniRep.document)).toBe('İstanbul bar');
   });
 
-  it('undoes an edit via history', () => {
+  it('updates paragraph text without destroying inline formatting or non-text runs', () => {
+    const para: Paragraph = {
+      type: 'paragraph',
+      bodyXml: '<w:p/>',
+      runs: [
+        { text: 'Hello ', bold: true },
+        { text: 'world', italic: true },
+        { text: '', noteRef: { kind: 'footnote', id: 'fn-1' } },
+      ],
+    };
+    const updated = updateParagraphTextPreservingRuns(para, 'Hello PageForge');
+    expect(updated.runs.map((r) => r.text).join('')).toBe('Hello PageForge');
+    expect(updated.bodyXml).toBeUndefined();
+    expect(updated.runs[0]?.bold).toBe(true);
+    expect(updated.runs.some((r) => r.noteRef?.id === 'fn-1')).toBe(true);
+  });
+
+  it('shifts comment/revision/index anchors on insertBlock/removeBlock and guards OOB', () => {
+    let doc = documentFromPlainText('A\nB');
+    const cm = addComment(doc, { author: 'Ada', text: 'Note', startBlock: 1, endBlock: 1 });
+    doc = cm.document;
+    doc = addRevision(doc, { kind: 'insert', author: 'Ada', blockIndex: 1, text: '!' });
+    doc = addIndexMark(doc, { term: 'B', blockIndex: 1 });
+
+    doc = insertBlock(doc, 0, { type: 'paragraph', runs: [{ text: 'Prepended' }] });
+    expect(doc.comments[0]?.startBlock).toBe(2);
+    expect(doc.revisions[0]?.blockIndex).toBe(2);
+    expect(doc.indexMarks?.[0]?.blockIndex).toBe(2);
+
+    doc = removeBlock(doc, 0);
+    expect(doc.comments[0]?.startBlock).toBe(1);
+    expect(doc.revisions[0]?.blockIndex).toBe(1);
+    expect(doc.indexMarks?.[0]?.blockIndex).toBe(1);
+
+    // Out-of-bounds removeBlock must be a safe no-op.
+    const unchanged = removeBlock(doc, 99);
+    expect(unchanged.body).toHaveLength(doc.body.length);
+  });
+
+  it('undoes and redoes edits via history and enforces limit', () => {
     const initial = documentFromPlainText('a');
-    let history = createHistory(initial);
+    let history = createHistory(initial, 2);
     history = pushHistory(history, documentFromPlainText('b'));
-    expect(documentPlainText(history.present)).toBe('b');
+    history = pushHistory(history, documentFromPlainText('c'));
+    history = pushHistory(history, documentFromPlainText('d'));
+    expect(history.past).toHaveLength(2);
+    expect(documentPlainText(history.present)).toBe('d');
     history = undo(history);
-    expect(documentPlainText(history.present)).toBe('a');
+    expect(documentPlainText(history.present)).toBe('c');
+    history = redo(history);
+    expect(documentPlainText(history.present)).toBe('d');
   });
 
-  it('adds footnotes, comments, revisions and header/footer', () => {
+  it('preserves sections 1..N in ensureHeaderFooter and deletes nested comment replies', () => {
     let doc = documentFromPlainText('Body');
-    const fn = addFootnote(doc, 'A note');
+    doc = addSection(doc, { orientation: 'landscape' });
+    doc = ensureHeaderFooter(doc, 0);
+    expect(doc.sections).toHaveLength(2);
+    expect(doc.sections[1]?.pageSetup.orientation).toBe('landscape');
+    expect(doc.sections[0]?.header).toBeDefined();
+    expect(doc.sections[0]?.footer).toBeDefined();
+
+    const fn = addFootnote(doc, 'A note', 0);
     doc = fn.document;
     expect(doc.footnotes[0]?.id).toBe(fn.id);
     expect(doc.endnotes).toEqual([]);
-    const cm = addComment(doc, { author: 'Ada', text: 'Look', startBlock: 0, endBlock: 0 });
-    doc = cm.document;
-    expect(doc.comments).toHaveLength(1);
-    doc = addRevision(doc, { kind: 'insert', author: 'Ada', blockIndex: 0, text: 'x' });
-    expect(doc.trackChanges).toBe(true);
-    doc = ensureHeaderFooter(doc);
-    expect(doc.sections[0]?.header).toBeDefined();
-    expect(doc.sections[0]?.footer).toBeDefined();
+
+    const root = addComment(doc, { author: 'Ada', text: 'Root', startBlock: 0, endBlock: 0 });
+    doc = root.document;
+    const child = addComment(doc, {
+      author: 'Bob',
+      text: 'Child',
+      startBlock: 0,
+      endBlock: 0,
+      parentId: root.id,
+    });
+    doc = child.document;
+    const grand = addComment(doc, {
+      author: 'Cara',
+      text: 'Grandchild',
+      startBlock: 0,
+      endBlock: 0,
+      parentId: child.id,
+    });
+    doc = grand.document;
+    doc = deleteComment(doc, root.id);
+    expect(doc.comments).toHaveLength(0);
+    const p0 = doc.body[0] as Paragraph;
+    expect(p0.runs.some((r) => r.commentRef !== undefined)).toBe(false);
+  });
+
+  it('sets schemaVersion, formats intra-paragraph ranges, edits tables & headers, and counts stats', () => {
+    const empty = createEmptyDocument('Spec');
+    expect(empty.schemaVersion).toBe(DOCUMENT_SCHEMA_VERSION);
+
+    let doc = documentFromPlainText("Bonjour l'équipe PageForge");
+    // Format strictly "l'équipe" (offsets 8..16) as bold without affecting neighbours.
+    doc = formatParagraphRange(doc, 0, 8, 16, { bold: true });
+    const p = doc.body[0] as Paragraph;
+    expect(p.runs).toHaveLength(3);
+    expect(p.runs[0]).toMatchObject({ text: 'Bonjour ' });
+    expect(p.runs[1]).toMatchObject({ text: "l'équipe", bold: true });
+    expect(p.runs[2]).toMatchObject({ text: ' PageForge' });
+
+    const stats = documentStats(doc);
+    expect(stats.words).toBe(3);
+    expect(stats.characters).toBe("Bonjour l'équipe PageForge".length);
+    expect(stats.paragraphs).toBe(1);
+
+    // Table editing helpers
+    doc = insertBlock(doc, 1, {
+      type: 'table',
+      rows: [
+        {
+          cells: [
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'A1' }] }] },
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'B1' }] }] },
+          ],
+        },
+      ],
+    });
+    doc = updateTableCellText(doc, 1, 0, 1, 'B1-mod');
+    doc = addTableRow(doc, 1);
+    doc = addTableColumn(doc, 1);
+    let tbl = doc.body[1] as Table;
+    expect(tbl.rows).toHaveLength(2);
+    expect(tbl.rows[0]?.cells).toHaveLength(3);
+    expect(documentPlainText(doc)).toContain('B1-mod');
+    doc = removeTableRow(doc, 1, 1);
+    doc = removeTableColumn(doc, 1, 2);
+    tbl = doc.body[1] as Table;
+    expect(tbl.rows).toHaveLength(1);
+    expect(tbl.rows[0]?.cells).toHaveLength(2);
+
+    // Header/footer editing helper
+    doc = ensureHeaderFooter(doc, 0);
+    doc = updateHeaderFooterText(doc, 0, 'header', 'Rapport Q4');
+    const hdrP = doc.sections[0]?.header?.blocks[0] as Paragraph;
+    expect(hdrP.runs.map((r) => r.text).join('')).toBe('Rapport Q4');
   });
 });
 
 describe('Drawing helpers', () => {
-  it('inserts image, shape and text box', async () => {
-    const { insertImage, insertShape, insertTextBox, setDrawingWrap } = await import(
+  it('inserts, wraps and resizes image, shape and text box', async () => {
+    const { insertImage, insertShape, insertTextBox, resizeDrawing, setDrawingWrap } = await import(
       '../src/drawing.js'
     );
     let doc = documentFromPlainText('Host');
@@ -91,10 +251,13 @@ describe('Drawing helpers', () => {
     doc = insertShape(doc, { at: 2, shapeType: 'rect' });
     doc = insertTextBox(doc, { at: 3, text: 'box' });
     doc = setDrawingWrap(doc, 1, 'square');
+    doc = resizeDrawing(doc, 1, 400, 300);
     expect(doc.body.filter((b) => b.type === 'image')).toHaveLength(1);
     expect(doc.body.filter((b) => b.type === 'shape')).toHaveLength(1);
     expect(doc.body.filter((b) => b.type === 'textBox')).toHaveLength(1);
     const img = doc.body.find((b) => b.type === 'image');
     expect(img?.type === 'image' && img.geometry?.wrap).toBe('square');
+    expect(img?.type === 'image' && img.widthPx).toBe(400);
+    expect(img?.type === 'image' && img.heightPx).toBe(300);
   });
 });

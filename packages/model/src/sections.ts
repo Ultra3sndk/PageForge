@@ -26,7 +26,7 @@ export function addSection(
   const sections = [...doc.sections, { pageSetup }];
   const withBreak = insertBlock(doc, doc.body.length, {
     type: 'sectionBreak',
-    sectionIndex: doc.sections.length - 1,
+    sectionIndex: Math.max(0, doc.sections.length - 1),
   });
   return {
     ...withBreak,

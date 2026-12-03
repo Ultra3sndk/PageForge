@@ -5,10 +5,12 @@
 import { insertBlock } from './document.js';
 import { linearToOmml } from './omml.js';
 import type {
+  Block,
   ChartBlock,
   DocumentModel,
   EquationBlock,
   FormFieldBlock,
+  HeaderFooter,
   MailMerge,
   Paragraph,
   Run,
@@ -27,26 +29,72 @@ export function insertMergeField(
 ): DocumentModel {
   const block = doc.body[paragraphIndex];
   if (block === undefined || block.type !== 'paragraph') return doc;
+  const safeName = fieldName.replace(/"/g, '');
+  const formattedName = /\s/.test(safeName) ? `"${safeName}"` : safeName;
   const run: Run = {
     text: `«${fieldName}»`,
-    field: { instruction: `MERGEFIELD ${fieldName}`, result: `«${fieldName}»`, dirty: true },
+    field: { instruction: `MERGEFIELD ${formattedName}`, result: `«${fieldName}»`, dirty: true },
   };
   const next = [...doc.body];
-  next[paragraphIndex] = { ...block, runs: [...block.runs, run] };
+  next[paragraphIndex] = {
+    ...block,
+    runs: [...block.runs, run],
+    bodyXml: undefined,
+    rawRels: undefined,
+  };
   return { ...doc, body: next };
 }
 
-/** Merges the active record into a copy of the document (result fields filled). */
+/** Extracts the target field name from a MERGEFIELD instruction (handles quotes and switches). */
+function parseMergeFieldName(instruction: string): string | undefined {
+  const m = /^\s*MERGEFIELD\s+(?:"([^"]+)"|([^\s\\]+))/i.exec(instruction);
+  return m?.[1] ?? m?.[2];
+}
+
+function mapBlocksDeep(blocks: Block[], fn: (p: Paragraph) => Paragraph): Block[] {
+  return blocks.map((block): Block => {
+    if (block.type === 'paragraph') return fn(block);
+    if (block.type === 'table') {
+      return {
+        ...block,
+        rows: block.rows.map((row) => ({
+          ...row,
+          cells: row.cells.map((cell) => ({
+            ...cell,
+            blocks: mapBlocksDeep(cell.blocks, fn),
+          })),
+        })),
+      };
+    }
+    if (block.type === 'textBox') {
+      return { ...block, blocks: mapBlocksDeep(block.blocks, fn) };
+    }
+    return block;
+  });
+}
+
+function mapHeaderFooter(
+  hf: HeaderFooter | undefined,
+  fn: (p: Paragraph) => Paragraph,
+): HeaderFooter | undefined {
+  if (hf === undefined) return undefined;
+  return { blocks: mapBlocksDeep(hf.blocks, fn) };
+}
+
+/** Merges the active record into a copy of the document (body, tables, textBoxes, headers/footers). */
 export function mergeActiveRecord(doc: DocumentModel): DocumentModel {
   const merge = doc.mailMerge;
   if (merge === undefined) return doc;
   const record = merge.records[merge.activeRecord ?? 0];
   if (record === undefined) return doc;
-  const body = doc.body.map((block) => {
-    if (block.type !== 'paragraph') return block;
+
+  const mergeParagraph = (block: Paragraph): Paragraph => {
+    let changed = false;
     const runs = block.runs.map((run) => {
-      if (run.field?.instruction.startsWith('MERGEFIELD ') !== true) return run;
-      const name = run.field.instruction.slice('MERGEFIELD '.length).trim();
+      if (run.field === undefined) return run;
+      const name = parseMergeFieldName(run.field.instruction);
+      if (name === undefined) return run;
+      changed = true;
       const value = record[name] ?? '';
       return {
         ...run,
@@ -54,9 +102,21 @@ export function mergeActiveRecord(doc: DocumentModel): DocumentModel {
         field: { ...run.field, result: value, dirty: false },
       };
     });
-    return { ...block, runs };
-  });
-  return { ...doc, body };
+    if (!changed) return block;
+    return { ...block, runs, bodyXml: undefined, rawRels: undefined };
+  };
+
+  const body = mapBlocksDeep(doc.body, mergeParagraph);
+  const sections = doc.sections.map((section) => ({
+    ...section,
+    header: mapHeaderFooter(section.header, mergeParagraph),
+    footer: mapHeaderFooter(section.footer, mergeParagraph),
+    headerFirst: mapHeaderFooter(section.headerFirst, mergeParagraph),
+    footerFirst: mapHeaderFooter(section.footerFirst, mergeParagraph),
+    headerEven: mapHeaderFooter(section.headerEven, mergeParagraph),
+    footerEven: mapHeaderFooter(section.footerEven, mergeParagraph),
+  }));
+  return { ...doc, body, sections };
 }
 
 /** Produces one document per mail-merge record. */
@@ -105,50 +165,47 @@ export function insertChart(
   return insertBlock(doc, at, { type: 'chart', ...chart });
 }
 
-/** Evaluates PAGE / NUMPAGES / DATE field results for display. */
+/** Evaluates PAGE / NUMPAGES / DATE / TIME / TITLE field results for display. */
 export function evaluateSimpleField(
   instruction: string,
-  ctx: { page: number; pages: number; nowIso?: string },
+  ctx: { page: number; pages: number; nowIso?: string; title?: string },
 ): string {
-  const upper = instruction.trim().toUpperCase();
-  if (upper === 'PAGE') return String(ctx.page);
-  if (upper === 'NUMPAGES') return String(ctx.pages);
-  if (upper.startsWith('DATE')) return (ctx.nowIso ?? new Date().toISOString()).slice(0, 10);
-  if (upper.startsWith('TIME')) return (ctx.nowIso ?? new Date().toISOString()).slice(11, 19);
-  if (upper.startsWith('TITLE')) return '';
+  const keyword = instruction.trim().split(/[\s\\]/)[0]?.toUpperCase() ?? '';
+  if (keyword === 'PAGE') return String(ctx.page);
+  if (keyword === 'NUMPAGES') return String(ctx.pages);
+  if (keyword === 'DATE') return (ctx.nowIso ?? new Date().toISOString()).slice(0, 10);
+  if (keyword === 'TIME') return (ctx.nowIso ?? new Date().toISOString()).slice(11, 19);
+  if (keyword === 'TITLE') return ctx.title ?? '';
   return instruction;
 }
 
-/** Refreshes PAGE/NUMPAGES in header/footer paragraphs. */
+/** Refreshes PAGE/NUMPAGES/DATE/TIME/TITLE in header/footer paragraphs (including tables). */
 export function refreshPageFields(doc: DocumentModel, page = 1, pages = 1): DocumentModel {
-  const patchHf = (blocks: DocumentModel['body']): DocumentModel['body'] =>
-    blocks.map((block) => {
-      if (block.type !== 'paragraph') return block;
-      const runs = block.runs.map((run) => {
-        if (run.field === undefined) return run;
-        const result = evaluateSimpleField(run.field.instruction, { page, pages });
-        if (result === run.field.instruction && run.field.result !== undefined) return run;
-        return { ...run, text: result || run.text, field: { ...run.field, result, dirty: false } };
+  const patchPara = (block: Paragraph): Paragraph => {
+    let changed = false;
+    const runs = block.runs.map((run) => {
+      if (run.field === undefined) return run;
+      const result = evaluateSimpleField(run.field.instruction, {
+        page,
+        pages,
+        title: doc.meta.title,
       });
-      return { ...block, runs } satisfies Paragraph;
+      if (result === run.field.instruction && run.field.result !== undefined) return run;
+      changed = true;
+      return { ...run, text: result, field: { ...run.field, result, dirty: false } };
     });
+    if (!changed) return block;
+    return { ...block, runs, bodyXml: undefined, rawRels: undefined };
+  };
 
   const sections = doc.sections.map((section) => ({
     ...section,
-    header: section.header !== undefined ? { blocks: patchHf(section.header.blocks) } : undefined,
-    footer: section.footer !== undefined ? { blocks: patchHf(section.footer.blocks) } : undefined,
-    headerFirst:
-      section.headerFirst !== undefined
-        ? { blocks: patchHf(section.headerFirst.blocks) }
-        : undefined,
-    footerFirst:
-      section.footerFirst !== undefined
-        ? { blocks: patchHf(section.footerFirst.blocks) }
-        : undefined,
-    headerEven:
-      section.headerEven !== undefined ? { blocks: patchHf(section.headerEven.blocks) } : undefined,
-    footerEven:
-      section.footerEven !== undefined ? { blocks: patchHf(section.footerEven.blocks) } : undefined,
+    header: mapHeaderFooter(section.header, patchPara),
+    footer: mapHeaderFooter(section.footer, patchPara),
+    headerFirst: mapHeaderFooter(section.headerFirst, patchPara),
+    footerFirst: mapHeaderFooter(section.footerFirst, patchPara),
+    headerEven: mapHeaderFooter(section.headerEven, patchPara),
+    footerEven: mapHeaderFooter(section.footerEven, patchPara),
   }));
   return { ...doc, sections };
 }

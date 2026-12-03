@@ -8,6 +8,8 @@ declare global {
     | { command: 'save-as' }
     | { command: 'export-pdf' }
     | { command: 'print' }
+    | { command: 'undo' }
+    | { command: 'redo' }
     | { command: 'zoom-in' }
     | { command: 'zoom-out' }
     | { command: 'zoom-reset' }
@@ -27,8 +29,11 @@ declare global {
   interface PageForgeBridge {
     pickOpen: () => Promise<{ path: string; bytes: Uint8Array } | null>;
     pickSave: (defaultPath?: string) => Promise<string | null>;
-    openFile: (filePath: string) => Promise<{ path: string; bytes: Uint8Array }>;
-    saveFile: (request: { path: string; bytes: Uint8Array }) => Promise<{ ok: true; path: string }>;
+    saveFile: (request: {
+      path: string;
+      bytes: Uint8Array;
+      clearRecovery?: boolean;
+    }) => Promise<{ ok: true; path: string }>;
     saveText: (request: { path: string; text: string }) => Promise<{ ok: true; path: string }>;
     autosave: (request: {
       name: string;
@@ -36,7 +41,7 @@ declare global {
       bytes: Uint8Array;
     }) => Promise<void>;
     getRecovery: () => Promise<{
-      entry: { file: string; documentPath?: string; name: string; savedAt: string };
+      entry: { schemaVersion?: number; file: string; documentPath?: string; name: string; savedAt: string };
       bytes: Uint8Array;
     } | null>;
     clearRecovery: () => Promise<void>;
@@ -60,6 +65,7 @@ declare global {
         locale: SpellLocale;
       }>;
     }>;
+    addUserWord: (request: { word: string; locale: SpellLocale }) => Promise<{ ok: true; word: string }>;
     ready: () => void;
     onMenuCommand: (listener: (command: PageForgeMenuCommand) => void) => () => void;
   }
@@ -67,6 +73,4 @@ declare global {
   interface Window {
     pageforge: PageForgeBridge;
   }
-
-  const __PAGEFORGE_VERSION__: string;
 }

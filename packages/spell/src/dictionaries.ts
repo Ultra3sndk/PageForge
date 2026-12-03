@@ -11,10 +11,10 @@ import { dirname, join } from 'node:path';
 
 import nspell from 'nspell';
 
-import { GRAMMAR_RULES, type SpellLocale } from './grammar.js';
+import { GRAMMAR_RULES, normalizeLocale, type SpellLocale } from './grammar.js';
 
 export type { SpellLocale };
-export { GRAMMAR_RULES };
+export { GRAMMAR_RULES, normalizeLocale };
 
 type NSpell = ReturnType<typeof nspell>;
 
@@ -25,7 +25,12 @@ const LOCALE_PACKAGES: Record<SpellLocale, string> = {
 };
 
 let requireFn: NodeRequire | undefined;
-let cache: Partial<Record<SpellLocale, NSpell>> | undefined;
+const cache: Partial<Record<SpellLocale, NSpell>> = {};
+const personalWords: Record<SpellLocale, Set<string>> = {
+  fr: new Set(),
+  en: new Set(),
+  de: new Set(),
+};
 
 function nodeRequire(): NodeRequire {
   if (requireFn === undefined) {
@@ -41,23 +46,51 @@ function loadHunspellFromPackage(packageName: string): NSpell {
   return nspell(aff, dic);
 }
 
-/** Ensures dictionaries are loaded (idempotent). Call from Node only. */
-export function ensureDictionaries(): Record<SpellLocale, NSpell> {
-  if (cache === undefined) {
-    cache = {
-      fr: loadHunspellFromPackage(LOCALE_PACKAGES.fr),
-      en: loadHunspellFromPackage(LOCALE_PACKAGES.en),
-      de: loadHunspellFromPackage(LOCALE_PACKAGES.de),
-    };
+/** Lazily loads a single locale's Hunspell dictionary on demand (avoids blocking main on unused locales). */
+export function getDictionary(locale: SpellLocale): NSpell {
+  const safe = normalizeLocale(locale);
+  let loaded = cache[safe];
+  if (loaded === undefined) {
+    loaded = loadHunspellFromPackage(LOCALE_PACKAGES[safe]);
+    if (personalWords[safe].size > 0) {
+      loaded.personal(Array.from(personalWords[safe]).join('\n'));
+    }
+    cache[safe] = loaded;
   }
-  return cache as Record<SpellLocale, NSpell>;
+  return loaded;
 }
 
-/** Live Hunspell instances — lazy so importing this module does not touch disk until used. */
+/** Registers extra personal words without forcing eager disk loads of unused dictionaries. */
+export function registerPersonalWords(
+  locale: SpellLocale | 'all',
+  words: readonly string[],
+): void {
+  const targets: SpellLocale[] = locale === 'all' ? ['fr', 'en', 'de'] : [normalizeLocale(locale)];
+  const cleaned = words.map((w) => w.trim()).filter((w) => w.length > 0);
+  if (cleaned.length === 0) return;
+  for (const loc of targets) {
+    for (const w of cleaned) personalWords[loc].add(w);
+    const loaded = cache[loc];
+    if (loaded !== undefined) {
+      loaded.personal(cleaned.join('\n'));
+    }
+  }
+}
+
+/** Ensures all dictionaries are loaded (idempotent). Call from Node only. */
+export function ensureDictionaries(): Record<SpellLocale, NSpell> {
+  return {
+    fr: getDictionary('fr'),
+    en: getDictionary('en'),
+    de: getDictionary('de'),
+  };
+}
+
+/** Live Hunspell instances — lazy per-locale so only the requested dictionary touches disk. */
 export const DICTIONARIES: Record<SpellLocale, NSpell> = new Proxy({} as Record<SpellLocale, NSpell>, {
   get(_target, prop: string | symbol) {
     if (prop === 'fr' || prop === 'en' || prop === 'de') {
-      return ensureDictionaries()[prop];
+      return getDictionary(prop);
     }
     return undefined;
   },
@@ -65,5 +98,5 @@ export const DICTIONARIES: Record<SpellLocale, NSpell> = new Proxy({} as Record<
 
 /** Merges extra Hunspell-like word lines (`word/flags`) into a locale dictionary. */
 export function loadHunspellWords(locale: SpellLocale, dicBody: string): void {
-  DICTIONARIES[locale].personal(dicBody);
+  getDictionary(locale).personal(dicBody);
 }

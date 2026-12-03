@@ -20,7 +20,7 @@
     "nspell": "^2.1.5"
   },
   "devDependencies": {
-    "@types/node": "^22.20.0",
+    "@types/node": "^22.20.7",
     "@types/nspell": "^2.1.6"
   }
 }

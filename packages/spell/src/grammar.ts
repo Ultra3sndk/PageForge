@@ -4,10 +4,19 @@
 
 export type SpellLocale = 'fr' | 'en' | 'de';
 
+/** Normalizes BCP-47 tags (`fr-FR`, `en-US`, `de-DE`) or unknown values to a supported SpellLocale. */
+export function normalizeLocale(raw: string | undefined): SpellLocale {
+  if (raw === undefined) return 'fr';
+  const base = raw.trim().toLowerCase().split(/[-_]/)[0];
+  if (base === 'en') return 'en';
+  if (base === 'de') return 'de';
+  return 'fr';
+}
+
 const GRAMMAR_FR: Array<{ pattern: RegExp; message: string }> = [
   { pattern: /\bje\s+suis\s+aller\b/i, message: 'Accord infinitif : « je suis allé(e) »' },
   { pattern: /\bmalgré\s+que\b/i, message: 'Préférer « bien que » à « malgré que »' },
-  { pattern: /\bau\s+jour\s+d['']aujourd['']hui\b/i, message: 'Redondance : « aujourd’hui » suffit' },
+  { pattern: /\bau\s+jour\s+d['’]aujourd['’]hui\b/i, message: 'Redondance : « aujourd’hui » suffit' },
 ];
 
 const GRAMMAR_EN: Array<{ pattern: RegExp; message: string }> = [

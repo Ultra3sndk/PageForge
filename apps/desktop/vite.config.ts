@@ -2,7 +2,6 @@
  * Renderer bundler configuration.
  */
 
-import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 
 import react from '@vitejs/plugin-react';
@@ -18,10 +17,6 @@ function contentSecurityPolicy(command: 'build' | 'serve'): Plugin {
   };
 }
 
-const { version } = JSON.parse(
-  readFileSync(fileURLToPath(new URL('./package.json', import.meta.url)), 'utf8'),
-) as { version: string };
-
 const packageAliases = [
   ['@pageforge/editor-ui/styles.css', '../../packages/editor-ui/src/styles.css'],
   ['@pageforge/spell/browser', '../../packages/spell/src/browser.ts'],
@@ -35,9 +30,6 @@ export default defineConfig(({ command }) => ({
   root: fileURLToPath(new URL('./src/renderer', import.meta.url)),
   base: './',
   plugins: [react(), contentSecurityPolicy(command)],
-  define: {
-    __PAGEFORGE_VERSION__: JSON.stringify(version),
-  },
   resolve: {
     alias: packageAliases.map(([name, relativePath]) => ({
       find: name,
@@ -48,8 +40,27 @@ export default defineConfig(({ command }) => ({
     outDir: fileURLToPath(new URL('./dist/renderer', import.meta.url)),
     emptyOutDir: true,
     sourcemap: true,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            {
+              name: 'react-vendor',
+              test: /node_modules[\\/](react|react-dom|scheduler)[\\/]/,
+            },
+            {
+              name: 'ooxml-vendor',
+              test: /node_modules[\\/](@xmldom|fflate)[\\/]/,
+            },
+          ],
+        },
+      },
+    },
   },
   server: {
     strictPort: false,
+    fs: {
+      allow: [fileURLToPath(new URL('../../..', import.meta.url))],
+    },
   },
 }));

@@ -78,10 +78,34 @@ describe('DrawingML images, shapes, text boxes', () => {
     expect(text).toContain('Hello box');
   });
 
-  it('is lossless for plain text without macros claim blocking images', () => {
+  it('is lossless for plain text without falsely marking macros as dropped', () => {
     const source = documentFromPlainText('x');
     const { report } = writeDocument(source);
-    expect(report.dropped).toContain('macros');
-    expect(isLossless(report)).toBe(false);
+    expect(report.dropped).not.toContain('macros');
+    expect(isLossless(report)).toBe(true);
+  });
+
+  it('emits wrapPolygon for tight wrap and preserves floating fill/stroke/position', () => {
+    let doc = documentFromPlainText('Anchor');
+    doc = insertShape(doc, {
+      at: 1,
+      shapeType: 'roundRect',
+      wrap: 'tight',
+      fill: '112233',
+      stroke: '445566',
+    });
+    const { bytes } = writeDocument(doc);
+    const entries = unzip(bytes);
+    const docXml = readText(entries, 'word/document.xml') ?? '';
+    expect(docXml).toContain('<wp:wrapTight');
+    expect(docXml).toContain('<wp:wrapPolygon');
+
+    const { document } = readDocument(bytes);
+    const shape = document.body.find((b) => b.type === 'shape');
+    expect(shape?.type).toBe('shape');
+    if (shape?.type !== 'shape') return;
+    expect(shape.geometry.wrap).toBe('tight');
+    expect(shape.fill).toBe('112233');
+    expect(shape.stroke).toBe('445566');
   });
 });

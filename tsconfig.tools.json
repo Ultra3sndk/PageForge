@@ -1,0 +1,13 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "types": ["node"],
+    "verbatimModuleSyntax": false,
+    "paths": {
+      "@pageforge/model": ["./packages/model/src/index.ts"],
+      "@pageforge/docx-io": ["./packages/docx-io/src/index.ts"],
+      "@pageforge/formats": ["./packages/formats/src/index.ts"]
+    }
+  },
+  "include": ["tools/**/test/**/*.ts"]
+}

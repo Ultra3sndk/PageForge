@@ -6,6 +6,8 @@ import { contextBridge, ipcRenderer } from 'electron';
 
 import {
   IPC,
+  type AddUserWordRequest,
+  type AddUserWordResult,
   type AutosaveRequest,
   type ExportPdfRequest,
   type ExportPdfResult,
@@ -22,7 +24,6 @@ import {
 export interface PageForgeBridge {
   pickOpen: () => Promise<OpenedFile | null>;
   pickSave: (defaultPath?: string) => Promise<string | null>;
-  openFile: (filePath: string) => Promise<OpenedFile>;
   saveFile: (request: SaveFileRequest) => Promise<SaveFileResult>;
   saveText: (request: SaveTextRequest) => Promise<SaveFileResult>;
   autosave: (request: AutosaveRequest) => Promise<void>;
@@ -31,6 +32,7 @@ export interface PageForgeBridge {
   print: () => Promise<void>;
   exportPdf: (request: ExportPdfRequest) => Promise<ExportPdfResult>;
   spellCheck: (request: SpellCheckRequest) => Promise<SpellCheckResponse>;
+  addUserWord: (request: AddUserWordRequest) => Promise<AddUserWordResult>;
   ready: () => void;
   onMenuCommand: (listener: (command: MenuCommand) => void) => () => void;
 }
@@ -46,7 +48,6 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 const bridge: PageForgeBridge = {
   pickOpen: () => ipcRenderer.invoke(IPC.pickOpen) as Promise<OpenedFile | null>,
   pickSave: (defaultPath) => ipcRenderer.invoke(IPC.pickSave, defaultPath) as Promise<string | null>,
-  openFile: (filePath) => ipcRenderer.invoke(IPC.openFile, filePath) as Promise<OpenedFile>,
   saveFile: (request) => ipcRenderer.invoke(IPC.saveFile, request) as Promise<SaveFileResult>,
   saveText: (request) => ipcRenderer.invoke(IPC.saveText, request) as Promise<SaveFileResult>,
   autosave: (request) => ipcRenderer.invoke(IPC.autosave, request) as Promise<void>,
@@ -55,6 +56,7 @@ const bridge: PageForgeBridge = {
   print: () => ipcRenderer.invoke(IPC.print) as Promise<void>,
   exportPdf: (request) => ipcRenderer.invoke(IPC.exportPdf, request) as Promise<ExportPdfResult>,
   spellCheck: (request) => ipcRenderer.invoke(IPC.spellCheck, request) as Promise<SpellCheckResponse>,
+  addUserWord: (request) => ipcRenderer.invoke(IPC.addUserWord, request) as Promise<AddUserWordResult>,
   ready: () => ipcRenderer.send(IPC.ready),
   onMenuCommand: (listener) => subscribe<MenuCommand>(IPC.menuCommand, listener),
 };

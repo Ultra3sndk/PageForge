@@ -75,6 +75,8 @@ export interface Run {
   opaqueBlock?: boolean;
   /** Layout hint: w:lastRenderedPageBreak as first child of w:r. */
   lastRenderedPageBreak?: boolean;
+  /** Relationship targets referenced inside `rawXml` (e.g. mc:AlternateContent blips/hyperlinks). */
+  rawRels?: Record<string, { kind: 'hyperlink' | 'image'; target: string; mediaId?: string }>;
 }
 
 /** Word-like field codes carried on runs or as dedicated blocks. */
@@ -193,6 +195,8 @@ export interface Paragraph {
   bodyXml?: string;
   /** Raw serialized w:pPr when bodyXml is used (preserves tabs, framePr, etc.). */
   pPrRawXml?: string;
+  /** Relationship targets captured from raw XML fragments (bodyXml / AlternateContent) for remapping on write. */
+  rawRels?: Record<string, { kind: 'hyperlink' | 'image'; target: string; mediaId?: string }>;
 }
 
 /** A table cell. */
@@ -562,6 +566,17 @@ export interface IndexMark {
   blockIndex: number;
 }
 
+/** Current additive schema version of `DocumentModel`. */
+export const DOCUMENT_SCHEMA_VERSION = 1;
+
+/** Lightweight live counts for the status bar. */
+export interface DocumentStats {
+  words: number;
+  characters: number;
+  paragraphs: number;
+  blocks: number;
+}
+
 /**
  * Source of truth for a PageForge document.
  *
@@ -570,6 +585,8 @@ export interface IndexMark {
  * pure application data.
  */
 export interface DocumentModel {
+  /** Additive model schema version (defaults to `DOCUMENT_SCHEMA_VERSION`). */
+  schemaVersion?: number;
   meta: DocumentMeta;
   styles: StyleDefinition[];
   /** From styles.xml w:docDefaults (font size, default spacing / line). */

@@ -15,7 +15,9 @@ export default {
     output: 'release',
     buildResources: 'build',
   },
-  files: ['dist/**/*', '!dist/**/*.map', '!node_modules/**/*', 'package.json'],
+  // Omit `!node_modules/**/*` so electron-builder bundles production `dependencies`
+  // (`nspell`, `dictionary-{fr,en,de}`) marked external in build.mjs while excluding devDependencies.
+  files: ['dist/**/*', '!dist/**/*.map', 'package.json'],
   asar: true,
   forceCodeSigning: false,
   publish: updatePublishUrl === null ? null : [{ provider: 'generic', url: updatePublishUrl }],

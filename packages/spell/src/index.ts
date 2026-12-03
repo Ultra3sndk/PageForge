@@ -11,5 +11,12 @@ export {
   suggest,
   synonyms,
 } from './checker.js';
-export { DICTIONARIES, ensureDictionaries, GRAMMAR_RULES } from './dictionaries.js';
+export {
+  DICTIONARIES,
+  ensureDictionaries,
+  getDictionary,
+  GRAMMAR_RULES,
+  normalizeLocale,
+  registerPersonalWords,
+} from './dictionaries.js';
 export { SYNONYMS, lookupSynonyms } from './thesaurus.js';

@@ -14,16 +14,11 @@ const wordApp = '/Applications/Microsoft Word.app';
 const openScript = path.join(root, 'tools/word/open-roundtrip.applescript');
 const writeScript = path.join(root, 'tools/word/word-write.applescript');
 
-const wordAvailable = existsSync(wordApp);
-/** GUI Word harness — opt-in so `pnpm test` never blocks on a dialog. */
-const runWord = process.env.PAGEFORGE_VERIFY_WORD === '1';
+/** GUI Word harness — opt-in via PAGEFORGE_VERIFY_WORD=1 so `pnpm test` never blocks on a dialog. */
+const wordEnabled = process.env.PAGEFORGE_VERIFY_WORD === '1' && existsSync(wordApp);
 
 describe('Microsoft Word differential harness', () => {
-  it('opens a PageForge docx and re-saves it', () => {
-    if (!runWord || !wordAvailable) {
-      expect(wordAvailable || !runWord).toBe(true);
-      return;
-    }
+  it.skipIf(!wordEnabled)('opens a PageForge docx and re-saves it', () => {
     mkdirSync(cache, { recursive: true });
     const input = path.join(cache, 'from-pageforge.docx');
     const output = path.join(cache, 'from-word.docx');
@@ -40,11 +35,7 @@ describe('Microsoft Word differential harness', () => {
     expect(documentPlainText(round.document)).toContain('Word bridge from PageForge');
   });
 
-  it('reads a docx written by Word', () => {
-    if (!runWord || !wordAvailable) {
-      expect(wordAvailable || !runWord).toBe(true);
-      return;
-    }
+  it.skipIf(!wordEnabled)('reads a docx written by Word', () => {
     mkdirSync(cache, { recursive: true });
     const output = path.join(cache, 'word-origin.docx');
     const result = spawnSync('osascript', [writeScript, output, 'Hello from Word'], {

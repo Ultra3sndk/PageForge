@@ -9,6 +9,8 @@ import {
   type Align,
   type Block,
   type DocumentModel,
+  type DrawingGeometry,
+  type DrawingPosition,
   type ChartBlock,
   type EquationBlock,
   type FieldCode,
@@ -28,6 +30,7 @@ import {
   type TableCell,
   type TableRow,
   type TextBoxBlock,
+  type Watermark,
   type WrapMode,
 } from '@pageforge/model';
 
@@ -55,6 +58,30 @@ export interface ReadResult {
   report: CompatibilityReport;
 }
 
+/** Raised when a .docx is password-protected / encrypted (OLE CFBF container). */
+export class EncryptedDocumentError extends Error {
+  readonly code = 'ENCRYPTED_DOCX' as const;
+  constructor(message = 'Encrypted or password-protected .docx documents are not supported.') {
+    super(message);
+    this.name = 'EncryptedDocumentError';
+  }
+}
+
+/** Detects OLE2 Compound File Binary magic (`D0 CF 11 E0 A1 B1 1A E1`), used by encrypted .docx. */
+export function isOleCompoundFile(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 8 &&
+    bytes[0] === 0xd0 &&
+    bytes[1] === 0xcf &&
+    bytes[2] === 0x11 &&
+    bytes[3] === 0xe0 &&
+    bytes[4] === 0xa1 &&
+    bytes[5] === 0xb1 &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0xe1
+  );
+}
+
 interface ReadCtx {
   report: CompatibilityReport;
   entries: ZipEntries;
@@ -67,6 +94,8 @@ interface ReadCtx {
   hyperlinkTargets: Map<string, string>;
   revisionSeq: number;
   chartSeq: number;
+  /** Current body block index (for accurate revision blockIndex). */
+  currentBlockIndex: number;
   /** package path → media id (dedup repeated blips). */
   mediaByPath: Map<string, string>;
   /** w:bookmarkStart id → name (bookmarkEnd only carries id). */
@@ -75,9 +104,19 @@ interface ReadCtx {
 
 /** Parses OOXML bytes into a document model. */
 export function readDocument(bytes: Uint8Array): ReadResult {
+  if (isOleCompoundFile(bytes)) {
+    throw new EncryptedDocumentError();
+  }
   const report = emptyReport();
   const entries = unzip(bytes);
   report.parts.push(...Object.keys(entries).sort());
+
+  if (
+    entries['EncryptionInfo'] !== undefined ||
+    entries['EncryptedPackage'] !== undefined
+  ) {
+    throw new EncryptedDocumentError();
+  }
 
   if (Object.keys(entries).some((p) => p.toLowerCase().includes('vbaproject'))) {
     mark(report, 'dropped', 'macros');
@@ -89,31 +128,10 @@ export function readDocument(bytes: Uint8Array): ReadResult {
     return { document: createEmptyDocument(), report };
   }
 
-  const rels = parseRels(readText(entries, 'word/_rels/document.xml.rels'));
-  const hyperlinkTargets = new Map<string, string>();
-  for (const [id, target] of rels) {
-    // Hyperlinks use external targets; images use media/
-    if (target.startsWith('http') || target.includes('://') || target.startsWith('mailto:')) {
-      hyperlinkTargets.set(id, target);
-    }
-  }
-  // Also pick relationship Type=hyperlink from raw rels xml
-  const relsXml = readText(entries, 'word/_rels/document.xml.rels');
-  if (relsXml !== undefined) {
-    try {
-      const relDoc = parseXml(relsXml);
-      for (const rel of descendantsAll(relDoc, 'Relationship')) {
-        const id = attr(rel, 'Id');
-        const target = attr(rel, 'Target');
-        const type = attr(rel, 'Type') ?? '';
-        if (id !== undefined && target !== undefined && type.includes('hyperlink')) {
-          hyperlinkTargets.set(id, target);
-        }
-      }
-    } catch {
-      /* ignore */
-    }
-  }
+  const { rels, hyperlinkTargets } = parseRelsTyped(
+    readText(entries, 'word/_rels/document.xml.rels'),
+    report,
+  );
 
   const ctx: ReadCtx = {
     report,
@@ -127,13 +145,14 @@ export function readDocument(bytes: Uint8Array): ReadResult {
     hyperlinkTargets,
     revisionSeq: 0,
     chartSeq: 0,
+    currentBlockIndex: 0,
     mediaByPath: new Map(),
     bookmarkNamesById: new Map(),
   };
 
   parseNumbering(readText(entries, 'word/numbering.xml'), ctx);
   const { styles, docDefaults } = parseStyles(readText(entries, 'word/styles.xml'), ctx);
-  const meta = parseCore(readText(entries, 'docProps/core.xml'));
+  const meta = parseCore(readText(entries, 'docProps/core.xml'), report);
 
   const docDom = parseXml(documentXml);
   const bodyEl = first(docDom, 'body');
@@ -143,9 +162,16 @@ export function readDocument(bytes: Uint8Array): ReadResult {
 
   const { blocks, sections } = parseBodyWithSections(bodyEl, ctx);
 
-  const footnotes = parseNotes(readText(entries, 'word/footnotes.xml'), 'footnote', ctx);
-  const endnotes = parseNotes(readText(entries, 'word/endnotes.xml'), 'endnote', ctx);
-  const comments = parseComments(readText(entries, 'word/comments.xml'), ctx);
+  const footnotes = withPartRels(ctx, 'word/_rels/footnotes.xml.rels', () =>
+    parseNotes(readText(entries, 'word/footnotes.xml'), 'footnote', ctx),
+  );
+  const endnotes = withPartRels(ctx, 'word/_rels/endnotes.xml.rels', () =>
+    parseNotes(readText(entries, 'word/endnotes.xml'), 'endnote', ctx),
+  );
+  const comments = withPartRels(ctx, 'word/_rels/comments.xml.rels', () =>
+    parseComments(readText(entries, 'word/comments.xml'), ctx),
+  );
+  resolveCommentAnchors(comments, blocks);
 
   // Preserve package parts needed for faithful pagination / Word open.
   const preserveExact = new Set([
@@ -218,20 +244,82 @@ function descendantsAll(root: XmlDocument | XmlElement, name: string): XmlElemen
   return out;
 }
 
-function parseRels(xml: string | undefined): Map<string, string> {
-  const map = new Map<string, string>();
-  if (xml === undefined) return map;
+function parseRelsTyped(
+  xml: string | undefined,
+  report?: CompatibilityReport,
+): { rels: Map<string, string>; hyperlinkTargets: Map<string, string> } {
+  const rels = new Map<string, string>();
+  const hyperlinkTargets = new Map<string, string>();
+  if (xml === undefined) return { rels, hyperlinkTargets };
   try {
     const doc = parseXml(xml);
     for (const rel of descendantsAll(doc, 'Relationship')) {
       const id = attr(rel, 'Id');
       const target = attr(rel, 'Target');
-      if (id !== undefined && target !== undefined) map.set(id, target);
+      const type = attr(rel, 'Type') ?? '';
+      if (id === undefined || target === undefined) continue;
+      rels.set(id, target);
+      if (
+        type.includes('hyperlink') ||
+        target.startsWith('http') ||
+        target.includes('://') ||
+        target.startsWith('mailto:')
+      ) {
+        hyperlinkTargets.set(id, target);
+      }
     }
   } catch {
-    /* ignore */
+    if (report !== undefined) mark(report, 'degraded', 'otherParts');
   }
-  return map;
+  return { rels, hyperlinkTargets };
+}
+
+function withPartRels<T>(ctx: ReadCtx, relsPath: string, fn: () => T): T {
+  const relsXml = readText(ctx.entries, relsPath);
+  if (relsXml === undefined) return fn();
+  const parsed = parseRelsTyped(relsXml, ctx.report);
+  const savedRels = ctx.rels;
+  const savedLinks = ctx.hyperlinkTargets;
+  if (parsed.rels.size > 0) {
+    const mergedRels = new Map(savedRels);
+    for (const [id, t] of parsed.rels) mergedRels.set(id, t);
+    ctx.rels = mergedRels;
+  }
+  if (parsed.hyperlinkTargets.size > 0) {
+    const mergedLinks = new Map(savedLinks);
+    for (const [id, t] of parsed.hyperlinkTargets) mergedLinks.set(id, t);
+    ctx.hyperlinkTargets = mergedLinks;
+  }
+  try {
+    return fn();
+  } finally {
+    ctx.rels = savedRels;
+    ctx.hyperlinkTargets = savedLinks;
+  }
+}
+
+function resolveCommentAnchors(comments: DocumentModel['comments'], blocks: Block[]): void {
+  if (comments.length === 0) return;
+  const startById = new Map<string, number>();
+  const endById = new Map<string, number>();
+  blocks.forEach((block, idx) => {
+    if (block.type !== 'paragraph') return;
+    for (const run of block.runs) {
+      if (run.commentRef === undefined) continue;
+      const cid = run.commentRef.id;
+      if (run.commentRef.edge === 'start' && !startById.has(cid)) {
+        startById.set(cid, idx);
+      } else if (run.commentRef.edge === 'end' || run.commentRef.edge === 'ref') {
+        endById.set(cid, idx);
+      }
+    }
+  });
+  for (const comment of comments) {
+    const start = startById.get(comment.id) ?? endById.get(comment.id);
+    const end = endById.get(comment.id) ?? start;
+    if (start !== undefined) comment.startBlock = start;
+    if (end !== undefined) comment.endBlock = Math.max(comment.startBlock, end);
+  }
 }
 
 function parseBodyWithSections(
@@ -240,34 +328,61 @@ function parseBodyWithSections(
 ): { blocks: Block[]; sections: Section[] } {
   const blocks: Block[] = [];
   const sections: Section[] = [];
-  let pendingSectionExtras: Partial<Section> = {};
 
-  for (const el of childElements(bodyEl)) {
+  const handleElement = (el: XmlElement): void => {
     const name = localName(el);
     if (name === 'tbl') {
+      ctx.currentBlockIndex = blocks.length;
       blocks.push(parseTable(el, ctx));
       mark(ctx.report, 'preserved', 'tables');
-      continue;
+      return;
     }
     if (name === 'sectPr') {
-      sections.push(buildSection(el, ctx, pendingSectionExtras));
-      pendingSectionExtras = {};
-      continue;
+      sections.push(buildSection(el, ctx));
+      return;
+    }
+    if (name === 'sdt') {
+      // Unwrap body-level structured document tags (e.g. modern Word TOC / cover pages).
+      const content = child(el, 'sdtContent');
+      if (content !== undefined) {
+        mark(ctx.report, 'preserved', 'fields');
+        for (const inner of childElements(content)) handleElement(inner);
+      } else {
+        mark(ctx.report, 'degraded', 'fields');
+      }
+      return;
     }
     if (name === 'p') {
+      ctx.currentBlockIndex = blocks.length;
       const pPr = child(el, 'pPr');
       const sectPr = pPr !== undefined ? child(pPr, 'sectPr') : undefined;
       const parsed = parseParagraphElement(el, ctx);
+      let attachedSection = false;
       for (const b of parsed) {
-        if (sectPr !== undefined && b.type === 'paragraph') {
+        if (sectPr !== undefined && !attachedSection && b.type === 'paragraph') {
           const sectionIndex = sections.length;
           b.sectionEndIndex = sectionIndex;
-          sections.push(buildSection(sectPr, ctx, pendingSectionExtras));
-          pendingSectionExtras = {};
+          sections.push(buildSection(sectPr, ctx));
+          attachedSection = true;
         }
         blocks.push(b);
       }
+      // Preserve section break even if the paragraph was promoted to a non-paragraph block.
+      if (sectPr !== undefined && !attachedSection) {
+        const sectionIndex = sections.length;
+        sections.push(buildSection(sectPr, ctx));
+        blocks.push({ type: 'sectionBreak', sectionIndex });
+      }
+      return;
     }
+    if (name === 'bookmarkStart' || name === 'bookmarkEnd' || name === 'proofErr') {
+      return;
+    }
+    mark(ctx.report, 'degraded', 'otherParts');
+  };
+
+  for (const el of childElements(bodyEl)) {
+    handleElement(el);
   }
 
   if (sections.length === 0) {
@@ -276,80 +391,150 @@ function parseBodyWithSections(
   return { blocks, sections };
 }
 
-function buildSection(sectPr: XmlElement, ctx: ReadCtx, extras: Partial<Section>): Section {
+function buildSection(sectPr: XmlElement, ctx: ReadCtx): Section {
   const pageSetup = parseSectPr(sectPr);
-  const section: Section = { pageSetup, ...extras, ...parseHeaderFooterRefs(sectPr, ctx) };
+  const { partial, watermark } = parseHeaderFooterRefs(sectPr, ctx);
+  if (watermark !== undefined) {
+    pageSetup.watermark = watermark;
+    mark(ctx.report, 'preserved', 'watermark');
+  }
+  const section: Section = { pageSetup, ...partial };
   if (child(sectPr, 'titlePg') !== undefined) section.titlePage = true;
   return section;
 }
 
-function parseHeaderFooterRefs(sectPr: XmlElement, ctx: ReadCtx): Partial<Section> {
+function parseHeaderFooterRefs(
+  sectPr: XmlElement,
+  ctx: ReadCtx,
+): { partial: Partial<Section>; watermark?: Watermark } {
   const out: Partial<Section> = {};
+  let watermark: Watermark | undefined;
   for (const ref of children(sectPr, 'headerReference')) {
     const type = attr(ref, 'type') ?? 'default';
     const rid = attr(ref, 'id');
     if (rid === undefined) continue;
-    const hf = loadHeaderFooter(rid, ctx);
-    if (hf === undefined) continue;
-    if (type === 'first') out.headerFirst = hf;
-    else if (type === 'even') {
-      out.headerEven = hf;
-      out.differentOddEven = true;
-    } else out.header = hf;
-    mark(ctx.report, 'preserved', 'headersFooters');
+    const loaded = loadHeaderFooter(rid, ctx);
+    if (loaded === undefined) continue;
+    if (loaded.watermark !== undefined && watermark === undefined) {
+      watermark = loaded.watermark;
+    }
+    if (loaded.hf !== undefined) {
+      if (type === 'first') out.headerFirst = loaded.hf;
+      else if (type === 'even') {
+        out.headerEven = loaded.hf;
+        out.differentOddEven = true;
+      } else out.header = loaded.hf;
+      mark(ctx.report, 'preserved', 'headersFooters');
+    }
   }
   for (const ref of children(sectPr, 'footerReference')) {
     const type = attr(ref, 'type') ?? 'default';
     const rid = attr(ref, 'id');
     if (rid === undefined) continue;
-    const hf = loadHeaderFooter(rid, ctx);
-    if (hf === undefined) continue;
-    if (type === 'first') out.footerFirst = hf;
+    const loaded = loadHeaderFooter(rid, ctx);
+    if (loaded?.hf === undefined) continue;
+    if (type === 'first') out.footerFirst = loaded.hf;
     else if (type === 'even') {
-      out.footerEven = hf;
+      out.footerEven = loaded.hf;
       out.differentOddEven = true;
-    } else out.footer = hf;
+    } else out.footer = loaded.hf;
     mark(ctx.report, 'preserved', 'headersFooters');
   }
-  return out;
+  return { partial: out, watermark };
 }
 
-function loadHeaderFooter(rid: string, ctx: ReadCtx): HeaderFooter | undefined {
+function extractVmlWatermark(el: XmlElement): Watermark | undefined {
+  const pict = first(el, 'pict');
+  if (pict === undefined) return undefined;
+  const shape = first(pict, 'shape');
+  if (shape === undefined) return undefined;
+  const id = attr(shape, 'id') ?? '';
+  if (!/WaterMarkObject/i.test(id)) return undefined;
+  const textpath = first(shape, 'textpath');
+  const text = textpath !== undefined ? attr(textpath, 'string') : undefined;
+  if (text === undefined || text.trim() === '') return undefined;
+
+  const fillColor = attr(shape, 'fillcolor')?.replace(/^#/, '');
+  const style = attr(shape, 'style') ?? '';
+  const rotMatch = /rotation\s*:\s*(-?\d+(?:\.\d+)?)/i.exec(style);
+  const rawRot = rotMatch?.[1] !== undefined ? Number.parseFloat(rotMatch[1]) : undefined;
+  const rotationDeg =
+    rawRot !== undefined && Number.isFinite(rawRot)
+      ? rawRot > 180
+        ? rawRot - 360
+        : rawRot
+      : -45;
+  const fillEl = first(shape, 'fill');
+  const rawOpacity = fillEl !== undefined ? attr(fillEl, 'opacity') : undefined;
+  const parsedOpacity = rawOpacity !== undefined ? Number.parseFloat(rawOpacity) : undefined;
+  const tpStyle = textpath !== undefined ? (attr(textpath, 'style') ?? '') : '';
+  const fontMatch = /font-family\s*:\s*["']?([^;"']+)/i.exec(tpStyle);
+
+  return {
+    kind: 'text',
+    text,
+    color: fillColor !== undefined && /^[0-9a-fA-F]{6}$/.test(fillColor) ? fillColor : 'C0C0C0',
+    rotationDeg,
+    opacity:
+      parsedOpacity !== undefined && Number.isFinite(parsedOpacity) ? parsedOpacity : 0.35,
+    font: fontMatch?.[1]?.trim(),
+  };
+}
+
+function loadHeaderFooter(
+  rid: string,
+  ctx: ReadCtx,
+): { hf?: HeaderFooter; watermark?: Watermark } | undefined {
   const target = ctx.rels.get(rid);
   if (target === undefined) return undefined;
   const path = `word/${target.replace(/^\.\//, '')}`;
   const xml = readText(ctx.entries, path);
   if (xml === undefined) return undefined;
-  // Header/footer images live in word/_rels/headerN.xml.rels, not document.xml.rels.
+  // Header/footer images & links live in word/_rels/headerN.xml.rels, not document.xml.rels.
   const baseName = path.replace(/^word\//, '');
-  const partRels = parseRels(readText(ctx.entries, `word/_rels/${baseName}.rels`));
-  const savedRels = ctx.rels;
-  if (partRels.size > 0) {
-    const merged = new Map(savedRels);
-    for (const [id, t] of partRels) merged.set(id, t);
-    ctx.rels = merged;
-  }
   const savedBookmarks = ctx.bookmarkNamesById;
   ctx.bookmarkNamesById = new Map();
   try {
-    const dom = parseXml(xml);
-    const root = first(dom, 'hdr') ?? first(dom, 'ftr');
-    if (root === undefined) return { blocks: [{ type: 'paragraph', runs: [{ text: '' }] }] };
-    const { blocks } = parseBodyWithSections(root, ctx);
-    // Header/footer body is not a full document body — parse children as blocks only
-    const simple = parseBlockChildren(root, ctx);
-    return {
-      blocks:
-        simple.length > 0
-          ? simple
-          : blocks.length > 0
-            ? blocks
-            : [{ type: 'paragraph', runs: [{ text: '' }] }],
-    };
+    return withPartRels(ctx, `word/_rels/${baseName}.rels`, () => {
+      const dom = parseXml(xml);
+      const root = first(dom, 'hdr') ?? first(dom, 'ftr');
+      if (root === undefined) {
+        return { hf: { blocks: [{ type: 'paragraph', runs: [{ text: '' }] }] } };
+      }
+      let watermark: Watermark | undefined;
+      const blocks: Block[] = [];
+      for (const el of childElements(root)) {
+        const name = localName(el);
+        if (name === 'p') {
+          const wm = extractVmlWatermark(el);
+          if (wm !== undefined && collectText(el).trim() === '') {
+            watermark = wm;
+            continue;
+          }
+          blocks.push(...parseParagraphElement(el, ctx));
+        } else if (name === 'tbl') {
+          blocks.push(parseTable(el, ctx));
+          mark(ctx.report, 'preserved', 'tables');
+        } else if (name === 'sdt') {
+          const content = child(el, 'sdtContent');
+          if (content !== undefined) blocks.push(...parseBlockChildren(content, ctx));
+        }
+      }
+      // If the header existed solely to carry a PageForge/Word watermark, don't create a bogus empty header.
+      if (blocks.length === 0 && watermark !== undefined) {
+        return { watermark };
+      }
+      return {
+        hf: {
+          blocks: blocks.length > 0 ? blocks : [{ type: 'paragraph', runs: [{ text: '' }] }],
+        },
+        watermark,
+      };
+    });
   } catch {
-    return { blocks: [{ type: 'paragraph', runs: [{ text: '' }] }] };
+    mark(ctx.report, 'degraded', 'headersFooters');
+    return { hf: { blocks: [{ type: 'paragraph', runs: [{ text: '' }] }] } };
   } finally {
-    ctx.rels = savedRels;
     ctx.bookmarkNamesById = savedBookmarks;
   }
 }
@@ -363,9 +548,53 @@ function parseBlockChildren(parent: XmlElement, ctx: ReadCtx): Block[] {
       mark(ctx.report, 'preserved', 'tables');
     } else if (name === 'p') {
       blocks.push(...parseParagraphElement(el, ctx));
+    } else if (name === 'sdt') {
+      const content = child(el, 'sdtContent');
+      if (content !== undefined) {
+        blocks.push(...parseBlockChildren(content, ctx));
+      }
     }
   }
   return blocks;
+}
+
+/** Captures relationship targets (`r:id` hyperlinks and `r:embed` images) referenced in raw XML. */
+function captureRawRels(
+  rootEl: XmlElement,
+  ctx: ReadCtx,
+): Paragraph['rawRels'] {
+  const rels: NonNullable<Paragraph['rawRels']> = {};
+  for (const linkEl of descendantsAll(rootEl, 'hyperlink')) {
+    const rid = attr(linkEl, 'id');
+    if (rid === undefined) continue;
+    const target = ctx.hyperlinkTargets.get(rid) ?? ctx.rels.get(rid);
+    if (target !== undefined) {
+      rels[rid] = { kind: 'hyperlink', target };
+    }
+  }
+  for (const blip of descendantsAll(rootEl, 'blip')) {
+    const rid = attr(blip, 'embed');
+    if (rid === undefined) continue;
+    const target = ctx.rels.get(rid);
+    if (target !== undefined) {
+      const mediaPath = resolveMediaPath(target);
+      const data = ctx.entries[mediaPath];
+      const mediaId = data !== undefined ? registerMediaFromPath(ctx, mediaPath, data) : undefined;
+      rels[rid] = { kind: 'image', target, mediaId };
+    }
+  }
+  return Object.keys(rels).length > 0 ? rels : undefined;
+}
+
+function extractParagraphBookmarks(runs: Run[]): { bookmark?: string; bookmarks?: string[] } {
+  const names: string[] = [];
+  for (const r of runs) {
+    for (const bm of r.bookmarkStart ?? []) {
+      if (!names.includes(bm)) names.push(bm);
+    }
+  }
+  if (names.length === 0) return {};
+  return { bookmark: names[0], bookmarks: names };
 }
 
 /**
@@ -373,12 +602,6 @@ function parseBlockChildren(parent: XmlElement, ctx: ReadCtx): Block[] {
  * when a drawing is present. Section breaks are handled by the caller.
  */
 function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
-  // Page break only?
-  for (const br of descendantsAll(pEl, 'br')) {
-    if (attr(br, 'type') === 'page') {
-      // Still may have other content — continue
-    }
-  }
 
   // Complex fields spanning the paragraph
   const fieldInstr = extractComplexFieldInstruction(pEl);
@@ -461,7 +684,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
   if (numPr !== undefined) {
     const level = numAttr(child(numPr, 'ilvl'), 'val') ?? 0;
     const numId = attr(child(numPr, 'numId'), 'val') ?? '1';
-    const type = resolveListType(numId, ctx);
+    const type = resolveListType(numId, level, ctx);
     list = { type, level, numId };
     mark(ctx.report, 'preserved', 'lists');
   }
@@ -520,7 +743,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
         kind: kind === 'delete' ? 'delete' : 'insert',
         author: attr(markIns, 'author') ?? 'Unknown',
         dateIso: attr(markIns, 'date') ?? new Date().toISOString(),
-        blockIndex: 0,
+        blockIndex: ctx.currentBlockIndex,
         text: '',
         status: 'pending',
         rawXml: serializeXml(markIns),
@@ -530,6 +753,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
   }
 
   const runs = parseParagraphContent(pEl, ctx);
+  const { bookmark, bookmarks } = extractParagraphBookmarks(runs);
 
   if (paragraphHasFieldMarkup(pEl)) {
     mark(ctx.report, 'preserved', 'fields');
@@ -544,11 +768,14 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
       keepLines,
       widowControl,
       list,
+      bookmark,
+      bookmarks,
       pPrChangeXml,
       pPrRPrXml,
       paragraphMarkRevision,
       pPrRawXml: pPrEl !== undefined ? serializeXml(pPrEl) : undefined,
       bodyXml: serializeParagraphBody(pEl),
+      rawRels: captureRawRels(pEl, ctx),
       runs: runs.length > 0 ? runs : [{ text: collectText(pEl) }],
     };
     return [para];
@@ -570,10 +797,31 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     );
   };
 
-  // Detect page-break-only paragraph
+  // Detect pure page-break-only paragraph (no styling, no other content)
+  const hasAnyNonBreakContent = runs.some(
+    (r) =>
+      r.text.length > 0 ||
+      r.drawing !== undefined ||
+      r.noteRef !== undefined ||
+      r.commentRef !== undefined ||
+      r.field !== undefined ||
+      r.tab === true ||
+      r.bookmarkStart !== undefined ||
+      r.bookmarkEnd !== undefined ||
+      r.rawXml !== undefined ||
+      (r.break !== undefined && r.break !== 'page'),
+  );
   const onlyBreak =
-    runs.every((r) => !runHasBody(r)) &&
-    runs.some((r) => r !== undefined && r.break === 'page');
+    !hasAnyNonBreakContent &&
+    runs.some((r) => r.break === 'page') &&
+    styleId === undefined &&
+    align === undefined &&
+    list === undefined &&
+    indent === undefined &&
+    spacing === undefined &&
+    pPrChangeXml === undefined &&
+    pPrRPrXml === undefined &&
+    paragraphMarkRevision === undefined;
   if (onlyBreak) return [{ type: 'pageBreak' }];
 
   // Form field paragraph — promote only when no other body content.
@@ -590,11 +838,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
   const drawingRuns = runs.filter((r) => r.drawing !== undefined);
   const textish = runs.filter((r) => r.drawing === undefined && runHasBody(r));
   if (drawingRuns.length === 1 && textish.length === 0 && drawingRuns[0]?.drawing !== undefined) {
-    const d = drawingRuns[0].drawing;
-    if (d.type === 'chart') {
-      return [d];
-    }
-    return [d];
+    return [drawingRuns[0].drawing];
   }
 
   const para: Paragraph = {
@@ -607,6 +851,8 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     keepLines,
     widowControl,
     list,
+    bookmark,
+    bookmarks,
     pPrChangeXml,
     pPrRPrXml,
     paragraphMarkRevision,
@@ -828,7 +1074,7 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
         kind: 'insert',
         author,
         dateIso,
-        blockIndex: 0,
+        blockIndex: ctx.currentBlockIndex,
         text,
         status: 'pending',
         rawXml: serializeXml(el),
@@ -851,7 +1097,7 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
         kind: 'delete',
         author,
         dateIso,
-        blockIndex: 0,
+        blockIndex: ctx.currentBlockIndex,
         text,
         status: 'pending',
         rawXml: serializeXml(el),
@@ -945,21 +1191,19 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
       const altContent = childElements(el).find((c) => localName(c) === 'AlternateContent');
       if (altContent !== undefined) {
         mark(ctx.report, 'preserved', 'images');
-        runs.push({ text: '', rawXml: serializeXml(altContent), link, revisionId });
+        runs.push({
+          text: '',
+          rawXml: serializeXml(altContent),
+          rawRels: captureRawRels(altContent, ctx),
+          link,
+          revisionId,
+        });
         return;
       }
 
-      // Drawings may be direct children or under mc:AlternateContent/mc:Choice.
-      const drawings = [
-        ...children(el, 'drawing'),
-        ...descendantsAll(el, 'Choice').flatMap((choice) => children(choice, 'drawing')),
-      ];
-      // Deduplicate by object identity
-      const seenDraw = new Set<XmlElement>();
+      const drawings = children(el, 'drawing');
       let hadDrawing = false;
       for (const drawing of drawings) {
-        if (seenDraw.has(drawing)) continue;
-        seenDraw.add(drawing);
         const drawn = parseDrawing(drawing, ctx);
         if (drawn !== undefined) {
           runs.push({ text: '', drawing: drawn, link, revisionId });
@@ -1002,29 +1246,30 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
         return;
       }
 
-      // object / chart
-      const object = child(el, 'object') ?? child(el, 'drawing');
-      void object;
-
       const top = fieldStack[fieldStack.length - 1];
       if (top !== undefined && !top.collecting) {
         const fieldRuns = parseRunChildren(el, link, revisionId);
         const resultText = fieldRuns.map((r) => r.text).join('');
         if (resultText.length > 0 || fieldRuns.some((r) => r.tab || r.break)) {
-          const instruction = top.instruction.trim();
-          const field: FieldCode = {
-            instruction,
-            result: resultText,
-            prefixXml: top.prefixXml,
-          };
-          top.field = field;
+          const isFirstResultRun = top.field === undefined;
+          let field = top.field;
+          if (field === undefined) {
+            field = {
+              instruction: top.instruction.trim(),
+              result: resultText,
+              prefixXml: top.prefixXml,
+            };
+            top.field = field;
+          } else {
+            field.result = (field.result ?? '') + resultText;
+          }
           for (let fi = 0; fi < fieldRuns.length; fi++) {
             const fr = fieldRuns[fi];
             if (fr === undefined) continue;
             runs.push({
               ...fr,
               text: fr.text ?? '',
-              field: fi === 0 ? field : undefined,
+              field: isFirstResultRun && fi === 0 ? field : undefined,
               fieldResult: true,
             });
           }
@@ -1222,12 +1467,69 @@ function registerMediaFromPath(
   return mediaId;
 }
 
+function parseDrawingPosition(drawing: XmlElement): DrawingPosition | undefined {
+  const anchor = first(drawing, 'anchor');
+  if (anchor === undefined) return undefined;
+  const posH = child(anchor, 'positionH');
+  const posV = child(anchor, 'positionV');
+  if (posH === undefined && posV === undefined) return undefined;
+  const xRaw = child(posH, 'posOffset')?.textContent;
+  const yRaw = child(posV, 'posOffset')?.textContent;
+  const xEmu = xRaw !== undefined && Number.isFinite(Number(xRaw)) ? Number(xRaw) : undefined;
+  const yEmu = yRaw !== undefined && Number.isFinite(Number(yRaw)) ? Number(yRaw) : undefined;
+  const relH = attr(posH, 'relativeFrom');
+  const relV = attr(posV, 'relativeFrom');
+  return {
+    xEmu,
+    yEmu,
+    relativeFromH:
+      relH === 'page' || relH === 'margin' || relH === 'column' || relH === 'character'
+        ? relH
+        : undefined,
+    relativeFromV:
+      relV === 'page' || relV === 'margin' || relV === 'paragraph' || relV === 'line'
+        ? relV
+        : undefined,
+  };
+}
+
+function parseDrawingDist(drawing: XmlElement): DrawingGeometry['distEmu'] {
+  const host = first(drawing, 'anchor') ?? first(drawing, 'inline');
+  if (host === undefined) return undefined;
+  const top = numAttr(host, 'distT');
+  const right = numAttr(host, 'distR');
+  const bottom = numAttr(host, 'distB');
+  const left = numAttr(host, 'distL');
+  if (top === undefined && right === undefined && bottom === undefined && left === undefined) {
+    return undefined;
+  }
+  return { top, right, bottom, left };
+}
+
+function parseShapeStyle(drawing: XmlElement): {
+  fill?: string;
+  stroke?: string;
+  strokeWidthPt?: number;
+} {
+  const spPr = first(drawing, 'spPr');
+  if (spPr === undefined) return {};
+  const solidFill = child(spPr, 'solidFill');
+  const fill = attr(child(solidFill, 'srgbClr'), 'val');
+  const ln = child(spPr, 'ln');
+  const stroke = attr(child(child(ln, 'solidFill'), 'srgbClr'), 'val');
+  const wEmu = numAttr(ln, 'w');
+  const strokeWidthPt = wEmu !== undefined ? wEmu / 12700 : undefined;
+  return { fill, stroke, strokeWidthPt };
+}
+
 function parseDrawing(
   drawing: XmlElement,
   ctx: ReadCtx,
 ): ImageBlock | ShapeBlock | TextBoxBlock | ChartBlock | undefined {
   const extent = parseExtent(drawing);
   const wrap = parseWrapMode(drawing);
+  const position = parseDrawingPosition(drawing);
+  const distEmu = parseDrawingDist(drawing);
   const docPr = first(drawing, 'docPr');
   const name = attr(docPr, 'name');
   const descr = attr(docPr, 'descr');
@@ -1267,6 +1569,32 @@ function parseDrawing(
     return chartBlock;
   }
 
+  // Check text box BEFORE picture blip so a text box containing an inline image keeps its text.
+  const txbx = first(drawing, 'txbxContent');
+  const wsp = first(drawing, 'wsp');
+  const txBoxAttr = wsp !== undefined && attr(child(wsp, 'cNvSpPr'), 'txBox') === '1';
+  if (txbx !== undefined || txBoxAttr) {
+    mark(ctx.report, 'preserved', 'images');
+    const inner = txbx !== undefined ? parseBlockChildren(txbx, ctx) : [];
+    const { fill, stroke } = parseShapeStyle(drawing);
+    const box: TextBoxBlock = {
+      type: 'textBox',
+      fill,
+      stroke,
+      geometry: {
+        widthEmu: extent.widthEmu,
+        heightEmu: extent.heightEmu,
+        wrap,
+        position,
+        distEmu,
+        name: name ?? 'TextBox',
+        description: descr,
+      },
+      blocks: inner.length > 0 ? inner : [{ type: 'paragraph', runs: [{ text: '' }] }],
+    };
+    return box;
+  }
+
   // Picture
   const blip = first(drawing, 'blip');
   if (blip !== undefined) {
@@ -1293,6 +1621,8 @@ function parseDrawing(
         widthEmu: extent.widthEmu,
         heightEmu: extent.heightEmu,
         wrap,
+        position,
+        distEmu,
         name,
         description: descr,
       },
@@ -1300,38 +1630,25 @@ function parseDrawing(
     return image;
   }
 
-  // Text box?
-  const txbx = first(drawing, 'txbxContent');
-  const wsp = first(drawing, 'wsp');
-  const txBoxAttr = wsp !== undefined && attr(child(wsp, 'cNvSpPr'), 'txBox') === '1';
-  if (txbx !== undefined || txBoxAttr) {
-    mark(ctx.report, 'preserved', 'images');
-    const inner = txbx !== undefined ? parseBlockChildren(txbx, ctx) : [];
-    const box: TextBoxBlock = {
-      type: 'textBox',
-      geometry: {
-        widthEmu: extent.widthEmu,
-        heightEmu: extent.heightEmu,
-        wrap,
-        name: name ?? 'TextBox',
-      },
-      blocks: inner.length > 0 ? inner : [{ type: 'paragraph', runs: [{ text: '' }] }],
-    };
-    return box;
-  }
-
   // Shape
   if (wsp !== undefined || first(drawing, 'spPr') !== undefined) {
     mark(ctx.report, 'preserved', 'images');
     const prst = attr(first(drawing, 'prstGeom'), 'prst') ?? 'rect';
+    const { fill, stroke, strokeWidthPt } = parseShapeStyle(drawing);
     const shape: ShapeBlock = {
       type: 'shape',
       shapeType: mapShapeType(prst),
+      fill,
+      stroke,
+      strokeWidthPt,
       geometry: {
         widthEmu: extent.widthEmu,
         heightEmu: extent.heightEmu,
         wrap,
+        position,
+        distEmu,
         name: name ?? 'Shape',
+        description: descr,
       },
     };
     return shape;
@@ -1440,6 +1757,9 @@ function parseTableCell(tcEl: XmlElement, ctx: ReadCtx): TableCell {
       mark(ctx.report, 'preserved', 'tables');
     } else if (name === 'p') {
       blocks.push(...parseParagraphElement(el, ctx));
+    } else if (name === 'sdt') {
+      const content = child(el, 'sdtContent');
+      if (content !== undefined) blocks.push(...parseBlockChildren(content, ctx));
     }
   }
 
@@ -1463,7 +1783,9 @@ function parseNotes(
     const notes: DocumentModel['footnotes'] = [];
     for (const noteEl of descendantsAll(dom, tag)) {
       const type = attr(noteEl, 'type');
-      if (type === 'separator' || type === 'continuationSeparator') continue;
+      if (type === 'separator' || type === 'continuationSeparator' || type === 'continuationNotice') {
+        continue;
+      }
       const id = attr(noteEl, 'id') ?? String(notes.length + 1);
       const blocks = parseBlockChildren(noteEl, ctx);
       notes.push({
@@ -1476,6 +1798,7 @@ function parseNotes(
     }
     return notes;
   } catch {
+    mark(ctx.report, 'degraded', tag === 'footnote' ? 'footnotes' : 'endnotes');
     return [];
   }
 }
@@ -1502,6 +1825,7 @@ function parseComments(xml: string | undefined, ctx: ReadCtx): DocumentModel['co
     if (comments.length > 0) mark(ctx.report, 'preserved', 'comments');
     return comments;
   } catch {
+    mark(ctx.report, 'degraded', 'comments');
     return [];
   }
 }
@@ -1583,7 +1907,7 @@ function parseStyles(
             };
       const bold = onOff(child(rPr, 'b'));
       const italic = onOff(child(rPr, 'i'));
-      const underline = child(rPr, 'u') !== undefined;
+      const underline = child(rPr, 'u') !== undefined && attr(child(rPr, 'u'), 'val') !== 'none';
       const strike = onOff(child(rPr, 'strike'));
       const font = attr(child(rPr, 'rFonts'), 'ascii') ?? attr(child(rPr, 'rFonts'), 'hAnsi');
       const sz = numAttr(child(rPr, 'sz'), 'val');
@@ -1642,6 +1966,7 @@ function parseStyles(
       docDefaults,
     };
   } catch {
+    mark(ctx.report, 'degraded', 'styles');
     return { styles: cloneJson(BUILTIN_STYLES) };
   }
 }
@@ -1683,16 +2008,16 @@ function parseNumbering(xml: string | undefined, ctx: ReadCtx): void {
     }
     if (ctx.numberingInstances.length > 0) mark(ctx.report, 'preserved', 'lists');
   } catch {
-    /* ignore */
+    mark(ctx.report, 'degraded', 'lists');
   }
 }
 
-function resolveListType(numId: string, ctx: ReadCtx): 'bullet' | 'number' {
+function resolveListType(numId: string, level: number, ctx: ReadCtx): 'bullet' | 'number' {
   const inst = ctx.numberingInstances.find((n) => n.numId === numId);
   if (inst === undefined) return numId === '1' ? 'bullet' : 'number';
   const abs = ctx.numberingAbstracts.find((a) => a.abstractId === inst.abstractId);
-  const lvl0 = abs?.levels.find((l) => l.ilvl === 0);
-  if (lvl0?.numFmt === 'bullet') return 'bullet';
+  const lvl = abs?.levels.find((l) => l.ilvl === level) ?? abs?.levels.find((l) => l.ilvl === 0);
+  if (lvl?.numFmt === 'bullet') return 'bullet';
   return 'number';
 }
 
@@ -1774,17 +2099,31 @@ function parseSectPr(sect: XmlElement): DocumentModel['sections'][0]['pageSetup'
   };
 }
 
-function parseCore(xml: string | undefined): DocumentModel['meta'] {
+function parseCore(
+  xml: string | undefined,
+  report?: CompatibilityReport,
+): DocumentModel['meta'] {
   if (xml === undefined) return {};
   try {
     const dom = parseXml(xml);
     const title = first(dom, 'title')?.textContent ?? undefined;
     const creator = first(dom, 'creator')?.textContent ?? undefined;
+    const subject = first(dom, 'subject')?.textContent ?? undefined;
+    const keywords = first(dom, 'keywords')?.textContent ?? undefined;
+    const createdIso = first(dom, 'created')?.textContent ?? undefined;
+    const modifiedIso = first(dom, 'modified')?.textContent ?? undefined;
+    const language = first(dom, 'language')?.textContent ?? undefined;
     return {
       title: title?.trim() || undefined,
       author: creator?.trim() || undefined,
+      subject: subject?.trim() || undefined,
+      keywords: keywords?.trim() || undefined,
+      createdIso: createdIso?.trim() || undefined,
+      modifiedIso: modifiedIso?.trim() || undefined,
+      language: language?.trim() || undefined,
     };
   } catch {
+    if (report !== undefined) mark(report, 'degraded', 'otherParts');
     return {};
   }
 }
