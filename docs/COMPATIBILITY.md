@@ -31,9 +31,10 @@ de test ne dépend d'un préfixe de nom de fichier.
 | Cases modernes `w14:checkbox` (SDT) + FORMCHECKBOX legacy | `sdt` opaque + `ffData` |
 | TdM / INDEX / REF / MERGEFIELD / DATE / FORM* (texte mixte hors champ) | champs : pas de fusion à travers `fldChar` / `fldSimple` ; `instrText` + résultat préservés |
 | Signets `bookmarkStart`/`bookmarkEnd` (ids appariés) | cibles REF / TOC résolubles |
-| Équations OMML (import + `^` `/` `sqrt()` / `nary` Σ∫ / matrices depuis l'UI) | `m:oMath` / MathML |
-| Graphiques `c:chart` + séries/catégories (import **et** création UI) | `word/charts/*` |
-| Métadonnées titre / auteur | `docProps/core.xml` |
+| Équations OMML (import + `^` `/` `sqrt()` / `nary` Σ∫ / matrices / `mroot` / `msubsup` + rendu MathML dans l'éditeur) | `m:oMath` / MathML |
+| Graphiques `c:chart` + séries/catégories (import **et** création UI `bar`/`line`/`pie`, `pieChart` sans axes illégaux) | `word/charts/*` |
+| Filigrane texte VML WordArt (`PowerPlusWaterMarkObject` dans l’en-tête par défaut, rendu Word + LibreOffice PDF) | `w:pict` / `v:textpath` |
+| Métadonnées titre, auteur, sujet, mots-clés, langue | `docProps/core.xml` |
 
 ## PDF (chemin applicatif : docx → LibreOffice `writer_pdf_Export`)
 
@@ -53,16 +54,16 @@ par export.
 | Paysage par section | oui (MediaBox) |
 | Équations OMML | oui (rendu LibreOffice) |
 | Renvois REF mixtes (texte + champ + texte) | oui — pas de « Error: Reference source not found » (pdftotext) |
-| Pages = LibreOffice direct du même docx PF | **égalité exacte** pour tout le corpus |
+| Pages = LibreOffice direct du `.docx` original du corpus | **égalité exacte** sur les 25 fichiers |
 | `PAGEFORGE_SOFFICE` invalide | erreur explicite (pas de repli) |
-| Verrou soffice orphelin | PID dans le lock ; nettoyage si processus mort |
+| Verrou soffice orphelin | création atomique (`linkSync`) + PID dans le lock ; nettoyage si processus mort |
 
 ## Dégradé (annoncé)
 
 | Élément | Statut |
 | --- | --- |
-| Filigrane VML WordArt | Modèle `watermark` ; pas de VML WordArt complet |
-| Habillage wrapPolygonal | Approximé vers square / tight |
+| Filigrane image (`kind: 'image'`) | Signalé `degraded: watermark` (les filigranes texte sont émis en VML WordArt natif préservé) |
+| Habillage wrapPolygonal | Approximé vers square / tight (`wp:wrapPolygon` émis sur `tight`/`through`) |
 | Image sans média associé | Placeholder texte (`degraded: images`) |
 | Graphique sans données ni partie | Texte de secours + `degraded` |
 
@@ -70,7 +71,7 @@ par export.
 
 | Élément | Statut |
 | --- | --- |
-| Macros VBA (`vbaProject`) | `dropped` — jamais exécutées ni réécrites |
+| Macros VBA (`vbaProject`) | `dropped: macros` — uniquement si présent dans le `.docx` ; jamais exécutées ni réécrites |
 | Objets OLE / ActiveX | `dropped` (hors chart OOXML) |
 
 ## Formats hors `.docx`
@@ -78,10 +79,10 @@ par export.
 | Format | Lecture | Écriture | Notes |
 | --- | --- | --- | --- |
 | `.txt` | oui | oui | UTF-8 |
-| `.md` | oui (sous-ensemble) | oui | Titres, emphase, listes, liens, **tableaux GFM** |
-| `.html` | oui (sous-ensemble) | oui | Scripts retirés ; **tableaux** |
-| `.rtf` | première version | oui | Texte + b/i/u + **tableaux `\trowd`** |
-| `.odt` | première version | oui | Paragraphes + titres + **`text:table`** |
+| `.md` | oui (sous-ensemble) | oui | Titres, emphase (`***`/`**`/`*`/`_`), listes, liens formatés, **tableaux GFM** aller-retour |
+| `.html` | oui (sous-ensemble) | oui | Assainissement XSS complet (scripts, `on*`, `javascript:`/`vbscript:`/`data:text/html`) ; listes groupées et **tableaux** |
+| `.rtf` | groupes / Unicode / CP1252 / **tableaux** | oui | Lecture et écriture paragraphes + `b`/`i`/`u` + `\uN`/`\'xx` + **tableaux `\trowd`/`\cell`/`\row`** aller-retour |
+| `.odt` | oui (sous-ensemble ODF 1.2) | oui | Paragraphes + titres + **tableaux `table:table`** aller-retour |
 | `.pdf` | — | export | LibreOffice requis (`libreoffice-pdf.ts`) |
 
 ## Correcteur
@@ -101,3 +102,9 @@ OMML et charts sont lus/écrits via ce DOM.
 
 - Ouverture Word : les 23 sorties PageForge s’ouvrent sans réparation ni gel (timeout test 40 s).
 - Causes corrigées : `w:t` dans `w:del` (→ `w:delText`) ; `footnotePr`/`endnotePr` sans parties notes.
+
+## Audit & durcissement global (déc. 2026)
+
+- `CompatibilityReport` strictement monotone (`dropped > degraded > preserved`), `macros` uniquement si `vbaProject` présent, catégorie dédiée `watermark`.
+- Relations OOXML scopées par partie (`header*`, `footer*`, `footnotes`, `endnotes`, `comments`), ordre `CT_PPr`/`CT_RPr` et `sectPr` avant `</w:pPr>`, parseur XML strict sur erreur fatale.
+- Parité PDF corpus vérifiée contre le `.docx` **original** du corpus (fin de la tautologie), 25/25 égaux.

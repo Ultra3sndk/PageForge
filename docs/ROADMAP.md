@@ -1,5 +1,7 @@
 ## Fait
 
+- [x] Lot améliorations complètes (03 déc. 2026) : formatage sur plage sélectionnée (`formatParagraphRange`), édition inline des tableaux (+/− lignes/colonnes) et en-têtes/pieds, raccourcis clavier (`Cmd/Ctrl+B/I/U/K/F`), compteur mots/caractères en direct, barre de suggestions Hunspell + dictionnaire personnel persistant (`<userData>/user-dict.txt`), filigrane VML WordArt natif (`.docx` + PDF + aperçu CSS), détection `.docx` chiffrés (`EncryptedDocumentError`), tableaux RTF aller-retour, graphiques `bar`/`line`/`pie` + références complètes dans `ToolsPanel`, contrôles habillage/taille dessins, mémoïsation par bloc + Web Worker autosave (`docx-worker.ts`), `schemaVersion: 1`, `security.ts` testé (`main-security.test.ts`), montée Electron `45.6.0` et suite E2E interactive Electron via CDP (`pnpm e2e`, 6/6 scénarios).
+- [x] Audit & durcissement global (01–03 déc. 2026) : correction des bugs et suppression du code mort sur les 6 paquets (`model`, `docx-io`, `formats`, `spell`, `editor-ui`, `desktop`), `PromptDialog` sans `window.prompt`, polices hors-ligne, liste blanche `authorizedPaths`, verrou LibreOffice atomique, parité PDF corpus contre le `.docx` original, suite `editor.test.tsx`, mise à jour des dépendances et correctifs CVE runtime (`pnpm audit --prod` = 0).
 - [x] Audit 10 réserves : REF mixtes (pas de texte hors champ dans le
       résultat) ; `PAGEFORGE_SOFFICE` invalide → erreur ; verrou soffice + PID /
       orphelins ; PDF pdftotext sans « Error » sur corpus REF mixtes.

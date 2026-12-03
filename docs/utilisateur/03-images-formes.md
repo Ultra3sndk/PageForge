@@ -2,7 +2,7 @@
 
 Boutons **Image**, **Forme** et **Zone** :
 
-- **Image** : insère une image (PNG placeholder ou fichier importé via docx)
+- **Image** : ouvre un sélecteur de fichier (`PNG`, `JPEG`, `GIF`, `WebP`, `SVG`) et intègre l’image dans le document (ainsi que les images importées via `.docx`)
 - **Forme** : rectangle / ellipse flottante avec couleur de fond
 - **Zone** : cadre de texte flottant
 

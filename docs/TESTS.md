@@ -1,0 +1,131 @@
+# Tests — PageForge
+
+> Mis à jour le 03/12/2026. Voir aussi [README](../README.md), [ARCHITECTURE](ARCHITECTURE.md), [EXPLOITATION](EXPLOITATION.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [COMPATIBILITY](COMPATIBILITY.md) et [UTILISATION](UTILISATION.md).
+
+## Principe
+
+La stratégie de vérification de PageForge combine cinq niveaux complémentaires afin de garantir la fidélité `.docx`, la parité PDF et la stabilité de la coque Electron :
+
+1. **Contrôles statiques** (`pnpm lint`, `pnpm typecheck`) : ESLint TypeScript sans avertissement toléré (`--max-warnings=0`), règles d’isolation des couches (interdiction de `node:*`, `electron` et `@pageforge/spell` côté renderer/paquets purs), vérifications CSP et packaging `electron-builder`, et compilation stricte `tsc` sur l’ensemble du monorepo et `tools/`.
+2. **Tests unitaires et d’intégration Vitest** (`pnpm test:unit`) : 27 fichiers (268 tests au total) couvrant le modèle pur, la lecture/écriture OOXML (dont filigrane VML et détection `.docx` chiffrés), les formats secondaires (tableaux RTF/ODT/MD/HTML), le correcteur Hunspell + dictionnaire personnel, le rendu SSR des composants React, les gardes de sécurité IPC `main`, la récupération après incident (`schemaVersion: 1`) et l’export PDF LibreOffice.
+3. **Tests différentiels sur le corpus de non-régression** (`fixtures/corpus/*.docx`, 25 fichiers) : validation du schéma ECMA-376 `CT_SectPr`, relecture indépendante par `python-docx`, égalité stricte de 43 compteurs OOXML et des textes paragraphe par paragraphe, et parité de pagination PDF PageForge vs LibreOffice sur le `.docx` d’origine via `docxBytesToPdf` (sans aucune règle ni exception par nom de fichier).
+4. **Tests smoke et E2E interactifs Electron** (`pnpm smoke`, `pnpm e2e`, `pnpm --filter @pageforge/desktop smoke:recovery`) : build complet (`esbuild` + `vite` + Web Worker), démarrage réel d’Electron (`--smoke-test`), **6 scénarios interactifs E2E dans la vraie fenêtre Electron via CDP natif** (édition, compteur mots, formatage sur sélection, annuler/rétablir, correcteur Hunspell + dictionnaire personnel `<userData>/user-dict.txt`, équation MathML, camembert, `PromptDialog` filigrane, tableau + ligne, récupération `schemaVersion: 1`) et vérification du journal de récupération.
+5. **Harnais opt-in externes** : conversion LibreOffice `.docx → .docx` (`PAGEFORGE_VERIFY_LIBREOFFICE=1`) et ouverture dans Microsoft Word via AppleScript (`PAGEFORGE_VERIFY_WORD=1`, fermeture ciblée par nom exact avec `saving no`, jamais `close every document` ni `killall`/`pkill`).
+
+## Environnement de recette
+
+| Élément | Valeur constatée au 03/12/2026 |
+| --- | --- |
+| Date de vérification | 03/12/2026 |
+| Système | macOS 27.2.1 (`arm64`) |
+| Version du projet | `pageforge@0.1.0` |
+| Node.js / pnpm | Node `v22.23.4` (requis `>=22.19`), `pnpm 11.7.0` (`packageManager` : `pnpm@11.7.0`) |
+| Runner & outils JS | Vitest `5.1.2`, TypeScript `6.0.3`, ESLint `10.16.0`, Electron `45.6.0`, Vite `8.4.1` |
+| LibreOffice (`soffice`) | `LibreOffice 26.8.1.1` (`~/Applications/LibreOffice.app/Contents/MacOS/soffice`) |
+| Python / lecteur tiers | Python `3.9.6`, venv `.cache/venv` avec `python-docx 1.2.0`, `pypdf 6.21.4` et `lxml 6.2.1` (`pdftotext` absent : repli automatique `pypdf`) |
+| Corpus de non-régression | `fixtures/corpus/` — 25 fichiers `.docx` |
+
+## Commandes
+
+```bash
+# Contrôles statiques (lint ESLint + CSP/packaging + typecheck monorepo & tools)
+pnpm lint && pnpm typecheck
+
+# Suite complète (Vitest + smoke démarrage Electron)
+pnpm test
+
+# Vitest seul (inclut les 29 tests PDF LibreOffice si soffice est installé)
+pnpm test:unit
+
+# Vitest rapide sans conversion LibreOffice
+PAGEFORGE_VERIFY_LIBREOFFICE=0 pnpm test:unit
+
+# Tests smoke & E2E Electron dédiés
+pnpm smoke
+pnpm e2e
+pnpm --filter @pageforge/desktop smoke:recovery
+
+# Harnais ciblés
+pnpm verify:docx
+pnpm verify:libreoffice
+pnpm exec vitest run apps/desktop/test/pdf.test.ts
+pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
+
+# Harnais Microsoft Word (macOS, opt-in uniquement)
+PAGEFORGE_VERIFY_WORD=1 pnpm verify:word
+PAGEFORGE_VERIFY_WORD=1 pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
+```
+
+## Couverture
+
+État des groupes exécutés et vérifiés le **03/12/2026** :
+
+| # | Groupe | Fichiers | Contrôles principaux | Résultat (03/12/2026) |
+| --- | --- | --- | --- | --- |
+| 1 | Contrôle statique & packaging | `scripts/lint.mjs`, `eslint.config.js`, `tsconfig*.json` | ESLint `--max-warnings=0`, règles d’isolation, CSP, `electron-builder`, `tsc` (6 projets + `tools`) | Réussi (`lint: ok`, `typecheck` vert) |
+| 2 | Modèle pur (`@pageforge/model`) | `packages/model/test/{document,outline-fields,revisions}.test.ts` | `schemaVersion`, `formatParagraphRange`, édition tableaux & en-têtes/pieds, `documentStats`, `resizeDrawing`, recherche Unicode, historique borné, OMML↔MathML, TdM, publipostage, révisions/LCS | 20 / 20 réussis |
+| 3 | I/O OOXML (`@pageforge/docx-io`) | 12 fichiers dans `packages/docx-io/test/*.test.ts` | Aller-retour `.docx`, `EncryptedDocumentError`, filigrane VML WordArt, `CompatibilityReport` monotone, VBA `dropped`, XML invalide, DrawingML, champs mixtes `REF`, notes/commentaires, schéma `CT_SectPr` (25 corpus), anti-gel Word, smoke corpus | 85 / 85 réussis |
+| 4 | Formats secondaires (`@pageforge/formats`) | `packages/formats/test/formats.test.ts` | Aller-retour `.txt`, `.md` (tableaux GFM), `.html` (assainissement XSS), `.rtf` (Unicode/CP1252 + tableaux `\trowd` aller-retour), `.odt` (tableaux) | 6 / 6 réussis |
+| 5 | Correcteur (`@pageforge/spell`) | `packages/spell/test/spell.test.ts` | Hunspell FR/EN/DE, normalisation BCP-47, règles de grammaire multi-occurrences, synonymes dédupliqués, dictionnaire personnel | 6 / 6 réussis |
+| 6 | Interface éditeur (`@pageforge/editor-ui`) | `packages/editor-ui/test/editor.test.tsx` | Rendu SSR `Editor` (MathML, filigrane, compteur mots/car.), `ReviewsPanel`, `ToolsPanel`, `PromptDialog` ; garde-fou absence de `window.prompt` et d’import `@pageforge/spell` Node | 3 / 3 réussis |
+| 7 | Coque Electron (`@pageforge/desktop`) | `apps/desktop/test/{main-security,recovery,pdf}.test.ts` | `PathAllowlist`, `classifyNavigationUrl`, validation IPC, `<userData>/user-dict.txt` ; confinement et `schemaVersion: 1` récupération ; `PAGEFORGE_SOFFICE` strict, verrou orphelin, export PDF LibreOffice (accents, signets, HF, paysage, filigrane VML, `REF` mixtes, nettoyage temporaires) | 15 / 15 réussis (dont 5 LibreOffice) |
+| 8 | Lecteur tiers `python-docx` | `tools/docx-verify/test/independent-reader.test.ts` | Relecture d’un `.docx` PageForge via `verify_roundtrip.py` | 1 / 1 réussi |
+| 9 | Corpus différentiel & égalité OOXML / PDF | `tools/differential/test/{corpus,audit-corpus,corpus-equality}.test.ts` | 25 corpus : round-trip + `python-docx` + formats secondaires (`audit-corpus`), 43 compteurs OOXML + textes paragraphes + 25 parités PDF LibreOffice (`corpus-equality`) | 101 / 101 actifs réussis (27 Word opt-in + 1 LO `txt:Text` ignorés sans flag) |
+| 10 | Harnais LibreOffice `.docx → .docx` | `tools/libreoffice/test/roundtrip.test.ts` | Ré-enregistrement headless `soffice --convert-to docx` + relecture texte | 1 / 1 réussi via `pnpm verify:libreoffice` |
+| 11 | Harnais Microsoft Word | `tools/word/test/roundtrip.test.ts` (+ blocs opt-in `differential`) | Ouverture/ré-enregistrement Word via AppleScript (29 tests opt-in au total) | Non exécuté (opt-in `PAGEFORGE_VERIFY_WORD=1` requis) |
+| 12 | Tests smoke & E2E Electron | `apps/desktop/scripts/{smoke,e2e,recovery-smoke}.mjs` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) ; **6 scénarios interactifs Electron via CDP** (`pnpm e2e`) ; cycle complet `recovery.ts` | 3 / 3 réussis |
+
+Bilan consolidé Vitest (27 fichiers, 268 tests) vérifié le 03/12/2026 :
+
+- En exécution complète par défaut (`pnpm test`, avec LibreOffice présent) : **237 réussis**, 31 ignorés opt-in (2 LibreOffice opt-in `=1`, 29 Word opt-in `=1`) + smoke Electron `45.6.0` (`PAGEFORGE_SMOKE_OK`).
+- Suite E2E interactive Electron (`pnpm e2e`) : **6 / 6 scénarios réussis**.
+- Harnais LibreOffice opt-in (`pnpm verify:libreoffice`) : **1 / 1 réussi**.
+
+## Ce qui n’est pas couvert
+
+- **Dialogues système natifs OS dans l’E2E** : les boîtes natives `dialog.showOpenDialog` / `showSaveDialog` ne sont pas pilotées par CDP (le flux d’autorisation `PathAllowlist` est testé unitairement dans `main-security.test.ts` et les interactions d’édition/IPC dans `pnpm e2e`).
+- **Vérification automatique multi-OS** : la recette du 03/12/2026 a été exécutée sous macOS `arm64` uniquement ; les installateurs Windows (`nsis`/`portable`) et Linux (`AppImage`/`deb`) ainsi que leurs chemins LibreOffice n’ont pas été rejoués sur cette machine.
+- **Tests Microsoft Word en exécution standard** : désactivés par défaut (`PAGEFORGE_VERIFY_WORD=1` requis) pour ne pas interférer avec une session Word ouverte.
+- **Extraction PDF par `pdftotext` (Poppler)** : sur cette machine `pdftotext` n’est pas installé ; `apps/desktop/test/pdf.test.ts` bascule automatiquement sur `pypdf` du venv `.cache/venv`.
+- **Déchiffrement de documents `.docx` protégés par mot de passe et objets OLE complexes** : les `.docx` chiffrés sont désormais détectés explicitement (`EncryptedDocumentError`), mais leur déchiffrement reste hors périmètre.
+
+## Rejouer la recette manuellement
+
+1. **Préparer l’environnement** :
+   ```bash
+   pnpm install
+   pnpm setup:verify
+   ```
+   Vérifier que LibreOffice (`soffice`) est installé (ou exporter `PAGEFORGE_SOFFICE`).
+2. **Exécuter les contrôles automatisés** :
+   ```bash
+   pnpm lint && pnpm typecheck && pnpm test
+   pnpm --filter @pageforge/desktop smoke:recovery
+   ```
+3. **Vérifier manuellement l’application desktop** :
+   - Lancer `pnpm dev` et vérifier l’ouverture de la fenêtre sans erreur dans la console.
+   - Ouvrir un fichier du corpus (ex. `fixtures/corpus/05-notes-commentaires.docx` ou `11-rapport-long.docx`) via **Fichier → Ouvrir…** et contrôler l’affichage du texte, des notes (panneau **Révisions**) et l’absence de perte inattendue dans la barre d’état.
+   - Modifier un paragraphe, lancer **Orthographe** (`FR`), vérifier le retour dans la barre d’état.
+   - Ouvrir le panneau **Outils**, insérer une équation (`E = mc^2`) et un graphique barre, puis enregistrer sous un nouveau `.docx` et le rouvrir.
+   - Lancer **Fichier → Exporter PDF…**, ouvrir le PDF généré et vérifier les accents, la pagination et les signets.
+   - Attendre plus de 20 s après une modification non enregistrée, tuer le processus brutalement puis relancer `pnpm dev` pour vérifier la boîte de récupération au démarrage.
+
+## Checklist de non-régression
+
+- [ ] `pnpm lint` renvoie `lint: ok (eslint + packaging + CSP checks)` avec 0 avertissement.
+- [ ] `pnpm typecheck` passe sur les 6 paquets workspace et `tsconfig.tools.json`.
+- [ ] `pnpm test` passe intégralement (Vitest + `PAGEFORGE_SMOKE_OK`).
+- [ ] `pnpm --filter @pageforge/desktop smoke:recovery` affiche `pageforge: recovery smoke passed`.
+- [ ] `tools/differential/test/corpus-equality.test.ts` valide les 25 fichiers du corpus (43 compteurs OOXML, textes `python-docx`, schéma `CT_SectPr` et parité PDF LibreOffice).
+- [ ] Aucun test PDF n’introduit de règle ou d’exception basée sur un nom de fichier du corpus.
+- [ ] Les tests Word (`PAGEFORGE_VERIFY_WORD=1`) ne ferment que les documents ouverts par le harnais, par nom exact et avec `saving no`.
+- [ ] `python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pageforge --strict` ne signale aucune erreur documentaire.
+
+## Références
+
+- [Architecture](ARCHITECTURE.md)
+- [Format des données](FORMAT-DONNEES.md)
+- [Compatibilité](COMPATIBILITY.md)
+- [Exploitation](EXPLOITATION.md)
+- [Guide utilisateur](UTILISATION.md)
+- [Guide développeur](developpeur/README.md)

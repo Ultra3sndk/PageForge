@@ -1,84 +1,117 @@
-# Architecture
+# Architecture — PageForge
 
-## Couches
+> Mis à jour le 03/12/2026. Voir aussi [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [developpeur/README.md](developpeur/README.md).
 
+## Principe
+
+PageForge est un traitement de texte desktop multi-OS (macOS, Windows 11, Linux) organisé en monorepo `pnpm` autour d’un **modèle documentaire pur** (`DocumentModel`) qui constitue l’unique source de vérité. Les entrées/sorties OOXML (`.docx`), les formats secondaires, l’interface d’édition React, le correcteur orthographique Hunspell et l’export PDF LibreOffice sont strictement découplés afin de garantir la fidélité aller-retour, la testabilité hors Electron et l’isolation de sécurité du renderer.
+
+## Schéma d’ensemble
+
+```mermaid
+flowchart LR
+  subgraph Desktop["@pageforge/desktop (Electron)"]
+    MAIN["Processus main : disque atomique, menus, recovery, impression, spell Hunspell, export PDF"]
+    PRE["Preload sandboxe (window.pageforge)"]
+    REN["Renderer React (App.tsx + @pageforge/editor-ui)"]
+    MAIN <-->|IPC| PRE
+    PRE <--> REN
+  end
+
+  REN --> DOCX["@pageforge/docx-io (readDocument, writeDocument, CompatibilityReport, validateDocxSchema)"]
+  REN --> FMT["@pageforge/formats (txt, md, html, rtf, odt)"]
+  REN --> SPELLB["@pageforge/spell/browser (thesaurus + regles de grammaire)"]
+  DOCX --> MODEL["@pageforge/model (DocumentModel : source de verite)"]
+  FMT --> MODEL
+  REN --> MODEL
+
+  MAIN --> SPELLN["@pageforge/spell/node (nspell + dictionnaires FR/EN/DE)"]
+  MAIN -->|".docx temporaire + UserInstallation isole"| LO["LibreOffice headless (soffice writer_pdf_Export + verrou pageforge-soffice.lock)"]
+  LO --> PDF["Fichier .pdf"]
+  MAIN --> UD["userData/recovery (recovery.json + journal-*.bin)"]
+  TOOLS["Harnais tools/ (docx-verify, libreoffice, word, differential)"] -.-> DOCX
+  TOOLS -.-> LO
 ```
-.docx ──readDocument──▶ DocumentModel ──toEditorState──▶ éditeur (renderer)
-                            ▲   (source de vérité)              │
-                            └────── fromEditorState ◀───────────┘
-DocumentModel ──writeDocument──▶ .docx (+ CompatibilityReport)
-DocumentModel ──writeDocument──▶ .docx ──soffice writer_pdf_Export──▶ .pdf
-```
 
-| Couche | Paquet | Responsabilité | Interdits |
+## Composants
+
+| Couche | Paquet | Responsabilité | Interdits (vérifiés par ESLint) |
 | --- | --- | --- | --- |
-| Modèle | `@pageforge/model` | Blocs, runs, styles, sections, drawings, notes, commentaires, révisions, champs, OMML | DOM, Node |
-| Fichiers Word | `@pageforge/docx-io` | OOXML WordprocessingML + DrawingML + charts, rapport | Accès disque (hors tests) |
-| Orthographe | `@pageforge/spell` | `/node` = Hunspell ; `/browser` = thésaurus/grammaire | Renderer n'importe pas `/node` |
-| Autres formats | `@pageforge/formats` | `.txt`, `.md`, `.html`, `.rtf`, `.odt` | Connaître Electron |
-| Vue | `@pageforge/editor-ui` | Éditer, outils, révisions ; spell via callback IPC | Accès disque, `node:fs` |
-| Coque | `@pageforge/desktop` | Fenêtre, menus, disque, IPC spell, export PDF LibreOffice, récupération | Décider du contenu |
+| Modèle | `@pageforge/model` | Blocs, runs, styles, sections, drawings, notes, commentaires, révisions, champs, publipostage, comparaison LCS, OMML↔MathML, historique | `node:*`, `electron`, DOM |
+| Fichiers Word | `@pageforge/docx-io` | Parseur/sérialiseur DOM OOXML (`@xmldom/xmldom` + `fflate`), DrawingML, charts, validation `CT_SectPr`, `CompatibilityReport` | `node:*`, `electron` (hors tests) |
+| Autres formats | `@pageforge/formats` | Lecture/écriture `.txt`, `.md`, `.html` (assaini), `.rtf`, `.odt` | `node:*`, `electron` |
+| Orthographe | `@pageforge/spell` | `/node` : Hunspell (`nspell` + `dictionary-{fr,en,de}`) ; `/browser` : thésaurus et heuristiques de grammaire | Le renderer ne doit jamais importer `/node` ni la racine `@pageforge/spell` |
+| Interface | `@pageforge/editor-ui` | Composants React `Editor`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog` ; correcteur via callback `SpellApi` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
+| Coque desktop | `@pageforge/desktop` | Fenêtre Electron, menus natifs, dialogues OS, écriture atomique, liste blanche de chemins, récupération crash, IPC `spellCheck`, export PDF LibreOffice | Décider du contenu documentaire |
 
-**Règle de propriété.** Le modèle possède tout ce que l'éditeur ne représente
-pas encore. Une édition dans l'UI ne peut pas effacer un champ qu'elle
-n'affiche jamais.
+### Règles d’architecture invariantes
 
-**Règle des erreurs.** Les pertes sont des données (`CompatibilityReport`).
+- **Règle de propriété** : `DocumentModel` possède tout ce que l’éditeur ne représente pas visuellement (champs complexes, `rawXml`, `opaqueParts`, `rPrChangeXml`, `pPrChangeXml`, sections multiples). Une modification dans l’UI synchronise uniquement le texte des paragraphes modifiés (`updateParagraphTextPreservingRuns`) sans effacer les structures non affichées.
+- **Règle d’honnêteté** : toute perte ou dégradation est mesurée dans un `CompatibilityReport` monotone (`dropped > degraded > preserved`).
+- **Règle des macros** : aucune exécution ni réécriture de VBA (`vbaProject` → `dropped: macros`).
+- **Règle du correcteur** : les dictionnaires Hunspell sont chargés paresseusement à la demande uniquement dans le processus main (`@pageforge/spell/node`), jamais dans le bundle renderer.
 
-**Règle des macros.** Aucune exécution de VBA : `vbaProject` → `dropped`.
+## Flux principal
 
-**Règle du correcteur.** Les dictionnaires Hunspell ne sont jamais bundlés dans
-le renderer. Le main charge `@pageforge/spell/node` ; le renderer appelle
-`window.pageforge.spellCheck`.
+1. **Ouverture** : l’utilisateur choisit un fichier via `window.pageforge.pickOpen()` (dialogue natif Electron) ; le processus main enregistre le chemin dans `authorizedPaths` et renvoie les octets au renderer (`App.tsx`).
+2. **Désérialisation** : selon l’extension, le renderer appelle `readDocument` (`.docx`) ou le lecteur correspondant de `@pageforge/formats` (`.odt`, `.rtf`, `.md`, `.html`, `.txt`), obtient un `DocumentModel` et, pour `.docx`, un `CompatibilityReport` résumé dans la barre d’état.
+3. **Édition** : `@pageforge/editor-ui` maintient une pile `HistoryState` (bornée à 100 états, clonage léger partageant les chaînes base64 `media` et `opaqueParts`). Les modifications de texte et commandes de barre d’outils / panneaux **Révisions** et **Outils** produisent un nouveau `DocumentModel` immuable.
+4. **Correcteur** : le clic sur **Orthographe** appelle `window.pageforge.spellCheck({ text, locale })` côté main (`@pageforge/spell/node`), affiche les fautes soulignées et une barre de suggestions cliquables (avec ajout persistant au dictionnaire `<userData>/user-dict.txt` via `pageforge:add-user-word`) et consulte localement `lookupSynonyms` (`@pageforge/spell/browser`).
+5. **Récupération automatique** : toutes les 20 secondes lorsque le document est modifié (`dirty`), le renderer sérialise le document courant hors thread UI via le Web Worker `apps/desktop/src/renderer/docx-worker.ts` (avec repli synchrone si indisponible) et envoie les octets au main (`pageforge:autosave`), qui écrit `journal-*.bin` puis `recovery.json` (`schemaVersion: 1`) de façon atomique et purge les anciens journaux.
+6. **Enregistrement** : `Cmd/Ctrl+S` force d’abord `flushDomEdits()`, sérialise via `writeDocument` ou `@pageforge/formats`, puis invoque `saveFile` / `saveText`. Le main vérifie `authorizedPaths`, écrit atomiquement (`writeFileAtomic` + `fsync` + `rename`) et purge le journal de récupération.
+7. **Export PDF** : le renderer appelle `writeDocument(document)` puis envoie les octets `.docx` au main via `pageforge:export-pdf`. `apps/desktop/src/main/libreoffice-pdf.ts` acquiert le verrou fichier `<tmpdir>/pageforge-soffice.lock`, crée un répertoire temporaire avec profil `-env:UserInstallation` isolé, lance `soffice --headless --convert-to pdf:writer_pdf_Export:…`, retourne les octets PDF puis nettoie le répertoire temporaire. L’écriture finale du `.pdf` passe `clearRecovery: false` afin de ne pas effacer le journal d’un document encore non enregistré.
 
-## DrawingML et charts
+## Modèle de données
 
-Images, formes, zones de texte (`wp:inline` / `wp:anchor`). Les graphiques
-écrivent `word/charts/chartN.xml` + relation + `c:chart` dans un `w:drawing`.
+`DocumentModel` regroupe les métadonnées (`meta`), les styles et `docDefaults`, les 13 types de blocs du corps (`paragraph`, `table`, `image`, `shape`, `textBox`, `pageBreak`, `sectionBreak`, `toc`, `index`, `crossRef`, `formField`, `equation`, `chart`), les sections (`pageSetup`, en-têtes/pieds par défaut, première page et pages paires), les notes (`footnotes`, `endnotes`), les `comments`, les `revisions`, les `media` (base64), la numérotation, le publipostage et les `opaqueParts`.
 
-## En-têtes, notes, champs
+Le contrat détaillé des structures, schémas OOXML, règles de validation et canaux IPC est documenté dans [FORMAT-DONNEES.md](FORMAT-DONNEES.md).
 
-- Sections : `header` / `footer` / `headerFirst` / `footerEven`…
-- Notes : `footnotes.xml` / `endnotes.xml` / `comments.xml`
-- Champs : `w:fldChar` + `w:instrText` (TOC, INDEX, REF, PAGE, MERGEFIELD, FORM*) ;
-  texte hors champ jamais fusionné dans le résultat ; `fldSimple` / `instrText` préservés
+## DrawingML, en-têtes, notes, champs et OMML
 
-## Processus Electron
+- **DrawingML et graphiques** : images, formes et zones de texte (`wp:inline` / `wp:anchor`, habillages Word, `mc:AlternateContent`). Les graphiques écrivent `word/charts/chartN.xml`, leurs relations et `c:chart` dans un `w:drawing`. Les images présentes dans les en-têtes/pieds disposent de leurs propres fichiers de relations `word/_rels/headerN.xml.rels` / `footerN.xml.rels`.
+- **Sections** : `w:sectPr` (inline sur paragraphe et final sur `w:body`) émis dans l’ordre strict ECMA-376 `CT_SectPr`, validé par `validateDocxSchema`.
+- **Notes et commentaires** : parties `footnotes.xml`, `endnotes.xml`, `comments.xml` avec émission défensive des parties notes lorsque `word/settings.xml` opaque déclare `footnotePr`/`endnotePr` (évite le gel de Word).
+- **Champs et équations** : `w:fldChar` + `w:instrText` et `w:fldSimple` (`TOC`, `INDEX`, `REF`, `PAGE`, `NUMPAGES`, `MERGEFIELD`, `DATE`, `FORM*`) sans fusion du texte hors champ dans les résultats ; équations converties entre syntaxe linéaire, OMML (`m:oMath`) et MathML (`ommlToMathMl`, y compris fractions, racines, `m:nary` Σ/∫ et matrices `m:m`).
 
-- **Main** : disque, menus, dialogues, récupération, impression, **spell**,
-  **export PDF** (`docxBytesToPdf` → LibreOffice headless).
-- **Preload** : pont IPC injecté, sandboxé.
-- **Renderer** : React + editor-ui ; export PDF = `writeDocument` puis IPC
-  `exportPdf` (bytes docx → PDF).
+## Processus Electron et frontières de sécurité
+
+- **Main** (`apps/desktop/src/main/`) : fenêtre `BrowserWindow` avec `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` ; gardes de sécurité isolés et testés dans `security.ts` (`PathAllowlist`, `classifyNavigationUrl`, validation IPC) ; dictionnaire personnel dans `user-dict.ts` (`<userData>/user-dict.txt`) ; écriture atomique ; récupération confinée (`schemaVersion: 1`) ; correcteur Hunspell ; export PDF LibreOffice.
+- **Preload** (`apps/desktop/src/preload/preload.cts`) : pont minimal `contextBridge.exposeInMainWorld('pageforge', bridge)` compilé en CommonJS (`esbuild`) à partir du contrat partagé `apps/desktop/src/shared/ipc.cts`.
+- **Renderer** (`apps/desktop/src/renderer/`) : application React bundlée par Vite (`base: './'`, code-splitting vendor/OOXML + Web Worker `docx-worker.ts`) avec polices locales (`resources/fonts/Carlito-*.ttf`, `NotoSans-Regular.ttf`) et en-tête CSP strict (`default-src 'self'; script-src 'self'; worker-src 'self'`, sans `unsafe-eval` ni CDN externe).
+
+## Décisions et limites
+
+- **Export PDF via LibreOffice** : remplace l’ancien chemin Chromium `printToPDF` afin d’éliminer la dérive de pagination et d’assurer la parité exacte avec LibreOffice sur l’ensemble du corpus. **Limite** : LibreOffice doit être installé sur le poste de l’utilisateur pour exporter en PDF.
+- **Exclusion des macros VBA, des `.docx` chiffrés et des objets OLE/ActiveX** : choix de sécurité délibéré (`vbaProject` → `dropped: macros` ; fichiers chiffrés OLE/CFBF rejetés explicitement via `EncryptedDocumentError`).
+- **Traitement mono-utilisateur hors ligne** : la collaboration temps réel et le stockage cloud sont hors périmètre.
+- **Dégradations assumées** : filigrane image (`kind: 'image'` signalé `degraded: watermark` ; les filigranes texte émettent du VML WordArt natif préservé aller-retour), habillage `wrapPolygonal` approximé vers `square`/`tight`.
+- **Rendu éditeur** : l’édition repose sur des paragraphes, cellules de tableau et en-têtes/pieds éditables en place, mémoïsés par bloc (`React.memo` + `content-visibility: auto`), avec formatage sur plage sélectionnée (`formatParagraphRange`), raccourcis clavier et contrôles inline pour tableaux et dessins.
+
+## Points d’extension
+
+- **Nouveau type de bloc documentaire** : ajouter le type dans `packages/model/src/types.ts` et ses helpers purs dans `packages/model/src/`, implémenter lecture/écriture OOXML dans `packages/docx-io/src/{read,write}.ts`, le rendu/contrôle UI dans `packages/editor-ui/src/`, les conversions dans `packages/formats/src/`, et les tests associés.
+- **Nouveau format d’import/export** : ajouter un module dans `packages/formats/src/`, l’exporter dans `packages/formats/src/index.ts`, puis le brancher dans `apps/desktop/src/renderer/App.tsx` et les filtres de `apps/desktop/src/main/main.ts`.
+- **Nouvelle langue de correction** : ajouter le paquet `dictionary-<lang>` dans `packages/spell/package.json` et `apps/desktop/package.json`, l’enregistrer dans `LOCALE_PACKAGES` (`packages/spell/src/dictionaries.ts`), `GRAMMAR_RULES` (`packages/spell/src/grammar.ts`), `SYNONYMS` (`packages/spell/src/thesaurus.ts`), `SpellLocale` (`apps/desktop/src/shared/ipc.cts`), la liste `external` des scripts `build.mjs`/`dev.mjs` et le sélecteur de `Editor.tsx`.
+- **Nouveaux contrôles de non-régression** : enrichir `tools/differential/src/ooxml_stats.py` et `tools/differential/test/corpus-equality.test.ts` (toujours par contenu du modèle ou compteurs OOXML génériques, jamais par nom de fichier).
 
 ## Vérification
 
 | Harnais | Rôle |
 | --- | --- |
-| Vitest | Unitaire modèle / I/O / formats / spell / PDF / égalité corpus |
-| `pnpm smoke` | Démarrage Electron (`PAGEFORGE_READY`) — inclus dans `pnpm test` |
-| `tools/docx-verify` | Relecture `python-docx` |
-| `tools/word` | Microsoft Word via AppleScript / LaunchServices |
-| `tools/libreoffice` | `soffice` conversion / pages PDF |
-| `tools/differential` | Corpus, comptes OOXML égaux, PDF PageForge = LO |
+| ESLint + `scripts/lint.mjs` + `tsc` | Isolation des couches, CSP, packaging, typage strict |
+| Vitest (`packages/*`, `apps/desktop`) | Tests unitaires modèle, OOXML, formats, Hunspell, SSR éditeur, récupération, export PDF |
+| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 6 scénarios interactifs Electron via CDP natif + module récupération |
+| `tools/docx-verify` | Relecture indépendante via `python-docx` |
+| `tools/libreoffice` | Conversion headless `soffice --convert-to docx` |
+| `tools/word` | Ouverture/ré-enregistrement Microsoft Word via AppleScript (opt-in `PAGEFORGE_VERIFY_WORD=1`) |
+| `tools/differential` | Corpus 25 `.docx`, 43 compteurs OOXML égaux, textes paragraphes, parité PDF LibreOffice |
 
-## Schéma d'ensemble (Mermaid)
+## Références
 
-> Section ajoutée le 13 nov 2026 lors de l'audit de documentation.
-
-```mermaid
-flowchart LR
-  subgraph Desktop["@pageforge/desktop (Electron)"]
-    MAIN["main<br/>disque, menus, récupération, impression,<br/>spell Hunspell, export PDF"] <-->|IPC window.pageforge| PRE["preload (sandboxé)"]
-    PRE <--> REN["renderer<br/>React + @pageforge/editor-ui"]
-  end
-  REN --> DOCX["@pageforge/docx-io<br/>readDocument / writeDocument<br/>OOXML, DrawingML, charts, CompatibilityReport"]
-  REN --> FMT["@pageforge/formats<br/>txt, md, html, rtf, odt"]
-  DOCX --> MODEL["@pageforge/model<br/>DocumentModel (source de vérité)"]
-  REN -->|spellCheck| MAIN
-  MAIN --> SPELL["@pageforge/spell/node<br/>dictionnaires FR/EN/DE"]
-  MAIN -->|docx temporaire| LO["LibreOffice headless<br/>soffice writer_pdf_Export<br/>verrou /tmp/pageforge-soffice.lock"]
-  LO --> PDF[".pdf"]
-  MAIN --> UD["userData/recovery"]
-  TOOLS["tools/ : docx-verify (python-docx), libreoffice, word, differential"] -.-> DOCX
-```
+- [Format des données](FORMAT-DONNEES.md)
+- [Compatibilité](COMPATIBILITY.md)
+- [Exploitation](EXPLOITATION.md)
+- [Tests](TESTS.md)
+- [Guide utilisateur](UTILISATION.md)
+- [Guide développeur](developpeur/README.md)

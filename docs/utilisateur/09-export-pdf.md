@@ -27,15 +27,16 @@ silencieux vers un autre binaire).
 S’il est absent, l’application affiche un message d’erreur avec un lien vers
 [le téléchargement LibreOffice](https://www.libreoffice.org/download/).
 
-Les exports concurrent sont sérialisés par un verrou fichier
-(`/tmp/pageforge-soffice.lock`) qui contient le PID du processus détenteur ;
-un verrou orphelin (processus mort) est détecté et supprimé automatiquement.
+Les exports concurrents sont sérialisés par un verrou fichier
+(`<os.tmpdir()>/pageforge-soffice.lock`) créé atomiquement avec le PID du
+processus détenteur ; un verrou orphelin (processus mort) est détecté et
+supprimé automatiquement.
 
 ## Fonctionnalités prouvées sur le corpus
 
-Pour chaque fichier de `fixtures/corpus`, le PDF PageForge a **exactement** le
-même nombre de pages que la conversion LibreOffice directe du `.docx` exporté
-(aucune règle par nom de fichier) :
+Pour chaque fichier de `fixtures/corpus` (25 documents), le PDF PageForge a
+**exactement** le même nombre de pages que la conversion LibreOffice directe du
+`.docx` **original** du corpus (aucune règle par nom de fichier) :
 
 - accents / Unicode ;
 - signets (`/Outlines`) lorsque le document a des titres ;
@@ -45,5 +46,6 @@ même nombre de pages que la conversion LibreOffice directe du `.docx` exporté
 - équations OMML ;
 - notes de bas de page.
 
-Menu Fichier → Exporter PDF. Les exports répétés dans la même session sont
-supportés (temporaires isolés à chaque appel).
+Menu Fichier → Exporter PDF. L’export PDF n’écrase pas le chemin du document
+actif ni le journal de récupération, et les exports répétés dans la même session
+sont supportés (temporaires isolés à chaque appel).
