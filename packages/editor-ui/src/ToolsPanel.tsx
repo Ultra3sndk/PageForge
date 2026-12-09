@@ -36,6 +36,7 @@ export interface ToolsPanelProps {
   compareBaseline?: DocumentModel | null;
   onSetBaseline?: (doc: DocumentModel | null) => void;
   onRequestPrompt: (request: PromptRequest) => void;
+  onClose?: () => void;
 }
 
 /** RFC-4180-compatible single CSV row parser (handles quoted commas and escaped quotes). */
@@ -68,7 +69,15 @@ function parseCsvRow(line: string): string[] {
 }
 
 export function ToolsPanel(props: ToolsPanelProps): ReactElement {
-  const { document: doc, onChange, selectedBlock, compareBaseline, onSetBaseline, onRequestPrompt } = props;
+  const {
+    document: doc,
+    onChange,
+    selectedBlock,
+    compareBaseline,
+    onSetBaseline,
+    onRequestPrompt,
+    onClose,
+  } = props;
   const [mergeCsv, setMergeCsv] = useState('Nom,Ville\nAlice,Paris\nBob,Lyon');
   const [selectedMergeField, setSelectedMergeField] = useState('');
   const [sectionIndex, setSectionIndex] = useState(0);
@@ -273,8 +282,25 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
 
   return createElement(
     'aside',
-    { className: 'pf-tools', 'aria-label': 'Outils avancés' },
-    createElement('h2', null, 'Outils'),
+    { className: 'pf-tools pf-panel', 'aria-label': 'Outils avancés' },
+    createElement(
+      'div',
+      { className: 'pf-panel-header' },
+      createElement('h2', null, 'Outils'),
+      onClose !== undefined
+        ? createElement(
+            'button',
+            {
+              type: 'button',
+              className: 'pf-icon-btn',
+              onClick: onClose,
+              'aria-label': 'Fermer le volet Outils',
+              title: 'Fermer',
+            },
+            '×',
+          )
+        : null,
+    ),
     createElement('h3', null, 'Publipostage'),
     createElement('textarea', {
       'aria-label': 'Données CSV',

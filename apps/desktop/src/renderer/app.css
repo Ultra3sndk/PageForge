@@ -39,7 +39,7 @@
 }
 
 :root {
-  --pf-font-ui: "Noto Sans", "Segoe UI", system-ui, sans-serif;
+  --pf-font-ui: "Noto Sans", -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --pf-font-doc: "Carlito", Calibri, "Noto Sans", Georgia, serif;
 }
 
@@ -52,6 +52,8 @@ body,
 
 body {
   overflow: hidden;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
 }
 
 #root {
@@ -64,16 +66,16 @@ body {
   align-items: center;
   gap: 0.75rem;
   flex-shrink: 0;
-  padding: 0.55rem 0.9rem;
-  background: #f8e8e8;
-  color: #9b2c2c;
-  border-bottom: 1px solid #e0b4b4;
+  padding: 0.5rem 0.9rem;
+  background: color-mix(in srgb, #b93838 11%, var(--pf-surface-raised, #fffdf9));
+  color: var(--pf-danger, #b93838);
+  border-bottom: 1px solid color-mix(in srgb, #b93838 30%, var(--pf-line, #ded8cc));
   font-family: var(--pf-font-ui);
-  font-size: 0.92rem;
+  font-size: 0.84rem;
 }
 
 .pf-pdf-error a {
-  color: #0b6e4f;
+  color: var(--pf-accent, #0b6e4f);
   font-weight: 600;
 }
 
@@ -82,9 +84,15 @@ body {
   border: none;
   background: transparent;
   color: inherit;
-  font-size: 1.25rem;
+  font-size: 1.15rem;
   line-height: 1;
   cursor: pointer;
+  padding: 2px 6px;
+  border-radius: 6px;
+}
+
+.pf-pdf-error button:hover {
+  background: color-mix(in srgb, currentColor 12%, transparent);
 }
 
 #root > .pf-shell {

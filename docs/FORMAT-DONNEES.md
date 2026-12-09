@@ -1,6 +1,6 @@
 # Format des données — PageForge
 
-> Mis à jour le 03/12/2026. Contrat des données, des formats de fichiers, du stockage de récupération et de l’interface IPC. Voir aussi [ARCHITECTURE](ARCHITECTURE.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md) et [TESTS](TESTS.md).
+> Mis à jour le 09/12/2026. Contrat des données, des formats de fichiers, du stockage de récupération et de l’interface IPC. Voir aussi [ARCHITECTURE](ARCHITECTURE.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md) et [TESTS](TESTS.md).
 
 ## Résumé
 
@@ -222,6 +222,7 @@ Une archive `.docx` lue ou écrite par `@pageforge/docx-io` (`fflate` + DOM `@xm
   - `journal-<timestampBase36>-<seqBase36>.bin` : octets d’un `.docx` valide généré par `writeDocument` (via `docx-worker.ts`, écrit avant le manifeste).
   - `recovery.json` : manifeste JSON (`schemaVersion: 1`, `file`, `name`, `savedAt`, et `documentPath` optionnel). Les anciens fichiers `journal-*.bin` sont purgés à chaque écriture et lors de `clearRecovery` ; une `schemaVersion` future inconnue est ignorée proprement.
 - **Dictionnaire personnel** (`<userData>/user-dict.txt`) : liste UTF-8 triée et dédupliquée (un mot valide par ligne), écrite atomiquement et injectée paresseusement dans Hunspell au démarrage.
+- **Documents récents** (`<userData>/recent-files.json`) : tableau JSON des 10 derniers chemins résolus de documents pris en charge, écrit atomiquement (`writeFileAtomic`) et élagué à la lecture si un fichier n’existe plus sur disque ; seul un chemin présent dans cette liste peut être ouvert par `pageforge:open-recent-file`.
 - **Verrou LibreOffice** (`<os.tmpdir()>/pageforge-soffice.lock`) : fichier texte contenant `<PID>\n`, créé atomiquement par lien dur (`linkSync`, repli `openSync(..., 'wx')`) pour sérialiser les appels `soffice`. Un verrou dont le PID est mort est supprimé automatiquement (`clearOrphanSofficeLock`).
 - **Contrat IPC Electron** (`window.pageforge`, défini dans `apps/desktop/src/shared/ipc.cts`) :
 
@@ -229,6 +230,10 @@ Une archive `.docx` lue ou écrite par `@pageforge/docx-io` (`fflate` + DOM `@xm
 | --- | --- | --- |
 | `pageforge:pick-open` | Renderer → Main | `() → OpenedFile \| null` (`{ path, bytes }`) |
 | `pageforge:pick-save` | Renderer → Main | `(defaultPath?) → string \| null` |
+| `pageforge:get-recent-files` | Renderer → Main | `() → string[]` (liste persistée dans `<userData>/recent-files.json`) |
+| `pageforge:open-recent-file` | Renderer → Main | `(filePath) → OpenedFile \| null` (rejeté si absent de la liste des récents) |
+| `pageforge:clear-recent-files` | Renderer → Main | `() → void` |
+| `pageforge:consume-pending-external-file` | Renderer → Main | `() → OpenedFile \| null` (fichier ouvert via Finder `open-file` ou CLI au démarrage) |
 | `pageforge:save-file` | Renderer → Main | `({ path, bytes, clearRecovery? }) → { ok: true, path }` |
 | `pageforge:save-text` | Renderer → Main | `({ path, text }) → { ok: true, path }` |
 | `pageforge:autosave` | Renderer → Main | `({ name, documentPath?, bytes }) → void` |
@@ -239,7 +244,7 @@ Une archive `.docx` lue ou écrite par `@pageforge/docx-io` (`fflate` + DOM `@xm
 | `pageforge:spell-check` | Renderer → Main | `({ text, locale: 'fr' \| 'en' \| 'de' }) → SpellCheckResponse` (`spelling[]`, `grammar[]`) |
 | `pageforge:add-user-word` | Renderer → Main | `({ word, locale: 'fr' \| 'en' \| 'de' }) → { ok: true, word }` (persiste dans `<userData>/user-dict.txt`) |
 | `pageforge:ready` | Renderer → Main (`send`) | Signal de fin d’initialisation (`PAGEFORGE_READY`) |
-| `pageforge:menu-command` | Main → Renderer (`on`) | `MenuCommand` (`new`, `open`, `save`, `save-as`, `export-pdf`, `print`, `undo`, `redo`, `zoom-in`, `zoom-out`, `zoom-reset`, `page-setup`) |
+| `pageforge:menu-command` | Main → Renderer (`on`) | `MenuCommand` (`new`, `new-template`, `open`, `open-recent`, `open-external`, `save`, `save-as`, `export-pdf`, `print`, `undo`, `redo`, `find`, `replace`, `spell-check`, `toggle-navigation`, `toggle-reviews`, `toggle-tools`, `command-palette`, `shortcuts`, `zoom-in`, `zoom-out`, `zoom-reset`, `page-setup`, `close-requested`) |
 
 ## Règles de validation
 

@@ -590,6 +590,111 @@ export function removeTableColumn(
   return { ...doc, body: nextBody };
 }
 
+/** Merges a table cell horizontally with its immediate right neighbor (`colSpan`). */
+export function mergeTableCellsRight(
+  doc: DocumentModel,
+  blockIndex: number,
+  rowIndex: number,
+  cellIndex: number,
+): DocumentModel {
+  const block = doc.body[blockIndex];
+  if (block === undefined || block.type !== 'table') return doc;
+  const row = block.rows[rowIndex];
+  if (row === undefined) return doc;
+  const left = row.cells[cellIndex];
+  const right = row.cells[cellIndex + 1];
+  if (left === undefined || right === undefined) return doc;
+
+  const leftText = left.blocks.flatMap(blockPlainText).join('').trim();
+  const rightText = right.blocks.flatMap(blockPlainText).join('').trim();
+  let mergedBlocks: Block[];
+  if (leftText === '' && rightText !== '') {
+    mergedBlocks = right.blocks;
+  } else if (rightText === '') {
+    mergedBlocks = left.blocks;
+  } else {
+    mergedBlocks = [...left.blocks, ...right.blocks];
+  }
+
+  const mergedCell = {
+    ...left,
+    colSpan: (left.colSpan ?? 1) + (right.colSpan ?? 1),
+    blocks: mergedBlocks.length > 0 ? mergedBlocks : [emptyParagraph()],
+  };
+  const nextCells = row.cells.flatMap((c, ci) => {
+    if (ci === cellIndex) return [mergedCell];
+    if (ci === cellIndex + 1) return [];
+    return [c];
+  });
+  const nextRows = block.rows.map((r, ri) => (ri === rowIndex ? { ...r, cells: nextCells } : r));
+  const nextBody = [...doc.body];
+  nextBody[blockIndex] = { ...block, rows: nextRows };
+  return { ...doc, body: nextBody };
+}
+
+/** Splits a horizontally merged table cell (`colSpan > 1`) by inserting a blank cell to its right. */
+export function splitTableCell(
+  doc: DocumentModel,
+  blockIndex: number,
+  rowIndex: number,
+  cellIndex: number,
+): DocumentModel {
+  const block = doc.body[blockIndex];
+  if (block === undefined || block.type !== 'table') return doc;
+  const row = block.rows[rowIndex];
+  const cell = row?.cells[cellIndex];
+  if (row === undefined || cell === undefined) return doc;
+  const span = cell.colSpan ?? 1;
+  if (span <= 1) return doc;
+
+  const nextSpan = span - 1;
+  const updatedCell = { ...cell, colSpan: nextSpan > 1 ? nextSpan : undefined };
+  const nextCells = [
+    ...row.cells.slice(0, cellIndex),
+    updatedCell,
+    { blocks: [emptyParagraph()] },
+    ...row.cells.slice(cellIndex + 1),
+  ];
+  const nextRows = block.rows.map((r, ri) => (ri === rowIndex ? { ...r, cells: nextCells } : r));
+  const nextBody = [...doc.body];
+  nextBody[blockIndex] = { ...block, rows: nextRows };
+  return { ...doc, body: nextBody };
+}
+
+/** Sets or clears a table cell's background shading hex (`RRGGBB` without `#`). */
+export function setTableCellShading(
+  doc: DocumentModel,
+  blockIndex: number,
+  rowIndex: number,
+  cellIndex: number,
+  shading: string | undefined,
+): DocumentModel {
+  const block = doc.body[blockIndex];
+  if (block === undefined || block.type !== 'table') return doc;
+  const row = block.rows[rowIndex];
+  const cell = row?.cells[cellIndex];
+  if (row === undefined || cell === undefined) return doc;
+
+  const cleaned = shading?.replace(/^#/, '').trim().toUpperCase();
+  const normalized =
+    cleaned !== undefined && /^[0-9A-F]{6}$/.test(cleaned) ? cleaned : undefined;
+  if (cell.shading === normalized) return doc;
+
+  const nextRows = block.rows.map((r, ri) =>
+    ri !== rowIndex
+      ? r
+      : {
+          ...r,
+          cells: r.cells.map((c, ci) =>
+            ci !== cellIndex ? c : { ...c, shading: normalized },
+          ),
+        },
+  );
+  const nextBody = [...doc.body];
+  nextBody[blockIndex] = { ...block, rows: nextRows };
+  return { ...doc, body: nextBody };
+}
+
 /** Updates the text of a section's default header or footer while preserving PAGE/NUMPAGES fields. */
 export function updateHeaderFooterText(
   doc: DocumentModel,

@@ -8,11 +8,13 @@ import {
   addIndexMark,
   addRevision,
   addSection,
+  createDocumentFromTemplate,
   documentFromPlainText,
   insertChart,
   insertEquation,
   insertImage,
   insertIndex,
+  setColumns,
   setWatermark,
   TINY_PNG_BASE64,
   updateAllFields,
@@ -21,7 +23,17 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 
-import { Editor, PromptDialog, ReviewsPanel, ToolsPanel } from '../src/index.js';
+import {
+  ChartView,
+  CommandPalette,
+  Editor,
+  NavigationPane,
+  PromptDialog,
+  ReviewsPanel,
+  RIBBON_TABS,
+  ShortcutsDialog,
+  ToolsPanel,
+} from '../src/index.js';
 
 const SRC_DIR = path.join(fileURLToPath(new URL('..', import.meta.url)), 'src');
 
@@ -79,7 +91,12 @@ describe('@pageforge/editor-ui', () => {
     expect(html).toContain('pf-equation');
     expect(html).toContain('<math');
     expect(html).toContain('pf-chart');
+    expect(html).toContain('<svg');
     expect(html).toContain('Ventes');
+    expect(html).toContain('pf-ribbon-tabs');
+    expect(html).toContain('Accueil');
+    expect(html).toContain('Insertion');
+    expect(html).toContain('Mise en page');
     expect(html).toContain('pf-index');
     expect(html).toContain('PageForge');
     expect(html).toContain('pf-section-break');
@@ -89,6 +106,59 @@ describe('@pageforge/editor-ui', () => {
     expect(html).toContain('CONFIDENTIEL');
     expect(html).toContain('mots');
     expect(html).toContain('car.');
+  });
+
+  it('renders SVG ChartView (bar/line/area/pie), NavigationPane, multi-column layout, and footnotes area', () => {
+    expect(RIBBON_TABS).toHaveLength(6);
+
+    for (const chartType of ['bar', 'line', 'area', 'pie'] as const) {
+      const svgHtml = renderToStaticMarkup(
+        createElement(ChartView, {
+          chart: {
+            type: 'chart',
+            chartType,
+            title: `Graphique ${chartType}`,
+            categories: ['Q1', 'Q2', 'Q3'],
+            series: [{ name: 'CA', values: [12, 24, 18] }],
+          },
+        }),
+      );
+      expect(svgHtml).toContain('<svg');
+      expect(svgHtml).toContain(`Graphique ${chartType}`);
+      if (chartType === 'pie') expect(svgHtml).toContain('<path');
+      if (chartType === 'bar') expect(svgHtml).toContain('<rect');
+      if (chartType === 'line' || chartType === 'area') expect(svgHtml).toContain('<polyline');
+    }
+
+    let doc = createDocumentFromTemplate('report');
+    doc = setColumns(doc, 0, { count: 2, spaceTwips: 720, separator: true });
+    doc = addFootnote(doc, 'Source interne 2026', 0).document;
+
+    const navHtml = renderToStaticMarkup(
+      createElement(NavigationPane, {
+        document: doc,
+        selectedBlock: 0,
+        onSelectHeading: () => undefined,
+      }),
+    );
+    expect(navHtml).toContain('Navigation');
+    expect(navHtml).toContain('Rapport d’activité annuel');
+    expect(navHtml).toContain('T1');
+    expect(navHtml).toContain('T2');
+
+    const editorHtml = renderToStaticMarkup(
+      createElement(Editor, {
+        document: doc,
+        onChange: () => undefined,
+        recentFiles: ['/tmp/demo.docx'],
+        onOpenRecent: () => undefined,
+      }),
+    );
+    expect(editorHtml).toContain('column-count:2');
+    expect(editorHtml).toContain('pf-footnotes-area');
+    expect(editorHtml).toContain('Source interne 2026');
+    expect(editorHtml).toContain('Récents');
+    expect(editorHtml).toContain('Modèles');
   });
 
   it('renders ReviewsPanel, ToolsPanel, and PromptDialog cleanly', () => {
@@ -134,6 +204,36 @@ describe('@pageforge/editor-ui', () => {
     expect(dialogHtml).toContain('role="dialog"');
     expect(dialogHtml).toContain('Nouveau commentaire');
     expect(dialogHtml).toContain('Initial');
+
+    const paletteHtml = renderToStaticMarkup(
+      createElement(CommandPalette, {
+        open: true,
+        commands: [
+          {
+            id: 'pdf',
+            category: 'Fichier',
+            label: 'Exporter en PDF…',
+            shortcut: '⌘⌥P',
+            run: () => undefined,
+          },
+        ],
+        onClose: () => undefined,
+      }),
+    );
+    expect(paletteHtml).toContain('Palette de commandes');
+    expect(paletteHtml).toContain('Exporter en PDF');
+    expect(paletteHtml).toContain('⌘⌥P');
+
+    const shortcutsHtml = renderToStaticMarkup(
+      createElement(ShortcutsDialog, {
+        open: true,
+        groups: [{ title: 'Document', items: [{ label: 'Enregistrer', keys: '⌘S' }] }],
+        onClose: () => undefined,
+      }),
+    );
+    expect(shortcutsHtml).toContain('Raccourcis clavier');
+    expect(shortcutsHtml).toContain('Enregistrer');
+    expect(shortcutsHtml).toContain('⌘S');
   });
 
   it('never calls window.prompt or imports Node-only @pageforge/spell in editor-ui/src', () => {

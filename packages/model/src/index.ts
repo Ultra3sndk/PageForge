@@ -70,6 +70,7 @@ export {
   formatParagraphRange,
   formatParagraphRuns,
   insertBlock,
+  mergeTableCellsRight,
   removeBlock,
   removeTableColumn,
   removeTableRow,
@@ -77,12 +78,17 @@ export {
   setParagraphAlign,
   setParagraphRuns,
   setParagraphStyle,
+  setTableCellShading,
   spliceParagraphText,
+  splitTableCell,
   updateHeaderFooterText,
   updateParagraphTextPreservingRuns,
   updateTableCellText,
   upsertMedia,
 } from './document.js';
+
+export type { DocumentTemplateId, DocumentTemplateInfo } from './templates.js';
+export { createDocumentFromTemplate, DOCUMENT_TEMPLATES } from './templates.js';
 
 export type { HistoryState } from './history.js';
 export { canRedo, canUndo, createHistory, pushHistory, redo, undo } from './history.js';

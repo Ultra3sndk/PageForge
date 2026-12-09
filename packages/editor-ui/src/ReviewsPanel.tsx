@@ -23,10 +23,11 @@ export interface ReviewsPanelProps {
   onChange: (doc: DocumentModel) => void;
   selectedBlock: number;
   onRequestPrompt: (request: PromptRequest) => void;
+  onClose?: () => void;
 }
 
 export function ReviewsPanel(props: ReviewsPanelProps): ReactElement {
-  const { document: doc, onChange, selectedBlock, onRequestPrompt } = props;
+  const { document: doc, onChange, selectedBlock, onRequestPrompt, onClose } = props;
 
   const addFn = () => {
     onRequestPrompt({
@@ -60,8 +61,25 @@ export function ReviewsPanel(props: ReviewsPanelProps): ReactElement {
 
   return createElement(
     'aside',
-    { className: 'pf-reviews', 'aria-label': 'Notes et révisions' },
-    createElement('h2', null, 'Révisions'),
+    { className: 'pf-reviews pf-panel', 'aria-label': 'Notes et révisions' },
+    createElement(
+      'div',
+      { className: 'pf-panel-header' },
+      createElement('h2', null, 'Révisions'),
+      onClose !== undefined
+        ? createElement(
+            'button',
+            {
+              type: 'button',
+              className: 'pf-icon-btn',
+              onClick: onClose,
+              'aria-label': 'Fermer le volet Révisions',
+              title: 'Fermer',
+            },
+            '×',
+          )
+        : null,
+    ),
     createElement(
       'div',
       { className: 'pf-reviews-actions' },

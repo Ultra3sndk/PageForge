@@ -1,10 +1,16 @@
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import { checkText } from '@pageforge/spell/node';
 import { describe, expect, it } from 'vitest';
 
+import {
+  clearRecentFiles,
+  isSupportedDocumentPath,
+  readRecentFiles,
+  recordRecentFile,
+} from '../src/main/recent-files.js';
 import {
   classifyNavigationUrl,
   PathAllowlist,
@@ -79,6 +85,41 @@ describe('main-process security guards & personal dictionary', () => {
       expect(checkText(token, 'fr').spelling.some((s) => s.word === token)).toBe(false);
 
       await expect(addUserDictionaryWord(dir, 'invalid word!', 'fr')).rejects.toThrow();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('persists, deduplicates, prunes, and clears recent files safely', async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'pageforge-recents-'));
+    try {
+      expect(isSupportedDocumentPath('/tmp/demo.docx')).toBe(true);
+      expect(isSupportedDocumentPath('/tmp/demo.odt')).toBe(true);
+      expect(isSupportedDocumentPath('/tmp/demo.exe')).toBe(false);
+      expect(isSupportedDocumentPath('/tmp/bad\0.docx')).toBe(false);
+
+      const f1 = path.join(dir, 'one.docx');
+      const f2 = path.join(dir, 'two.md');
+      const f3 = path.join(dir, 'missing.docx');
+      writeFileSync(f1, 'a');
+      writeFileSync(f2, 'b');
+
+      await recordRecentFile(dir, f1);
+      await recordRecentFile(dir, f2);
+      await recordRecentFile(dir, f1); // moves f1 back to top without duplicating
+      await recordRecentFile(dir, path.join(dir, 'ignored.exe'));
+
+      const list = await readRecentFiles(dir);
+      expect(list).toEqual([path.resolve(f1), path.resolve(f2)]);
+
+      // Missing files on disk are automatically pruned on read.
+      writeFileSync(f3, 'c');
+      await recordRecentFile(dir, f3);
+      rmSync(f3);
+      expect(await readRecentFiles(dir)).toEqual([path.resolve(f1), path.resolve(f2)]);
+
+      await clearRecentFiles(dir);
+      expect(await readRecentFiles(dir)).toEqual([]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

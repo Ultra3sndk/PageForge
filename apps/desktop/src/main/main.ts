@@ -2,7 +2,7 @@
  * Main process — window, menu, disk, recovery, spellcheck, PDF export.
  */
 
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,6 +21,9 @@ import {
   IPC,
   type AddUserWordRequest,
   type AutosaveRequest,
+  type ConfirmRecoveryRequest,
+  type DiscardChoice,
+  type DocumentState,
   type ExportPdfRequest,
   type ExportPdfResult,
   type SaveFileRequest,
@@ -35,6 +38,12 @@ import {
   LibreOfficeExportError,
   LibreOfficeMissingError,
 } from './libreoffice-pdf.js';
+import {
+  clearRecentFiles,
+  isSupportedDocumentPath,
+  readRecentFiles,
+  recordRecentFile,
+} from './recent-files.js';
 import { clearRecovery, readRecovery, writeRecovery } from './recovery.js';
 import {
   classifyNavigationUrl,
@@ -48,7 +57,7 @@ const preloadPath = path.join(currentDirectory, '..', 'preload', 'preload.cjs');
 const rendererEntry = path.join(currentDirectory, '..', 'renderer', 'index.html');
 const developmentServerUrl = process.env.PAGEFORGE_RENDERER_URL;
 const smokeTest = process.argv.includes('--smoke-test');
-const WINDOW_BACKGROUND = '#f7f4ef';
+const WINDOW_BACKGROUND = '#f5f1ea';
 const SMOKE_TEST_TIMEOUT_MS =
   Number.parseInt(process.env.PAGEFORGE_SMOKE_TIMEOUT_MS ?? '', 10) || 60_000;
 
@@ -81,6 +90,96 @@ if (process.env.PAGEFORGE_USER_DATA !== undefined) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let documentState: DocumentState = { dirty: false };
+let allowClose = false;
+let quitRequested = false;
+let rendererReady = false;
+let recentFilesCache: string[] = [];
+let pendingExternalFilePath: string | null = null;
+
+function refreshApplicationMenu(): void {
+  installApplicationMenu(() => mainWindow, {
+    recentFiles: recentFilesCache,
+    onClearRecentFiles: () => {
+      void (async () => {
+        await clearRecentFiles(app.getPath('userData'));
+        recentFilesCache = [];
+        if (process.platform === 'darwin' || process.platform === 'win32') {
+          app.clearRecentDocuments();
+        }
+        refreshApplicationMenu();
+      })();
+    },
+  });
+}
+
+async function touchRecentFile(filePath: string): Promise<void> {
+  if (!isSupportedDocumentPath(filePath)) return;
+  try {
+    recentFilesCache = await recordRecentFile(app.getPath('userData'), filePath);
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      app.addRecentDocument(filePath);
+    }
+    refreshApplicationMenu();
+  } catch {
+    // Non-fatal persistence error for recent files list.
+  }
+}
+
+async function deliverExternalFile(filePath: string): Promise<void> {
+  if (!isSupportedDocumentPath(filePath) || !existsSync(filePath)) return;
+  const approved = authorizePath(filePath);
+  await touchRecentFile(approved);
+  if (mainWindow !== null && !mainWindow.isDestroyed() && rendererReady) {
+    try {
+      const bytes = await readFileBytes(approved);
+      mainWindow.webContents.send(IPC.menuCommand, {
+        command: 'open-external',
+        path: approved,
+        bytes,
+      });
+      if (mainWindow.isMinimized()) mainWindow.restore();
+      mainWindow.focus();
+      return;
+    } catch {
+      return;
+    }
+  }
+  pendingExternalFilePath = approved;
+}
+
+function findInitialCliDocumentPath(argv: readonly string[]): string | null {
+  for (const arg of argv.slice(1)) {
+    if (arg.startsWith('-')) continue;
+    if (isSupportedDocumentPath(arg) && existsSync(arg)) {
+      return path.resolve(arg);
+    }
+  }
+  return null;
+}
+
+// Register macOS Finder open-file handler before `app.whenReady()`.
+app.on('open-file', (event, filePath) => {
+  event.preventDefault();
+  void deliverExternalFile(filePath);
+});
+
+const DISCARD_CHOICES: readonly DiscardChoice[] = ['save', 'discard', 'cancel'];
+
+function applyDocumentState(state: DocumentState): void {
+  documentState = state;
+  if (mainWindow === null || mainWindow.isDestroyed()) return;
+  const name = state.path !== undefined ? path.basename(state.path) : 'Sans titre';
+  mainWindow.setTitle(`${state.dirty ? '• ' : ''}${name} — PageForge`);
+  if (process.platform === 'darwin') {
+    mainWindow.setDocumentEdited(state.dirty);
+    if (state.path !== undefined && authorizedPaths.has(state.path)) {
+      mainWindow.setRepresentedFilename(state.path);
+    } else {
+      mainWindow.setRepresentedFilename('');
+    }
+  }
+}
 
 function createWindow(): BrowserWindow {
   const win = new BrowserWindow({
@@ -114,6 +213,18 @@ function createWindow(): BrowserWindow {
       }
     }
   });
+  // Safety net: never let a renderer `beforeunload` silently freeze window closing.
+  win.webContents.on('will-prevent-unload', (event) => {
+    event.preventDefault();
+  });
+
+  win.on('close', (event) => {
+    if (allowClose || !rendererReady || win.webContents.isCrashed()) return;
+    quitRequested = false;
+    if (!documentState.dirty) return;
+    event.preventDefault();
+    win.webContents.send(IPC.menuCommand, { command: 'close-requested' });
+  });
 
   if (developmentServerUrl !== undefined) {
     void win.loadURL(developmentServerUrl);
@@ -122,7 +233,13 @@ function createWindow(): BrowserWindow {
   }
 
   win.on('closed', () => {
-    if (mainWindow === win) mainWindow = null;
+    if (mainWindow === win) {
+      mainWindow = null;
+      allowClose = false;
+      quitRequested = false;
+      documentState = { dirty: false };
+      rendererReady = false;
+    }
   });
 
   return win;
@@ -144,6 +261,48 @@ function registerIpc(): void {
     if (result.canceled || filePath === undefined) return null;
     const approved = authorizePath(filePath);
     const bytes = await readFileBytes(approved);
+    await touchRecentFile(approved);
+    return { path: approved, bytes };
+  });
+
+  ipcMain.handle(IPC.getRecentFiles, async () => {
+    recentFilesCache = await readRecentFiles(app.getPath('userData'));
+    refreshApplicationMenu();
+    return recentFilesCache;
+  });
+
+  ipcMain.handle(IPC.openRecentFile, async (_event, rawPath: unknown) => {
+    if (typeof rawPath !== 'string' || rawPath.trim() === '' || rawPath.includes('\0')) {
+      return null;
+    }
+    const resolved = path.resolve(rawPath);
+    // Strict allowlist: renderer may only request files already recorded in recentFilesCache.
+    if (!recentFilesCache.includes(resolved) || !existsSync(resolved)) {
+      throw new Error(`Document récent non autorisé ou introuvable : ${rawPath}`);
+    }
+    const approved = authorizePath(resolved);
+    const bytes = await readFileBytes(approved);
+    await touchRecentFile(approved);
+    return { path: approved, bytes };
+  });
+
+  ipcMain.handle(IPC.clearRecentFiles, async () => {
+    await clearRecentFiles(app.getPath('userData'));
+    recentFilesCache = [];
+    if (process.platform === 'darwin' || process.platform === 'win32') {
+      app.clearRecentDocuments();
+    }
+    refreshApplicationMenu();
+  });
+
+  ipcMain.handle(IPC.consumePendingExternalFile, async () => {
+    if (pendingExternalFilePath === null) return null;
+    const candidate = pendingExternalFilePath;
+    pendingExternalFilePath = null;
+    if (!existsSync(candidate)) return null;
+    const approved = authorizePath(candidate);
+    const bytes = await readFileBytes(approved);
+    await touchRecentFile(approved);
     return { path: approved, bytes };
   });
 
@@ -171,6 +330,7 @@ function registerIpc(): void {
     await writeFileAtomic(target, request.bytes);
     if (request.clearRecovery !== false) {
       await clearRecovery(recoveryDirectory());
+      await touchRecentFile(target);
     }
     return { ok: true as const, path: target };
   });
@@ -179,6 +339,7 @@ function registerIpc(): void {
     const target = assertAuthorizedWritePath(request.path);
     await writeTextFile(target, request.text);
     await clearRecovery(recoveryDirectory());
+    await touchRecentFile(target);
     return { ok: true as const, path: target };
   });
 
@@ -196,6 +357,69 @@ function registerIpc(): void {
 
   ipcMain.handle(IPC.clearRecovery, async () => {
     await clearRecovery(recoveryDirectory());
+  });
+
+  ipcMain.handle(IPC.confirmDiscard, async (_event, rawName: unknown): Promise<DiscardChoice> => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    if (win === null) return 'discard';
+    const name =
+      typeof rawName === 'string' && rawName.trim() !== ''
+        ? rawName.replace(/\0/g, '').slice(0, 255)
+        : 'Sans titre';
+    const result = await dialog.showMessageBox(win, {
+      type: 'warning',
+      buttons: ['Enregistrer', 'Ne pas enregistrer', 'Annuler'],
+      defaultId: 0,
+      cancelId: 2,
+      message: `Voulez-vous enregistrer les modifications apportées à « ${name} » ?`,
+      detail: 'Si vous ne les enregistrez pas, vos modifications seront perdues.',
+    });
+    const choice = DISCARD_CHOICES[result.response] ?? 'cancel';
+    if (choice === 'cancel') quitRequested = false;
+    return choice;
+  });
+
+  ipcMain.handle(
+    IPC.confirmRecovery,
+    async (_event, request: ConfirmRecoveryRequest): Promise<boolean> => {
+      const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+      if (win === null) return false;
+      const name =
+        typeof request?.name === 'string' && request.name.trim() !== ''
+          ? request.name.replace(/\0/g, '').slice(0, 255)
+          : 'Sans titre';
+      const savedAt = typeof request?.savedAt === 'string' ? request.savedAt : '';
+      const result = await dialog.showMessageBox(win, {
+        type: 'question',
+        buttons: ['Récupérer', 'Ignorer'],
+        defaultId: 0,
+        cancelId: 1,
+        message: `Récupérer la copie de secours de « ${name} » ?`,
+        detail: savedAt !== '' ? `Sauvegardée automatiquement le ${savedAt}.` : undefined,
+      });
+      return result.response === 0;
+    },
+  );
+
+  ipcMain.on(IPC.setDocumentState, (event, rawState: unknown) => {
+    if (mainWindow === null || event.sender !== mainWindow.webContents) return;
+    if (typeof rawState !== 'object' || rawState === null) return;
+    const candidate = rawState as Record<string, unknown>;
+    if (typeof candidate.dirty !== 'boolean') return;
+    const docPath =
+      typeof candidate.path === 'string' && authorizedPaths.has(candidate.path)
+        ? candidate.path
+        : undefined;
+    applyDocumentState({ dirty: candidate.dirty, path: docPath });
+  });
+
+  ipcMain.on(IPC.closeWindow, (event) => {
+    if (mainWindow === null || event.sender !== mainWindow.webContents) return;
+    allowClose = true;
+    const shouldQuit = quitRequested;
+    quitRequested = false;
+    if (shouldQuit) app.quit();
+    else mainWindow.close();
   });
 
   ipcMain.handle(IPC.print, async () => {
@@ -245,6 +469,7 @@ function registerIpc(): void {
   });
 
   ipcMain.on(IPC.ready, (event) => {
+    rendererReady = true;
     smokeLog('PAGEFORGE_READY');
     if (smokeTest) {
       event.sender.send(IPC.menuCommand, { command: 'new' });
@@ -256,11 +481,39 @@ function registerIpc(): void {
   });
 }
 
-app.whenReady().then(() => {
+process.on('SIGTERM', () => {
+  allowClose = true;
+  app.quit();
+});
+
+app.on('before-quit', (event) => {
+  if (
+    allowClose ||
+    mainWindow === null ||
+    mainWindow.isDestroyed() ||
+    !rendererReady ||
+    mainWindow.webContents.isCrashed() ||
+    !documentState.dirty
+  ) {
+    return;
+  }
+  quitRequested = true;
+  event.preventDefault();
+  mainWindow.webContents.send(IPC.menuCommand, { command: 'close-requested' });
+});
+
+app.whenReady().then(async () => {
   smokeLog('PAGEFORGE_MAIN_READY');
   void loadUserDictionary(app.getPath('userData'));
+  recentFilesCache = await readRecentFiles(app.getPath('userData'));
+  if (pendingExternalFilePath === null) {
+    const cliDoc = findInitialCliDocumentPath(process.argv);
+    if (cliDoc !== null) {
+      pendingExternalFilePath = authorizePath(cliDoc);
+    }
+  }
   registerIpc();
-  installApplicationMenu(() => mainWindow);
+  refreshApplicationMenu();
   mainWindow = createWindow();
 
   if (smokeTest) {

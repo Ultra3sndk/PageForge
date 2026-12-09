@@ -2,7 +2,13 @@
  * Renderer shell: document state, file I/O, autosave, menus.
  */
 
-import { Editor, newDocument, type EditorActions, type SpellApi } from '@pageforge/editor-ui';
+import {
+  Editor,
+  newDocument,
+  type DroppedFilePayload,
+  type EditorActions,
+  type SpellApi,
+} from '@pageforge/editor-ui';
 import {
   EncryptedDocumentError,
   readDocument,
@@ -22,10 +28,12 @@ import {
   writeTxt,
 } from '@pageforge/formats';
 import {
+  createDocumentFromTemplate,
   createEmptyDocument,
   documentPlainText,
   setOrientation,
   type DocumentModel,
+  type DocumentTemplateId,
 } from '@pageforge/model';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
@@ -63,10 +71,12 @@ export function App(): ReactElement {
   const [zoom, setZoom] = useState(1);
   const [compat, setCompat] = useState<string | undefined>();
   const [bannerError, setBannerError] = useState<BannerError | undefined>();
+  const [recentFiles, setRecentFiles] = useState<string[]>([]);
 
   const docRef = useRef(doc);
   const pathRef = useRef(path);
   const dirtyRef = useRef(dirty);
+  const closingRef = useRef(false);
   const editorActionsRef = useRef<EditorActions | null>(null);
   const startupDoneRef = useRef(false);
   const autosavingRef = useRef(false);
@@ -135,6 +145,11 @@ export function App(): ReactElement {
     dirtyRef.current = dirty;
   }, [dirty]);
 
+  // Keep native window title, macOS edited dot, and main close-guard in sync.
+  useEffect(() => {
+    window.pageforge.setDocumentState({ path, dirty });
+  }, [path, dirty]);
+
   const registerActions = useCallback((actions: EditorActions | null) => {
     editorActionsRef.current = actions;
   }, []);
@@ -189,6 +204,15 @@ export function App(): ReactElement {
     [],
   );
 
+  const refreshRecentFiles = useCallback(async () => {
+    try {
+      const list = await window.pageforge.getRecentFiles();
+      setRecentFiles(list);
+    } catch {
+      // Non-fatal recent list read failure.
+    }
+  }, []);
+
   const loadBytes = useCallback(
     async (
       filePath: string | undefined,
@@ -223,8 +247,9 @@ export function App(): ReactElement {
       if (clearRecoveryAfter) {
         await window.pageforge.clearRecovery();
       }
+      await refreshRecentFiles();
     },
-    [],
+    [refreshRecentFiles],
   );
 
   const saveTo = useCallback(
@@ -260,41 +285,98 @@ export function App(): ReactElement {
         setPath(filePath);
       }
       setDirty(false);
+      await refreshRecentFiles();
     },
-    [currentDoc, exportPdf],
+    [currentDoc, exportPdf, refreshRecentFiles],
   );
 
-  const confirmDiscardIfDirty = useCallback((): boolean => {
+  const saveCurrent = useCallback(async (): Promise<boolean> => {
+    if (pathRef.current !== undefined) {
+      await saveTo(pathRef.current);
+      return true;
+    }
+    const picked = await window.pageforge.pickSave('Sans titre.docx');
+    if (picked === null) return false;
+    await saveTo(picked);
+    return true;
+  }, [saveTo]);
+
+  const confirmLosingChanges = useCallback(async (): Promise<boolean> => {
     if (!dirtyRef.current) return true;
-    return window.confirm(
-      'Vous avez des modifications non enregistrées. Continuer sans enregistrer ?',
-    );
-  }, []);
+    const name = pathRef.current?.split(/[/\\]/).pop() ?? 'Sans titre';
+    const choice = await window.pageforge.confirmDiscard(name);
+    if (choice === 'cancel') return false;
+    if (choice === 'save') {
+      try {
+        return await saveCurrent();
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setBannerError({ message: `Opération impossible : ${message}` });
+        return false;
+      }
+    }
+    return true;
+  }, [saveCurrent]);
+
+  const closeRequested = useCallback(async () => {
+    if (closingRef.current) return;
+    closingRef.current = true;
+    try {
+      if (!(await confirmLosingChanges())) return;
+      try {
+        await window.pageforge.clearRecovery();
+      } catch {
+        // Non-fatal recovery cleanup failure must not block closing.
+      }
+      dirtyRef.current = false;
+      setDirty(false);
+      window.pageforge.closeWindow();
+    } finally {
+      closingRef.current = false;
+    }
+  }, [confirmLosingChanges]);
 
   const handleMenu = useCallback(
     async (command: MenuCommand) => {
       try {
         switch (command.command) {
           case 'new':
-            if (!confirmDiscardIfDirty()) break;
+            if (!(await confirmLosingChanges())) break;
             setDoc(createEmptyDocument('Sans titre'));
             setPath(undefined);
             setDirty(false);
             setCompat(undefined);
             setBannerError(undefined);
+            await window.pageforge.clearRecovery();
+            break;
+          case 'new-template':
+            if (!(await confirmLosingChanges())) break;
+            setDoc(createDocumentFromTemplate(command.templateId));
+            setPath(undefined);
+            setDirty(false);
+            setCompat(undefined);
+            setBannerError(undefined);
+            await window.pageforge.clearRecovery();
             break;
           case 'open': {
-            if (!confirmDiscardIfDirty()) break;
+            if (!(await confirmLosingChanges())) break;
             const opened = await window.pageforge.pickOpen();
             if (opened !== null) await loadBytes(opened.path, opened.bytes);
             break;
           }
+          case 'open-recent': {
+            if (!(await confirmLosingChanges())) break;
+            const opened = await window.pageforge.openRecentFile(command.path);
+            if (opened !== null) await loadBytes(opened.path, opened.bytes);
+            break;
+          }
+          case 'open-external': {
+            if (!(await confirmLosingChanges())) break;
+            await loadBytes(command.path, command.bytes);
+            break;
+          }
           case 'save': {
-            if (pathRef.current !== undefined) await saveTo(pathRef.current);
-            else {
-              const picked = await window.pageforge.pickSave('Sans titre.docx');
-              if (picked !== null) await saveTo(picked);
-            }
+            await saveCurrent();
             break;
           }
           case 'save-as': {
@@ -320,6 +402,30 @@ export function App(): ReactElement {
           case 'redo':
             editorActionsRef.current?.redo();
             break;
+          case 'find':
+            editorActionsRef.current?.openFind(false);
+            break;
+          case 'replace':
+            editorActionsRef.current?.openFind(true);
+            break;
+          case 'spell-check':
+            editorActionsRef.current?.runSpellCheck();
+            break;
+          case 'toggle-navigation':
+            editorActionsRef.current?.toggleNavigation();
+            break;
+          case 'toggle-reviews':
+            editorActionsRef.current?.toggleReviews();
+            break;
+          case 'toggle-tools':
+            editorActionsRef.current?.toggleTools();
+            break;
+          case 'command-palette':
+            editorActionsRef.current?.openCommandPalette();
+            break;
+          case 'shortcuts':
+            editorActionsRef.current?.openShortcuts();
+            break;
           case 'zoom-in':
             setZoom((z) => Math.min(2, Number((z + 0.1).toFixed(2))));
             break;
@@ -341,6 +447,9 @@ export function App(): ReactElement {
             setDirty(true);
             break;
           }
+          case 'close-requested':
+            await closeRequested();
+            break;
         }
       } catch (err) {
         if (err instanceof EncryptedDocumentError) {
@@ -354,7 +463,7 @@ export function App(): ReactElement {
         }
       }
     },
-    [confirmDiscardIfDirty, currentDoc, exportPdf, loadBytes, saveTo],
+    [closeRequested, confirmLosingChanges, currentDoc, exportPdf, loadBytes, saveCurrent, saveTo],
   );
 
   // Menu listener — stays fresh without re-running startup side effects.
@@ -364,18 +473,30 @@ export function App(): ReactElement {
     });
   }, [handleMenu]);
 
-  // One-time startup: signal readiness and offer crash recovery once (StrictMode-safe).
+  // One-time startup: signal readiness, load recents, open pending OS file, or offer crash recovery.
   useEffect(() => {
     if (startupDoneRef.current) return;
     startupDoneRef.current = true;
     window.pageforge.ready();
     void (async () => {
+      await refreshRecentFiles();
+      try {
+        const pendingExternal = await window.pageforge.consumePendingExternalFile();
+        if (pendingExternal !== null) {
+          await loadBytes(pendingExternal.path, pendingExternal.bytes, undefined, false);
+          return;
+        }
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err);
+        setBannerError({ message: `Ouverture impossible : ${message}` });
+      }
       try {
         const recovered = await window.pageforge.getRecovery();
         if (recovered !== null) {
-          const accept = window.confirm(
-            `Récupérer « ${recovered.entry.name} » sauvegardé le ${recovered.entry.savedAt} ?`,
-          );
+          const accept = await window.pageforge.confirmRecovery({
+            name: recovered.entry.name,
+            savedAt: recovered.entry.savedAt,
+          });
           if (accept) {
             // Only bind `path` when an actual saved documentPath existed (never a bare relative name).
             await loadBytes(
@@ -394,18 +515,7 @@ export function App(): ReactElement {
         setBannerError({ message: `Récupération impossible : ${message}` });
       }
     })();
-  }, [loadBytes]);
-
-  // Warn before closing the window with unsaved changes.
-  useEffect(() => {
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirtyRef.current) return;
-      event.preventDefault();
-      event.returnValue = '';
-    };
-    window.addEventListener('beforeunload', onBeforeUnload);
-    return () => window.removeEventListener('beforeunload', onBeforeUnload);
-  }, []);
+  }, [loadBytes, refreshRecentFiles]);
 
   // Periodic crash-recovery autosave (guarded against overlaps and rejections).
   useEffect(() => {
@@ -431,6 +541,42 @@ export function App(): ReactElement {
     return () => window.clearInterval(timer);
   }, [currentDoc, serializeDocxBackground]);
 
+  const markDirty = useCallback(() => {
+    if (dirtyRef.current) return;
+    dirtyRef.current = true;
+    setDirty(true);
+  }, []);
+
+  const handleDropFile = useCallback(
+    (payload: DroppedFilePayload) => {
+      void (async () => {
+        try {
+          if (!(await confirmLosingChanges())) return;
+          // Load read-only bytes without binding an unapproved write path; Save will ask Save As.
+          await loadBytes(undefined, payload.bytes, payload.name);
+        } catch (err) {
+          if (err instanceof EncryptedDocumentError) {
+            setBannerError({
+              message:
+                'Ce document .docx est protégé par mot de passe (chiffré) et ne peut pas être ouvert par PageForge.',
+            });
+          } else {
+            const message = err instanceof Error ? err.message : String(err);
+            setBannerError({ message: `Import impossible : ${message}` });
+          }
+        }
+      })();
+    },
+    [confirmLosingChanges, loadBytes],
+  );
+
+  const handleClearRecentFiles = useCallback(() => {
+    void (async () => {
+      await window.pageforge.clearRecentFiles();
+      setRecentFiles([]);
+    })();
+  }, []);
+
   const fileName = path?.split(/[/\\]/).pop();
 
   return (
@@ -454,10 +600,26 @@ export function App(): ReactElement {
       <Editor
         document={doc}
         onChange={onChange}
+        onDirty={markDirty}
         zoom={zoom}
+        onZoomChange={setZoom}
         dirty={dirty}
         fileName={fileName}
         compatibilitySummary={compat}
+        onNew={() => void handleMenu({ command: 'new' })}
+        onOpen={() => void handleMenu({ command: 'open' })}
+        onSave={() => void handleMenu({ command: 'save' })}
+        onSaveAs={() => void handleMenu({ command: 'save-as' })}
+        onExportPdf={() => void handleMenu({ command: 'export-pdf' })}
+        onPrint={() => void handleMenu({ command: 'print' })}
+        onToggleOrientation={() => void handleMenu({ command: 'page-setup' })}
+        recentFiles={recentFiles}
+        onOpenRecent={(filePath) => void handleMenu({ command: 'open-recent', path: filePath })}
+        onClearRecentFiles={handleClearRecentFiles}
+        onCreateFromTemplate={(templateId: DocumentTemplateId) =>
+          void handleMenu({ command: 'new-template', templateId })
+        }
+        onDropFile={handleDropFile}
         spell={spellApi}
         onRegisterActions={registerActions}
       />

@@ -8,10 +8,12 @@ import {
   addSection,
   addTableColumn,
   addTableRow,
+  createDocumentFromTemplate,
   createEmptyDocument,
   createHistory,
   deleteComment,
   DOCUMENT_SCHEMA_VERSION,
+  DOCUMENT_TEMPLATES,
   documentFromPlainText,
   documentPlainText,
   documentStats,
@@ -20,6 +22,7 @@ import {
   formatParagraphRange,
   formatParagraphRuns,
   insertBlock,
+  mergeTableCellsRight,
   pushHistory,
   redo,
   removeBlock,
@@ -28,6 +31,8 @@ import {
   replaceAllInDocument,
   setParagraphAlign,
   setParagraphStyle,
+  setTableCellShading,
+  splitTableCell,
   undo,
   updateHeaderFooterText,
   updateParagraphTextPreservingRuns,
@@ -238,6 +243,55 @@ describe('DocumentModel', () => {
     doc = updateHeaderFooterText(doc, 0, 'header', 'Rapport Q4');
     const hdrP = doc.sections[0]?.header?.blocks[0] as Paragraph;
     expect(hdrP.runs.map((r) => r.text).join('')).toBe('Rapport Q4');
+  });
+
+  it('merges, splits, and shades table cells cleanly', () => {
+    let doc = createEmptyDocument('TableOps');
+    doc = insertBlock(doc, 1, {
+      type: 'table',
+      rows: [
+        {
+          cells: [
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Col A' }] }] },
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Col B' }] }] },
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Col C' }] }] },
+          ],
+        },
+      ],
+    });
+    doc = mergeTableCellsRight(doc, 1, 0, 0);
+    let tbl = doc.body[1] as Table;
+    expect(tbl.rows[0]?.cells).toHaveLength(2);
+    expect(tbl.rows[0]?.cells[0]?.colSpan).toBe(2);
+    expect(documentPlainText(doc)).toContain('Col A');
+    expect(documentPlainText(doc)).toContain('Col B');
+
+    doc = setTableCellShading(doc, 1, 0, 0, '#e8f1ee');
+    tbl = doc.body[1] as Table;
+    expect(tbl.rows[0]?.cells[0]?.shading).toBe('E8F1EE');
+
+    doc = setTableCellShading(doc, 1, 0, 0, undefined);
+    tbl = doc.body[1] as Table;
+    expect(tbl.rows[0]?.cells[0]?.shading).toBeUndefined();
+
+    doc = splitTableCell(doc, 1, 0, 0);
+    tbl = doc.body[1] as Table;
+    expect(tbl.rows[0]?.cells).toHaveLength(3);
+    expect(tbl.rows[0]?.cells[0]?.colSpan).toBeUndefined();
+  });
+
+  it('builds rich documents from all built-in templates', () => {
+    expect(DOCUMENT_TEMPLATES.map((t) => t.id)).toEqual(['blank', 'letter', 'report', 'cv']);
+    for (const tpl of DOCUMENT_TEMPLATES) {
+      const doc = createDocumentFromTemplate(tpl.id);
+      expect(doc.schemaVersion).toBe(DOCUMENT_SCHEMA_VERSION);
+      expect(doc.body.length).toBeGreaterThanOrEqual(1);
+    }
+    const report = createDocumentFromTemplate('report');
+    expect(report.body.some((b) => b.type === 'toc')).toBe(true);
+    expect(report.body.some((b) => b.type === 'table')).toBe(true);
+    expect(report.sections[0]?.header).toBeDefined();
+    expect(report.sections[0]?.footer).toBeDefined();
   });
 });
 

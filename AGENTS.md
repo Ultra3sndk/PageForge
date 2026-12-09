@@ -1,6 +1,6 @@
 # Notes pour les agents IA — PageForge
 
-> Mis à jour le 03/12/2026. Lire d’abord [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/EXPLOITATION.md](docs/EXPLOITATION.md), [docs/FORMAT-DONNEES.md](docs/FORMAT-DONNEES.md), [docs/UTILISATION.md](docs/UTILISATION.md) et [docs/TESTS.md](docs/TESTS.md). Voir aussi les guides détaillés [docs/developpeur/README.md](docs/developpeur/README.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), [docs/ROADMAP.md](docs/ROADMAP.md) et [docs/utilisateur/README.md](docs/utilisateur/README.md).
+> Mis à jour le 09/12/2026. Lire d’abord [README.md](README.md), [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/EXPLOITATION.md](docs/EXPLOITATION.md), [docs/FORMAT-DONNEES.md](docs/FORMAT-DONNEES.md), [docs/UTILISATION.md](docs/UTILISATION.md) et [docs/TESTS.md](docs/TESTS.md). Voir aussi les guides détaillés [docs/developpeur/README.md](docs/developpeur/README.md), [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md), [docs/ROADMAP.md](docs/ROADMAP.md) et [docs/utilisateur/README.md](docs/utilisateur/README.md).
 
 ## Rôle et fonctionnement
 
@@ -52,15 +52,15 @@ python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pagef
 
 ## Structure
 
-- `apps/desktop/src/main/` : `main.ts` (fenêtre, IPC), `security.ts` (`PathAllowlist`, `classifyNavigationUrl`, validation IPC), `user-dict.ts` (`<userData>/user-dict.txt`), `files.ts` (`writeFileAtomic`), `recovery.ts` (journal crash confiné, `schemaVersion: 1`), `libreoffice-pdf.ts` (`docxBytesToPdf`, verrou `SOFFICE_LOCK_PATH`), `menu.ts`.
+- `apps/desktop/src/main/` : `main.ts` (fenêtre, IPC, `open-file`), `security.ts` (`PathAllowlist`, `classifyNavigationUrl`, validation IPC), `recent-files.ts` (`<userData>/recent-files.json`), `user-dict.ts` (`<userData>/user-dict.txt`), `files.ts` (`writeFileAtomic`), `recovery.ts` (journal crash confiné, `schemaVersion: 1`), `libreoffice-pdf.ts` (`docxBytesToPdf`, verrou `SOFFICE_LOCK_PATH`), `menu.ts`.
 - `apps/desktop/src/preload/preload.cts` et `apps/desktop/src/shared/ipc.cts` : pont sandboxé `window.pageforge` et types IPC partagés (compilé CJS).
 - `apps/desktop/src/renderer/` : `App.tsx`, `docx-worker.ts` (sérialisation `.docx` hors thread UI pour l’autosave), `main.tsx`, `index.html` (CSP stricte avec `worker-src 'self'`), `app.css` (polices locales Carlito + Noto Sans).
 - `apps/desktop/scripts/` : `dev.mjs`, `build.mjs`, `smoke.mjs`, `e2e.mjs` (E2E Electron CDP natif), `recovery-smoke.mjs`, `package.mjs`, `application.mjs`.
-- `packages/model/src/` : `types.ts` (`DocumentModel`), `document.ts`, `history.ts`, `search.ts`, `annotations.ts`, `drawing.ts`, `outline.ts`, `compare.ts`, `omml.ts`, `fields.ts`, `sections.ts`.
+- `packages/model/src/` : `types.ts` (`DocumentModel`), `document.ts`, `templates.ts`, `history.ts`, `search.ts`, `annotations.ts`, `drawing.ts`, `outline.ts`, `compare.ts`, `omml.ts`, `fields.ts`, `sections.ts`.
 - `packages/docx-io/src/` : `read.ts`, `write.ts`, `drawing.ts`, `xml.ts` (DOM `@xmldom/xmldom`), `zip.ts`, `report.ts` (`CompatibilityReport`), `schema.ts` (`SECTPR_CHILD_ORDER`, `validateDocxSchema`), `base64.ts`.
 - `packages/formats/src/` : `txt.ts`, `md.ts`, `html.ts`, `rtf.ts`, `odt.ts`.
 - `packages/spell/src/` : `/node` (`node.ts`, `dictionaries.ts`, `checker.ts`) et `/browser` (`browser.ts`, `grammar.ts`, `thesaurus.ts`, `checker-types.ts`).
-- `packages/editor-ui/src/` : `Editor.tsx`, `ReviewsPanel.tsx`, `ToolsPanel.tsx`, `PromptDialog.tsx`, `styles.css`.
+- `packages/editor-ui/src/` : `Editor.tsx`, `Ribbon.tsx`, `NavigationPane.tsx`, `ChartView.tsx`, `ReviewsPanel.tsx`, `ToolsPanel.tsx`, `PromptDialog.tsx`, `CommandPalette.tsx`, `styles.css`.
 - `tools/` : `differential/` (`ooxml_stats.py`, égalité corpus), `docx-verify/`, `libreoffice/`, `word/`.
 - `fixtures/corpus/` : 25 `.docx` de non-régression.
 - `resources/fonts/` et `resources/icon/` : polices OFL et icônes.
@@ -102,15 +102,15 @@ python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pagef
 - `resources/fonts/` (polices Carlito et Noto Sans sous licences OFL / `CARLITO-LICENSE.txt` / `OFL.txt`).
 - Fichiers `.env*` ou secrets éventuels hors dépôt (non utilisés par PageForge).
 
-## État au 03/12/2026
+## État au 09/12/2026
 
-- **Version** : `0.1.0` (Electron `45.6.0`, export PDF via LibreOffice `writer_pdf_Export`, corpus 25 `.docx`, 27 fichiers Vitest / 268 tests + E2E Electron 6 scénarios).
-- **Contrôles vérifiés le 03/12/2026** :
+- **Version** : `0.1.0` — **Palier 1 livré** (Electron `45.6.0`, ruban 6 onglets, volet Navigation/Plan, graphiques SVG, fusion/scission/trame cellules + `Tab`, poignées souris dessins, auto-orthographe + menu contextuel, modèles, fichiers récents + `open-file` + glisser-déposer ; 27 fichiers Vitest / 272 tests + E2E Electron 8 scénarios).
+- **Contrôles vérifiés le 09/12/2026** :
   - `pnpm lint` : vert (`eslint + packaging + CSP checks`).
   - `pnpm typecheck` : vert (6 projets workspace + `tsconfig.tools.json`).
   - `pnpm build` : vert (`main.js`, `preload.cjs`, bundle Vite avec code-splitting + `docx-worker.js` + polices TTF locales hors-ligne, 0 avertissement).
-  - `pnpm test` : Vitest **237 réussis / 31 ignorés opt-in** (dont `apps/desktop/test/main-security.test.ts` 4/4, `apps/desktop/test/pdf.test.ts` 8/8 incluant le filigrane VML, et `tools/differential/test/corpus-equality.test.ts` 75/75 actifs avec 25/25 parités PDF LibreOffice vs corpus original) + smoke Electron (`PAGEFORGE_SMOKE_OK`).
-  - `pnpm e2e` : **6/6 scénarios interactifs Electron réussis** (édition, compteur mots, gras sur sélection, annuler/rétablir, correcteur + dictionnaire personnel, équation MathML, camembert, filigrane via `PromptDialog`, tableau + ligne, récupération `schemaVersion: 1`).
+  - `pnpm test` : Vitest **241 réussis / 31 ignorés opt-in** (dont `apps/desktop/test/main-security.test.ts` 5/5, `apps/desktop/test/pdf.test.ts` 8/8 incluant le filigrane VML, et `tools/differential/test/corpus-equality.test.ts` 75/75 actifs avec 25/25 parités PDF LibreOffice vs corpus original) + smoke Electron (`PAGEFORGE_SMOKE_OK`).
+  - `pnpm e2e` : **8/8 scénarios interactifs Electron réussis** (édition, compteur mots, gras sur sélection, annuler/rétablir, correcteur + clic droit menu contextuel + dictionnaire personnel, équation MathML, camembert SVG, filigrane via `PromptDialog`, ruban Insertion + tableau `Tab` + fusion `colSpan`, récupération `schemaVersion: 1`, Entrée/Retour arrière, colonnes CSS + volet Navigation/Plan).
   - `pnpm verify:libreoffice` (1/1) et `pnpm --filter @pageforge/desktop smoke:recovery` (`recovery smoke passed`) : verts.
   - `pnpm audit --prod` : 0 vulnérabilité en production/runtime.
 - **Documentation** : les 7 documents obligatoires du standard v1.1 (`README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/EXPLOITATION.md`, `docs/UTILISATION.md`, `docs/FORMAT-DONNEES.md`, `docs/TESTS.md`), les guides complémentaires et la capture d’interface `docs/apercu.png` sont à jour ; `check_docs.py --strict` renvoie `[OK]` (0 erreur).

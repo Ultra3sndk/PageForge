@@ -4,6 +4,8 @@
 
 import { useEffect, useRef, useState, type FormEvent, type ReactElement } from 'react';
 
+import { IconClose } from './icons.js';
+
 export interface PromptRequest {
   title: string;
   defaultValue?: string;
@@ -49,15 +51,28 @@ export function PromptDialog(props: PromptDialogProps): ReactElement | null {
         if (e.key === 'Escape') onClose();
       }}
     >
-      <form className="pf-dialog" role="dialog" aria-modal="true" aria-label={request.title} onSubmit={handleSubmit}>
-        <h3>{request.title}</h3>
-        <input
-          ref={inputRef}
-          type="text"
-          value={value}
-          placeholder={request.placeholder}
-          onChange={(e) => setValue(e.target.value)}
-        />
+      <form
+        className="pf-dialog"
+        role="dialog"
+        aria-modal="true"
+        aria-label={request.title}
+        onSubmit={handleSubmit}
+      >
+        <div className="pf-dialog-head">
+          <h3>{request.title}</h3>
+          <button type="button" className="pf-icon-btn" onClick={onClose} aria-label="Fermer">
+            <IconClose size={14} />
+          </button>
+        </div>
+        <div className="pf-dialog-body">
+          <input
+            ref={inputRef}
+            type="text"
+            value={value}
+            placeholder={request.placeholder}
+            onChange={(e) => setValue(e.target.value)}
+          />
+        </div>
         <div className="pf-dialog-actions">
           <button type="button" onClick={onClose}>
             Annuler

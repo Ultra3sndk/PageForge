@@ -11,6 +11,10 @@ export const IPC = {
   saveText: 'pageforge:save-text',
   pickOpen: 'pageforge:pick-open',
   pickSave: 'pageforge:pick-save',
+  getRecentFiles: 'pageforge:get-recent-files',
+  openRecentFile: 'pageforge:open-recent-file',
+  clearRecentFiles: 'pageforge:clear-recent-files',
+  consumePendingExternalFile: 'pageforge:consume-pending-external-file',
   autosave: 'pageforge:autosave',
   clearRecovery: 'pageforge:clear-recovery',
   getRecovery: 'pageforge:get-recovery',
@@ -18,8 +22,26 @@ export const IPC = {
   exportPdf: 'pageforge:export-pdf',
   spellCheck: 'pageforge:spell-check',
   addUserWord: 'pageforge:add-user-word',
+  confirmDiscard: 'pageforge:confirm-discard',
+  confirmRecovery: 'pageforge:confirm-recovery',
+  setDocumentState: 'pageforge:set-document-state',
+  closeWindow: 'pageforge:close-window',
   menuCommand: 'pageforge:menu-command',
 } as const;
+
+export type TemplateId = 'blank' | 'letter' | 'report' | 'cv';
+
+export type DiscardChoice = 'save' | 'discard' | 'cancel';
+
+export interface DocumentState {
+  path?: string;
+  dirty: boolean;
+}
+
+export interface ConfirmRecoveryRequest {
+  name: string;
+  savedAt: string;
+}
 
 export type SpellLocale = 'fr' | 'en' | 'de';
 
@@ -109,14 +131,26 @@ export interface RecoveredDocument {
 
 export type MenuCommand =
   | { command: 'new' }
+  | { command: 'new-template'; templateId: TemplateId }
   | { command: 'open' }
+  | { command: 'open-recent'; path: string }
+  | { command: 'open-external'; path: string; bytes: Uint8Array }
   | { command: 'save' }
   | { command: 'save-as' }
   | { command: 'export-pdf' }
   | { command: 'print' }
   | { command: 'undo' }
   | { command: 'redo' }
+  | { command: 'find' }
+  | { command: 'replace' }
+  | { command: 'spell-check' }
+  | { command: 'toggle-navigation' }
+  | { command: 'toggle-reviews' }
+  | { command: 'toggle-tools' }
+  | { command: 'command-palette' }
+  | { command: 'shortcuts' }
   | { command: 'zoom-in' }
   | { command: 'zoom-out' }
   | { command: 'zoom-reset' }
-  | { command: 'page-setup' };
+  | { command: 'page-setup' }
+  | { command: 'close-requested' };

@@ -9,6 +9,9 @@ import {
   type AddUserWordRequest,
   type AddUserWordResult,
   type AutosaveRequest,
+  type ConfirmRecoveryRequest,
+  type DiscardChoice,
+  type DocumentState,
   type ExportPdfRequest,
   type ExportPdfResult,
   type MenuCommand,
@@ -24,11 +27,19 @@ import {
 export interface PageForgeBridge {
   pickOpen: () => Promise<OpenedFile | null>;
   pickSave: (defaultPath?: string) => Promise<string | null>;
+  getRecentFiles: () => Promise<string[]>;
+  openRecentFile: (filePath: string) => Promise<OpenedFile | null>;
+  clearRecentFiles: () => Promise<void>;
+  consumePendingExternalFile: () => Promise<OpenedFile | null>;
   saveFile: (request: SaveFileRequest) => Promise<SaveFileResult>;
   saveText: (request: SaveTextRequest) => Promise<SaveFileResult>;
   autosave: (request: AutosaveRequest) => Promise<void>;
   getRecovery: () => Promise<RecoveredDocument | null>;
   clearRecovery: () => Promise<void>;
+  confirmDiscard: (name: string) => Promise<DiscardChoice>;
+  confirmRecovery: (request: ConfirmRecoveryRequest) => Promise<boolean>;
+  setDocumentState: (state: DocumentState) => void;
+  closeWindow: () => void;
   print: () => Promise<void>;
   exportPdf: (request: ExportPdfRequest) => Promise<ExportPdfResult>;
   spellCheck: (request: SpellCheckRequest) => Promise<SpellCheckResponse>;
@@ -48,11 +59,21 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 const bridge: PageForgeBridge = {
   pickOpen: () => ipcRenderer.invoke(IPC.pickOpen) as Promise<OpenedFile | null>,
   pickSave: (defaultPath) => ipcRenderer.invoke(IPC.pickSave, defaultPath) as Promise<string | null>,
+  getRecentFiles: () => ipcRenderer.invoke(IPC.getRecentFiles) as Promise<string[]>,
+  openRecentFile: (filePath) =>
+    ipcRenderer.invoke(IPC.openRecentFile, filePath) as Promise<OpenedFile | null>,
+  clearRecentFiles: () => ipcRenderer.invoke(IPC.clearRecentFiles) as Promise<void>,
+  consumePendingExternalFile: () =>
+    ipcRenderer.invoke(IPC.consumePendingExternalFile) as Promise<OpenedFile | null>,
   saveFile: (request) => ipcRenderer.invoke(IPC.saveFile, request) as Promise<SaveFileResult>,
   saveText: (request) => ipcRenderer.invoke(IPC.saveText, request) as Promise<SaveFileResult>,
   autosave: (request) => ipcRenderer.invoke(IPC.autosave, request) as Promise<void>,
   getRecovery: () => ipcRenderer.invoke(IPC.getRecovery) as Promise<RecoveredDocument | null>,
   clearRecovery: () => ipcRenderer.invoke(IPC.clearRecovery) as Promise<void>,
+  confirmDiscard: (name) => ipcRenderer.invoke(IPC.confirmDiscard, name) as Promise<DiscardChoice>,
+  confirmRecovery: (request) => ipcRenderer.invoke(IPC.confirmRecovery, request) as Promise<boolean>,
+  setDocumentState: (state) => ipcRenderer.send(IPC.setDocumentState, state),
+  closeWindow: () => ipcRenderer.send(IPC.closeWindow),
   print: () => ipcRenderer.invoke(IPC.print) as Promise<void>,
   exportPdf: (request) => ipcRenderer.invoke(IPC.exportPdf, request) as Promise<ExportPdfResult>,
   spellCheck: (request) => ipcRenderer.invoke(IPC.spellCheck, request) as Promise<SpellCheckResponse>,

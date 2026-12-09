@@ -1,6 +1,6 @@
 # PageForge
 
-> Version `0.1.0` — mis à jour le 03/12/2026.
+> Version `0.1.0` — mis à jour le 09/12/2026.
 
 Traitement de texte desktop multi-OS (**Windows 11, macOS et Linux**) conçu comme alternative locale à Microsoft Word (hors macros VBA), avec import/export `.docx` fidèle, export PDF via LibreOffice et un **rapport de compatibilité** mesuré et honnête.
 
@@ -25,7 +25,7 @@ Commandes complémentaires :
 pnpm test:unit                                       # Vitest seul (inclut PDF LibreOffice si soffice présent)
 PAGEFORGE_VERIFY_LIBREOFFICE=0 pnpm test:unit        # Vitest rapide sans conversion LibreOffice
 pnpm smoke                                           # démarrage Electron uniquement (PAGEFORGE_SMOKE_OK)
-pnpm e2e                                             # tests E2E interactifs dans Electron (6 scénarios CDP)
+pnpm e2e                                             # tests E2E interactifs dans Electron (8 scénarios CDP)
 pnpm --filter @pageforge/desktop smoke:recovery      # smoke récupération après incident
 pnpm verify:docx                                     # lecteur tiers python-docx
 pnpm verify:libreoffice                              # aller-retour docx LibreOffice headless
@@ -36,12 +36,12 @@ pnpm package:mac                                     # empaquetage DMG (ou packa
 
 ## Fonctionnalités
 
-- **Édition riche** : styles (`Normal`, `Titre 1` à `Titre 3`, styles personnalisés importés), formatage sur sélection intra-paragraphe ou paragraphe entier (polices, tailles, couleurs, gras/italique/souligné, raccourcis `Cmd/Ctrl+B/I/U/K/F`), alignements, listes, retraits, interligne, édition directe des tableaux (+/− lignes et colonnes) et des en-têtes/pieds, redimensionnement et habillage des dessins, compteur mots/caractères en direct, rechercher/remplacer et historique Annuler/Rétablir (100 états) avec rendu mémoïsé par bloc.
-- **Import/export `.docx` fidèle** : parseur/sérialiseur DOM OOXML (`@xmldom/xmldom` + `fflate`), tableaux imbriqués et fusions (`gridSpan`, `vMerge`), DrawingML (images, formes, zones de texte, habillages, `word/charts/chartN.xml` barres/courbes/secteurs), filigrane VML WordArt natif aller-retour, en-têtes/pieds par section (défaut, première page, pages paires), notes de bas de page/fin, commentaires, révisions (`w:ins`, `w:del`/`w:delText`, `rPrChange`), champs complexes et renvois mixtes (`TOC`, `INDEX`, `REF`, `PAGE`, `NUMPAGES`, `MERGEFIELD`, `FORM*`), cases modernes `w14:checkbox`, équations OMML (`m:oMath` ↔ MathML), détection explicite des `.docx` chiffrés (`EncryptedDocumentError`) et validation ECMA-376 `CT_SectPr`.
-- **Formats secondaires** : ouverture et enregistrement `.odt` (tableaux inclus), `.rtf` (Unicode/CP1252 et tableaux `\trowd` aller-retour), `.md` (tableaux GFM), `.html`/`.htm` (assaini anti-XSS) et `.txt`.
+- **Édition riche & ruban Word** : ruban à 6 onglets (*Accueil*, *Insertion*, *Mise en page*, *Références*, *Révision*, *Affichage*) + volet **Navigation (Plan)** cliquable, modèles intégrés (*Document vierge*, *Lettre professionnelle*, *Rapport structuré*, *Curriculum vitæ*), styles (`Normal`, `Titre 1` à `Titre 3`, styles personnalisés importés), formatage sur sélection intra-paragraphe ou paragraphe entier (polices, tailles, couleurs, gras/italique/souligné/barré, raccourcis `Cmd/Ctrl+B/I/U/K/F`), alignements, listes, retraits, interligne, colonnes visuelles CSS (`1`–`3` col + filet), zone notes de bas de page en pied de feuille, tableaux éditables en place (`Tab`/`Shift+Tab` avec ajout automatique de ligne, +/− lignes et colonnes, fusion `Fusionner →`, scission `Scinder`, trame de fond de cellule), redimensionnement souris par poignée et habillage des dessins, graphiques SVG vectoriels natifs (`bar`/`line`/`area`/`pie`), compteur mots/caractères en direct, rechercher/remplacer et historique Annuler/Rétablir (100 états).
+- **Import/export `.docx` fidèle** : parseur/sérialiseur DOM OOXML (`@xmldom/xmldom` + `fflate`), tableaux imbriqués et fusions (`gridSpan`, `vMerge`, `shd`), DrawingML (images, formes, zones de texte, habillages, `word/charts/chartN.xml` barres/courbes/secteurs), filigrane VML WordArt natif aller-retour, en-têtes/pieds par section (défaut, première page, pages paires), notes de bas de page/fin, commentaires, révisions (`w:ins`, `w:del`/`w:delText`, `rPrChange`), champs complexes et renvois mixtes (`TOC`, `INDEX`, `REF`, `PAGE`, `NUMPAGES`, `MERGEFIELD`, `FORM*`), cases modernes `w14:checkbox`, équations OMML (`m:oMath` ↔ MathML), détection explicite des `.docx` chiffrés (`EncryptedDocumentError`) et validation ECMA-376 `CT_SectPr`.
+- **Intégration OS & formats secondaires** : ouverture et enregistrement `.odt` (tableaux inclus), `.rtf` (Unicode/CP1252 et tableaux `\trowd` aller-retour), `.md` (tableaux GFM), `.html`/`.htm` (assaini anti-XSS) et `.txt`, liste de **fichiers récents** persistante (`<userData>/recent-files.json`, menu natif + en-tête), ouverture directe depuis le Finder (`open-file` macOS / associations `.docx`/`.odt`/`.rtf`) et glisser-déposer de documents sur la fenêtre.
 - **Export PDF via LibreOffice** : conversion directe du `.docx` produit par PageForge via `soffice --headless` (`writer_pdf_Export`) avec profil `UserInstallation` isolé, signets `/Outlines`, filigrane VML WordArt visible, PDF balisé, polices standard incorporées et verrou inter-processus résistant aux PID orphelins.
-- **Correcteur et outils avancés** : orthographe Hunspell FR/EN/DE dans le processus principal Electron avec soulignement visuel, barre de suggestions cliquables et dictionnaire personnel persistant (`<userData>/user-dict.txt`), règles de grammaire et thésaurus de synonymes, publipostage CSV (`MERGEFIELD`), champs de formulaire, équations OMML rendues en MathML, graphiques (`bar`/`line`/`pie`), références (TdM, actualisation des champs, légendes, renvois, index), sections/colonnes/orientation/bordures/filigrane et comparaison de documents (diff LCS).
-- **Fiabilité et sécurité** : écriture atomique sur disque (`fsync` + renommage), sauvegarde de récupération automatique toutes les 20 secondes sérialisée dans un Web Worker (`docx-worker.ts`) vers `<userData>/recovery` (`schemaVersion: 1`), liste blanche de chemins d’écriture (`PathAllowlist`), renderer Electron `45.6.0` sandboxé avec CSP stricte (`worker-src 'self'`) et fonctionnement 100 % hors ligne.
+- **Correcteur et outils avancés** : orthographe Hunspell FR/EN/DE dans le processus principal Electron avec vérification automatique au fil de la frappe (déclenchement différé), soulignement visuel, **menu contextuel clic droit** sur les mots fautifs, barre de suggestions cliquables et dictionnaire personnel persistant (`<userData>/user-dict.txt`), règles de grammaire et thésaurus de synonymes, publipostage CSV (`MERGEFIELD`), champs de formulaire, équations OMML rendues en MathML, graphiques SVG (`bar`/`line`/`area`/`pie`), références (TdM, actualisation des champs, légendes, renvois, index), sections/colonnes/orientation/bordures/filigrane et comparaison de documents (diff LCS).
+- **Fiabilité et sécurité** : écriture atomique sur disque (`fsync` + renommage), sauvegarde de récupération automatique toutes les 20 secondes sérialisée dans un Web Worker (`docx-worker.ts`) vers `<userData>/recovery` (`schemaVersion: 1`), liste blanche de chemins d’écriture (`PathAllowlist`) et validation stricte des fichiers récents, renderer Electron `45.6.0` sandboxé avec CSP stricte (`worker-src 'self'`) et fonctionnement 100 % hors ligne.
 
 ## Aperçu
 
@@ -60,7 +60,7 @@ pnpm package:mac                                     # empaquetage DMG (ou packa
 | [Format des données](docs/FORMAT-DONNEES.md) | Contrat `DocumentModel`, `CompatibilityReport`, OOXML `.docx`, formats secondaires, récupération et IPC. |
 | [Architecture](docs/ARCHITECTURE.md) | Schéma Mermaid, couches, flux principal, sécurité Electron, décisions, limites et points d’extension. |
 | [Exploitation](docs/EXPLOITATION.md) | Prérequis, ports, démarrage/arrêt, vérification, données, dépannage, sécurité et mise à jour. |
-| [Tests](docs/TESTS.md) | Stratégie de test, environnement au 03/12/2026, commandes, couverture, limites et recette manuelle. |
+| [Tests](docs/TESTS.md) | Stratégie de test, environnement au 09/12/2026, commandes, couverture, limites et recette manuelle. |
 | [Notes agents](AGENTS.md) | Guide technique pour agents IA : stack, commandes, conventions, pièges et fichiers protégés. |
 
 ### Documentation complémentaire du projet
@@ -80,7 +80,7 @@ pnpm package:mac                                     # empaquetage DMG (ou packa
 | `@pageforge/docx-io` | Parseur/sérialiseur DOM OOXML WordprocessingML + DrawingML + charts + `validateDocxSchema` + `CompatibilityReport` |
 | `@pageforge/formats` | Lecture/écriture `.txt`, `.md`, `.html`, `.rtf`, `.odt` |
 | `@pageforge/spell` | `/node` : Hunspell (`nspell` + `dictionary-{fr,en,de}`) ; `/browser` : thésaurus et grammaire |
-| `@pageforge/editor-ui` | Composants React (`Editor`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`) |
+| `@pageforge/editor-ui` | Composants React (`Editor`, `Ribbon`, `NavigationPane`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette`) |
 | `@pageforge/desktop` | Coque Electron : main, preload sandboxé, renderer React, IPC, récupération, export PDF LibreOffice |
 
 ```text
@@ -116,13 +116,13 @@ pageforge/
 
 ## Validation
 
-Contrôles exécutés et vérifiés le **03/12/2026** (macOS `arm64`, Node `v22.23.4`, `pnpm 11.7.0`, LibreOffice `26.8.1.1`) :
+Contrôles exécutés et vérifiés le **09/12/2026** (macOS `arm64`, Node `v22.23.4`, `pnpm 11.7.0`, LibreOffice `26.8.1.1`) :
 
 - `pnpm lint` : `lint: ok (eslint + packaging + CSP checks)` ;
 - `pnpm typecheck` : 0 erreur sur les 6 paquets workspace et `tsconfig.tools.json` ;
 - `pnpm build` : build production `main`, `preload` et renderer Vite avec code-splitting, Web Worker `docx-worker` et polices locales hors-ligne (0 avertissement) ;
-- `pnpm test` : **237 tests Vitest réussis** (31 tests externes opt-in ignorés sur 268), incluant `apps/desktop/test/main-security.test.ts` (4/4), `apps/desktop/test/pdf.test.ts` (8/8 dont filigrane VML) et `tools/differential/test/corpus-equality.test.ts` (75/75 actifs dont 25/25 parités PDF LibreOffice vs corpus original), suivi du smoke Electron `45.6.0` (`PAGEFORGE_SMOKE_OK`) ;
-- `pnpm e2e` : **6/6 scénarios interactifs Electron réussis** ;
+- `pnpm test` : **241 tests Vitest réussis** (31 tests externes opt-in ignorés sur 272), incluant `apps/desktop/test/main-security.test.ts` (5/5 dont fichiers récents), `apps/desktop/test/pdf.test.ts` (8/8 dont filigrane VML) et `tools/differential/test/corpus-equality.test.ts` (75/75 actifs dont 25/25 parités PDF LibreOffice vs corpus original), suivi du smoke Electron `45.6.0` (`PAGEFORGE_SMOKE_OK`) ;
+- `pnpm e2e` : **8/8 scénarios interactifs Electron réussis** (Palier 1 inclus : ruban à onglets, menu contextuel clic droit orthographe, graphiques SVG, tableau `Tab` + fusion, colonnes CSS, volet Navigation/Plan) ;
 - `pnpm verify:libreoffice` (1/1), `pnpm --filter @pageforge/desktop smoke:recovery` (`recovery smoke passed`) et `pnpm audit --prod` (0 vulnérabilité runtime) : réussis.
 
 La capture d’interface [`docs/apercu.png`](docs/apercu.png) est intégrée dans ce document ainsi que dans le [guide utilisateur](docs/UTILISATION.md) ; `check_docs.py --strict` renvoie `[OK]` (0 erreur).

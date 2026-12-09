@@ -1,19 +1,35 @@
 export {};
 
 declare global {
+  type PageForgeTemplateId = 'blank' | 'letter' | 'report' | 'cv';
+
   type PageForgeMenuCommand =
     | { command: 'new' }
+    | { command: 'new-template'; templateId: PageForgeTemplateId }
     | { command: 'open' }
+    | { command: 'open-recent'; path: string }
+    | { command: 'open-external'; path: string; bytes: Uint8Array }
     | { command: 'save' }
     | { command: 'save-as' }
     | { command: 'export-pdf' }
     | { command: 'print' }
     | { command: 'undo' }
     | { command: 'redo' }
+    | { command: 'find' }
+    | { command: 'replace' }
+    | { command: 'spell-check' }
+    | { command: 'toggle-navigation' }
+    | { command: 'toggle-reviews' }
+    | { command: 'toggle-tools' }
+    | { command: 'command-palette' }
+    | { command: 'shortcuts' }
     | { command: 'zoom-in' }
     | { command: 'zoom-out' }
     | { command: 'zoom-reset' }
-    | { command: 'page-setup' };
+    | { command: 'page-setup' }
+    | { command: 'close-requested' };
+
+  type PageForgeDiscardChoice = 'save' | 'discard' | 'cancel';
 
   type SpellLocale = 'fr' | 'en' | 'de';
 
@@ -29,6 +45,10 @@ declare global {
   interface PageForgeBridge {
     pickOpen: () => Promise<{ path: string; bytes: Uint8Array } | null>;
     pickSave: (defaultPath?: string) => Promise<string | null>;
+    getRecentFiles: () => Promise<string[]>;
+    openRecentFile: (filePath: string) => Promise<{ path: string; bytes: Uint8Array } | null>;
+    clearRecentFiles: () => Promise<void>;
+    consumePendingExternalFile: () => Promise<{ path: string; bytes: Uint8Array } | null>;
     saveFile: (request: {
       path: string;
       bytes: Uint8Array;
@@ -45,6 +65,10 @@ declare global {
       bytes: Uint8Array;
     } | null>;
     clearRecovery: () => Promise<void>;
+    confirmDiscard: (name: string) => Promise<PageForgeDiscardChoice>;
+    confirmRecovery: (request: { name: string; savedAt: string }) => Promise<boolean>;
+    setDocumentState: (state: { path?: string; dirty: boolean }) => void;
+    closeWindow: () => void;
     print: () => Promise<void>;
     exportPdf: (request: { docxBytes: Uint8Array }) => Promise<PageForgeExportPdfResult>;
     spellCheck: (request: {

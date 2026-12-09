@@ -20,6 +20,26 @@ export default {
   files: ['dist/**/*', '!dist/**/*.map', 'package.json'],
   asar: true,
   forceCodeSigning: false,
+  fileAssociations: [
+    {
+      ext: 'docx',
+      name: 'Word Document',
+      description: 'Document Microsoft Word (.docx)',
+      role: 'Editor',
+    },
+    {
+      ext: 'odt',
+      name: 'OpenDocument Text',
+      description: 'Document OpenDocument (.odt)',
+      role: 'Editor',
+    },
+    {
+      ext: 'rtf',
+      name: 'Rich Text Format',
+      description: 'Document Rich Text (.rtf)',
+      role: 'Editor',
+    },
+  ],
   publish: updatePublishUrl === null ? null : [{ provider: 'generic', url: updatePublishUrl }],
   win: {
     icon: 'build/icon.png',

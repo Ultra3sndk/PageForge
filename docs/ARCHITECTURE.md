@@ -1,6 +1,6 @@
 # Architecture — PageForge
 
-> Mis à jour le 03/12/2026. Voir aussi [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [developpeur/README.md](developpeur/README.md).
+> Mis à jour le 09/12/2026. Voir aussi [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [developpeur/README.md](developpeur/README.md).
 
 ## Principe
 
@@ -41,8 +41,8 @@ flowchart LR
 | Fichiers Word | `@pageforge/docx-io` | Parseur/sérialiseur DOM OOXML (`@xmldom/xmldom` + `fflate`), DrawingML, charts, validation `CT_SectPr`, `CompatibilityReport` | `node:*`, `electron` (hors tests) |
 | Autres formats | `@pageforge/formats` | Lecture/écriture `.txt`, `.md`, `.html` (assaini), `.rtf`, `.odt` | `node:*`, `electron` |
 | Orthographe | `@pageforge/spell` | `/node` : Hunspell (`nspell` + `dictionary-{fr,en,de}`) ; `/browser` : thésaurus et heuristiques de grammaire | Le renderer ne doit jamais importer `/node` ni la racine `@pageforge/spell` |
-| Interface | `@pageforge/editor-ui` | Composants React `Editor`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog` ; correcteur via callback `SpellApi` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
-| Coque desktop | `@pageforge/desktop` | Fenêtre Electron, menus natifs, dialogues OS, écriture atomique, liste blanche de chemins, récupération crash, IPC `spellCheck`, export PDF LibreOffice | Décider du contenu documentaire |
+| Interface | `@pageforge/editor-ui` | Composants React `Editor`, `Ribbon`, `NavigationPane`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette` ; correcteur via callback `SpellApi` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
+| Coque desktop | `@pageforge/desktop` | Fenêtre Electron, menus natifs (modèles & récents), dialogues OS, `open-file`, écriture atomique, liste blanche de chemins, récupération crash, IPC `spellCheck`, export PDF LibreOffice | Décider du contenu documentaire |
 
 ### Règles d’architecture invariantes
 
@@ -101,7 +101,7 @@ Le contrat détaillé des structures, schémas OOXML, règles de validation et c
 | --- | --- |
 | ESLint + `scripts/lint.mjs` + `tsc` | Isolation des couches, CSP, packaging, typage strict |
 | Vitest (`packages/*`, `apps/desktop`) | Tests unitaires modèle, OOXML, formats, Hunspell, SSR éditeur, récupération, export PDF |
-| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 6 scénarios interactifs Electron via CDP natif + module récupération |
+| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 8 scénarios interactifs Electron via CDP natif + module récupération |
 | `tools/docx-verify` | Relecture indépendante via `python-docx` |
 | `tools/libreoffice` | Conversion headless `soffice --convert-to docx` |
 | `tools/word` | Ouverture/ré-enregistrement Microsoft Word via AppleScript (opt-in `PAGEFORGE_VERIFY_WORD=1`) |

@@ -1,6 +1,6 @@
 # Guide utilisateur — PageForge
 
-> Mis à jour le 03/12/2026. Voir aussi [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [EXPLOITATION](EXPLOITATION.md), [COMPATIBILITY](COMPATIBILITY.md) et les fiches détaillées dans [docs/utilisateur/](utilisateur/README.md).
+> Mis à jour le 09/12/2026. Voir aussi [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [EXPLOITATION](EXPLOITATION.md), [COMPATIBILITY](COMPATIBILITY.md) et les fiches détaillées dans [docs/utilisateur/](utilisateur/README.md).
 
 ## Ouvrir l’application
 
@@ -23,7 +23,8 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
 
 1. **Créer ou ouvrir un document**
    - Au démarrage, PageForge ouvre un document vierge nommé `Sans titre` (format A4 portrait, marges 2,54 cm, styles intégrés `Normal`, `Titre 1` à `Titre 3`, `Caption`).
-   - Pour ouvrir un fichier existant : menu **Fichier → Ouvrir…** (`Cmd/Ctrl+O`). Les formats acceptés sont `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html` et `.htm`.
+   - Le bouton **Modèles** (et le menu **Fichier → Nouveau depuis modèle**) propose des modèles prêts à l’emploi : **Document vierge**, **Lettre professionnelle**, **Rapport structuré** (avec TdM et tableau de synthèse) et **Curriculum vitæ**.
+   - Pour ouvrir un fichier existant : menu **Fichier → Ouvrir…** (`Cmd/Ctrl+O`), liste **Récents** (en-tête ou **Fichier → Ouvrir un document récent**), double-clic dans le Finder (associations `.docx`/`.odt`/`.rtf`), ou **glisser-déposer** directement sur la fenêtre. Les formats acceptés sont `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html` et `.htm`.
    - Si une copie de récupération après incident existe dans `<userData>/recovery`, une boîte de confirmation propose de la restaurer au démarrage.
 
 2. **Saisir et mettre en forme le texte**
@@ -32,16 +33,17 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
    - Ajuster l’alignement (**Gauche**, **Centre**, **Droite**, **Justifier**), les listes (**Puces**, **Numéros**), le retrait (**Retrait+**, +720 twips par clic) et l’interligne (**Interligne**, double interligne automatique).
    - Annuler / rétablir via la barre d’outils ou `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` (historique borné à 100 états par défaut).
 
-3. **Insérer et éditer des objets**
-   - **Tableau** : insère un tableau 2 × 2 dont les cellules sont éditables directement dans la page ; sélectionner le tableau affiche les contrôles **+ Ligne**, **− Ligne**, **+ Col**, **− Col**.
+3. **Insérer et éditer des objets (onglets *Insertion*, *Mise en page* et *Références*)**
+   - **Tableau** : insère un tableau 2 × 2 dont les cellules sont éditables directement dans la page ; la touche `Tab` / `Shift+Tab` navigue de cellule en cellule (et crée une nouvelle ligne depuis la dernière cellule). Sélectionner le tableau affiche les contrôles **+ Ligne**, **− Ligne**, **+ Col**, **− Col**, **Fusionner →**, **Scinder** ainsi qu’un sélecteur de **trame de fond** de cellule.
    - **Lien** (`Cmd/Ctrl+K`) : ouvre un dialogue interne pour saisir l’URL et l’appliquer à la sélection ou au paragraphe.
    - **Saut de page** / **TdM** : insère un saut de page explicite ou une table des matières générée à partir des titres (niveaux 1 à 3).
-   - **Image** / **Forme** / **Zone** : insère une image (`PNG`, `JPEG`, `GIF`, `WebP`, `SVG`), une forme DrawingML ou une zone de texte flottante ; sélectionner l’objet affiche les contrôles d’habillage (**Aligné**, **Carré**, **Rapproché**, **Haut/Bas**) et de taille (**−** / **+**).
-   - **En-tête** : crée l’en-tête et le pied de page de la section courante (éditables directement dans la zone de page).
+   - **Image** / **Forme** / **Zone** : insère une image (`PNG`, `JPEG`, `GIF`, `WebP`, `SVG`), une forme DrawingML ou une zone de texte flottante ; sélectionner l’objet affiche les contrôles d’habillage (**Aligné**, **Carré**, **Rapproché**, **Haut/Bas**), les boutons **−** / **+** et une **poignée de redimensionnement à la souris** en bas à droite.
+   - **Graphiques & Équations** : les graphiques (`bar`, `line`, `area`, `pie`) s’affichent directement en **SVG vectoriel** dans la page ; les équations OMML sont rendues en MathML natif.
+   - **En-tête / Pied, colonnes et notes de bas de page** : les colonnes (`1`–`3` col + filet séparateur) s’affichent en direct dans la page, les options **1re page diff.** et **Paires / Impaires** sont accessibles depuis l’onglet *Mise en page*, et les notes de bas de page apparaissent en bas de feuille au-dessus du pied de page.
 
 4. **Vérifier l’orthographe, la grammaire et les synonymes**
-   - Choisir la langue dans le sélecteur **FR / EN / DE**, puis cliquer sur **Orthographe**.
-   - La vérification Hunspell et les règles de grammaire s’exécutent dans le processus principal Electron : les mots inconnus sont soulignés en rouge ondulé dans la page et listés dans une barre de suggestions cliquables (remplacement en un clic ou bouton **+ Dico** pour les enregistrer durablement dans `<userData>/user-dict.txt`). Les synonymes du premier mot du paragraphe sélectionné s’affichent dans la barre d’état.
+   - Choisir la langue dans l’onglet **Révision** (**FR / EN / DE**), activer ou désactiver **Auto-ortho** (vérification automatique différée au fil de la frappe) ou cliquer sur **Orthographe** (`F7`).
+   - La vérification Hunspell et les règles de grammaire s’exécutent dans le processus principal Electron : les mots inconnus sont soulignés en rouge ondulé dans la page. Un **clic droit** sur un mot souligné ouvre un menu contextuel avec les suggestions cliquables, **Ajouter au dictionnaire** (`<userData>/user-dict.txt`) et **Ignorer**. La barre de suggestions et les synonymes du premier mot du paragraphe restent également accessibles.
 
 5. **Gérer les notes, commentaires et révisions (panneau Révisions)**
    - Cliquer sur **Révisions** dans la barre d’outils pour afficher le panneau latéral :
@@ -60,7 +62,12 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
      - **Comparaison** : cliquer une première fois sur **Comparer / référence** pour mémoriser l’état de référence, modifier le document, puis cliquer à nouveau pour générer les révisions (`+insertions / −suppressions`). Le bouton **Effacer réf.** réinitialise la référence.
 
 7. **Rechercher et remplacer**
-   - Saisir le texte dans les champs **Rechercher** et **Remplacer** à droite de la barre d’outils, puis cliquer sur **Chercher** (sélectionne le premier bloc correspondant et affiche le nombre d’occurrences) ou **Remplacer tout** (insensible à la casse, préserve la mise en forme des runs).
+   - Ouvrir la barre de recherche par `Cmd/Ctrl+F` (ou `Cmd/Ctrl+H` pour le remplacement, ou via l’icône loupe dans l’en-tête). Saisir le texte puis appuyer sur `Entrée` ou cliquer sur **Chercher** (sélectionne le premier bloc correspondant et affiche le compteur d’occurrences) ou **Remplacer tout** (insensible à la casse, préserve la mise en forme des runs). `Échap` referme la barre.
+
+8. **Palette de commandes, raccourcis et thème**
+   - `Cmd/Ctrl+Shift+P` ouvre la **Palette de commandes** filtrable au clavier (`↑` / `↓` / `Entrée` / `Échap`) pour déclencher n’importe quelle commande de fichier, formatage, insertion ou affichage.
+   - `Cmd/Ctrl+/` (ou l’icône clavier de l’en-tête) affiche le **guide complet des raccourcis clavier**.
+   - Le bouton de thème de l’en-tête bascule entre **Système**, **Clair** et **Sombre** (en conservant la feuille de document blanche pour la fidélité d’impression et d’export PDF).
 
 ## Écran principal, menus et raccourcis
 
@@ -73,21 +80,31 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
 | **Fichier** | Ouvrir… | `Cmd/Ctrl+O` | Ouvre `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html`/`.htm` |
 | **Fichier** | Enregistrer | `Cmd/Ctrl+S` | Écrit dans le fichier actif ou ouvre le sélecteur |
 | **Fichier** | Enregistrer sous… | `Cmd/Ctrl+Shift+S` | Enregistre sous un nouveau chemin ou format |
-| **Fichier** | Exporter PDF… | — | Convertit le `.docx` produit en PDF via LibreOffice headless |
+| **Fichier** | Exporter PDF… | `Cmd/Ctrl+Alt+P` | Convertit le `.docx` produit en PDF via LibreOffice headless |
 | **Fichier** | Imprimer… | `Cmd/Ctrl+P` | Ouvre le dialogue d’impression système |
-| **Affichage** | Zoom avant / arrière / 100 % | `Cmd/Ctrl+=` · `Cmd/Ctrl+-` · `Cmd/Ctrl+0` | Zoom de 50 % à 200 % (pas de 10 %) |
-| **Affichage** | Mise en page… | — | Bascule l’orientation portrait/paysage de la section 1 |
 | **Édition** | Annuler / Rétablir | `Cmd/Ctrl+Z` · `Cmd/Ctrl+Shift+Z` | Navigue dans l’historique du document |
 | **Édition** | Couper / Copier / Coller / Tout sélectionner | Raccourcis système | Actions presse-papiers natives |
+| **Édition** | Rechercher / Remplacer | `Cmd/Ctrl+F` · `Cmd/Ctrl+H` | Ouvre la barre de recherche et remplacement |
+| **Affichage** | Palette de commandes… | `Cmd/Ctrl+Shift+P` | Ouvre le lanceur rapide filtrable au clavier |
+| **Affichage** | Raccourcis clavier… | `Cmd/Ctrl+/` | Ouvre le guide des raccourcis clavier |
+| **Affichage** | Volet Révisions / Volet Outils | `Cmd/Ctrl+Alt+M` · `Cmd/Ctrl+Shift+O` | Affiche ou masque les panneaux latéraux |
+| **Affichage** | Vérifier l’orthographe | `F7` | Lance la vérification Hunspell et grammaire |
+| **Affichage** | Zoom avant / arrière / 100 % | `Cmd/Ctrl+=` · `Cmd/Ctrl+-` · `Cmd/Ctrl+0` | Zoom de 50 % à 200 % (pas de 10 %) |
+| **Affichage** | Mise en page… | — | Bascule l’orientation portrait/paysage de la section 1 |
+
+Raccourcis d’édition dans la page : `Cmd/Ctrl+B` (Gras), `Cmd/Ctrl+I` (Italique), `Cmd/Ctrl+U` (Souligné), `Cmd/Ctrl+Shift+X` (Barré), `Cmd/Ctrl+K` (Lien), `Cmd/Ctrl+Alt+0..3` (Normal, Titre 1–3), `Cmd/Ctrl+Shift+L/E/R/J` (Alignements), `Cmd/Ctrl+Shift+8/7` (Puces / Numéros), `Cmd/Ctrl+Shift+T` (Tableau), `Cmd/Ctrl+Entrée` (Saut de page).
 
 ### Zones de l’interface
 
 - **Bandeau d’alerte** (conditionnel, en haut) : affiche les erreurs d’export PDF (avec lien direct vers le téléchargement de LibreOffice s’il est absent) ou d’opération fichier, avec bouton de fermeture `×`.
-- **Barre d’outils** : historique, styles, police, taille, couleur, gras/italique/souligné, alignement, listes, retrait/interligne, insertions (tableau, lien, saut de page, TdM, image, forme, zone, en-tête), langue et bouton **Orthographe**, bascules **Révisions** et **Outils**, bloc **Rechercher / Remplacer**.
-- **Barre d’état** : à gauche, nom du fichier actif, pastille `•` s’il existe des modifications non enregistrées, et dernier résultat du correcteur/thésaurus ; à droite, résumé du `CompatibilityReport` (`dégradé: … · perdu: …`) si un import/export `.docx` a signalé une perte, sinon le niveau de zoom courant (`Zoom 100 %`).
-- **Zone de page** : en-tête de section (lecture seule dans la zone de page), corps éditable, pied de page.
-- **Panneaux latéraux** : **Révisions** et **Outils**, affichables indépendamment à droite de la page.
-- **Dialogues internes** (`PromptDialog`) : remplacent `window.prompt` pour la saisie d’URL, commentaires, notes, noms de champs ou filigrane.
+- **En-tête Forge** : monogramme `PF`, nom du document avec pastille ambre `•` en cas de modifications non enregistrées, boutons rapides (**Nouveau**, **Modèles**, **Ouvrir**, **Récents**, **Enregistrer**, **PDF**, **Imprimer**), accès recherche, **Palette de commandes** (`Cmd/Ctrl+Shift+P`), guide des raccourcis (`Cmd/Ctrl+/`) et bascule de thème (**Système / Clair / Sombre**).
+- **Ruban à onglets Word** : 6 onglets (**Accueil**, **Insertion**, **Mise en page**, **Références**, **Révision**, **Affichage**) + accès rapides permanents (**Plan**, **Orthographe**, **Révisions**, **Outils**).
+- **Volet Navigation (Plan)** (`Cmd/Ctrl+Shift+N`) : panneau escamotable à gauche listant la hiérarchie des titres (`T1`–`T3`) avec saut direct au paragraphe cliqué.
+- **Barre de recherche/remplacement** (escamotable via `Cmd/Ctrl+F` ou `Cmd/Ctrl+H`) : recherche incrémentale, remplacement global et compteur d’occurrences.
+- **Zone de page** : en-tête de section, corps éditable avec repère discret sur le paragraphe actif, pied de page.
+- **Panneaux latéraux** : **Révisions** et **Outils**, affichables indépendamment à droite de la page avec bouton de fermeture.
+- **Barre d’état** (en bas) : à gauche, style actif, compteur mots/caractères et dernier résultat du correcteur/thésaurus ; à droite, résumé du `CompatibilityReport` (`dégradé: … · perdu: …`) si présent et contrôle interactif du zoom (`− Zoom 100 % +`).
+- **Dialogues internes** (`PromptDialog`, `CommandPalette`, `ShortcutsDialog`) : remplacent `window.prompt` et offrent un pilotage clavier complet.
 
 ## Gérer les données, sauvegarder et exporter
 
