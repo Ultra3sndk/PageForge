@@ -11,6 +11,7 @@ import {
   createDocumentFromTemplate,
   DEFAULT_PAGE_SETUP,
   documentFromPlainText,
+  documentStats,
   insertChart,
   insertEquation,
   insertImage,
@@ -28,6 +29,7 @@ import {
   ChartView,
   CommandPalette,
   CommentMargin,
+  DocumentStatsDialog,
   Editor,
   EquationPalette,
   MultiPagePreview,
@@ -324,6 +326,19 @@ describe('@pageforge/editor-ui', () => {
     expect(shortcutsHtml).toContain('Raccourcis clavier');
     expect(shortcutsHtml).toContain('Enregistrer');
     expect(shortcutsHtml).toContain('⌘S');
+
+    const statsHtml = renderToStaticMarkup(
+      createElement(DocumentStatsDialog, {
+        open: true,
+        stats: documentStats(doc),
+        pageCount: 2,
+        title: 'rapport.docx',
+        onClose: () => undefined,
+      }),
+    );
+    expect(statsHtml).toContain('Statistiques — rapport.docx');
+    expect(statsHtml).toContain('Temps de lecture estimé');
+    expect(statsHtml).toContain('Caractères (sans espaces)');
   });
 
   it('never calls window.prompt or imports Node-only @pageforge/spell in editor-ui/src', () => {

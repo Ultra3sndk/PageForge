@@ -18,9 +18,9 @@ de test ne dépend d'un préfixe de nom de fichier.
 | --- | --- |
 | Texte, gras/italique/souligné/barré/**barré double**/surlignage/**ombrage run**, polices, couleurs | Modèle + DOM OOXML |
 | Exposant / indice (`vertAlign`), petites capitales, tabulations, sauts de page | runs structurés + fusion à l'écriture |
-| Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` | `styles.xml` |
-| Alignement, retraits, interligne, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `spacing`, `numPr` |
-| Tableaux : `gridSpan`, `vMerge`, trames, largeurs, **tableaux imbriqués** | `tbl` / `tcPr` |
+| Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` + thèmes | `styles.xml` |
+| Alignement, retraits, interligne, taquets de tabulation, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `tabs`, `spacing`, `numPr` |
+| Tableaux : `gridSpan`, `vMerge`, trames, bordures (`grid`/`outer`/`none`), largeurs, **tableaux imbriqués** | `tbl` / `tblBorders` / `tcPr` |
 | Sections multiples : colonnes, paysage, bordures, `pgNumType` | `sectPr` inline, **ordre CT_SectPr** validé |
 | Images DrawingML (corps **et** en-têtes/pieds via `headerN.xml.rels`) | runs + `drawing` |
 | Formes / zones de texte (y compris `mc:AlternateContent`) | DrawingML |
@@ -29,7 +29,7 @@ de test ne dépend d'un préfixe de nom de fichier.
 | Notes + appels ; commentaires + ranges | parties XML |
 | Révisions `w:ins` / `w:del` / `rPrChange` / marques de paragraphe | sans duplication ni gras fantômes |
 | Cases modernes `w14:checkbox` (SDT) + FORMCHECKBOX legacy | `sdt` opaque + `ffData` |
-| TdM / INDEX / REF / MERGEFIELD / DATE / FORM* (texte mixte hors champ) | champs : pas de fusion à travers `fldChar` / `fldSimple` ; `instrText` + résultat préservés |
+| TdM / INDEX / REF / MERGEFIELD / DATE / IF / STYLEREF / formules tableau (`=SUM`/`AVERAGE`/`COUNT`/`MIN`/`MAX`) / FORM* | champs : pas de fusion à travers `fldChar` / `fldSimple` ; `instrText` + résultat évalué & préservé |
 | Signets `bookmarkStart`/`bookmarkEnd` (ids appariés) | cibles REF / TOC résolubles |
 | Équations OMML (import + `^` `/` `sqrt()` / `nary` Σ∫ / matrices / `mroot` / `msubsup` + rendu MathML dans l'éditeur) | `m:oMath` / MathML |
 | Graphiques `c:chart` + séries/catégories (import **et** création UI `bar`/`line`/`pie`, `pieChart` sans axes illégaux) | `word/charts/*` |

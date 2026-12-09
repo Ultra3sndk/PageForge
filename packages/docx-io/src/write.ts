@@ -1325,6 +1325,23 @@ function tableXml(table: Table, ctx: WriteContext, doc: DocumentModel): string {
   } else {
     tblPrBits.push(`<w:tblW w:w="0" w:type="auto"/>`);
   }
+  if (table.borderStyle === 'grid') {
+    const edge = 'w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"';
+    tblPrBits.push(
+      `<w:tblBorders><w:top ${edge}/><w:left ${edge}/><w:bottom ${edge}/><w:right ${edge}/><w:insideH ${edge}/><w:insideV ${edge}/></w:tblBorders>`,
+    );
+  } else if (table.borderStyle === 'outer') {
+    const out = 'w:val="single" w:sz="8" w:space="0" w:color="1F2937"';
+    const none = 'w:val="none" w:sz="0" w:space="0" w:color="auto"';
+    tblPrBits.push(
+      `<w:tblBorders><w:top ${out}/><w:left ${out}/><w:bottom ${out}/><w:right ${out}/><w:insideH ${none}/><w:insideV ${none}/></w:tblBorders>`,
+    );
+  } else if (table.borderStyle === 'none') {
+    const none = 'w:val="none" w:sz="0" w:space="0" w:color="auto"';
+    tblPrBits.push(
+      `<w:tblBorders><w:top ${none}/><w:left ${none}/><w:bottom ${none}/><w:right ${none}/><w:insideH ${none}/><w:insideV ${none}/></w:tblBorders>`,
+    );
+  }
   const tblPr = `<w:tblPr>${tblPrBits.join('')}</w:tblPr>`;
 
   let tblGrid = '<w:tblGrid/>';

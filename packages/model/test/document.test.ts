@@ -21,10 +21,14 @@ import {
   documentPlainText,
   documentStats,
   ensureHeaderFooter,
+  evaluateIfField,
+  evaluateStyleRef,
+  evaluateTableFormula,
   findInDocument,
   formatParagraphRange,
   formatParagraphRuns,
   insertBlock,
+  insertChart,
   mergeTableCellsRight,
   paginateDocument,
   pushHistory,
@@ -33,6 +37,7 @@ import {
   removeTableColumn,
   removeTableRow,
   replaceAllInDocument,
+  replaceMatchInDocument,
   resolveStyleChain,
   setHeaderFooterModes,
   setParagraphAlign,
@@ -40,6 +45,8 @@ import {
   setTableCellShading,
   splitTableCell,
   undo,
+  updateAllFields,
+  updateChart,
   upsertStyle,
   updateHeaderFooterText,
   updateParagraphTextPreservingRuns,
@@ -417,5 +424,85 @@ describe('Drawing helpers', () => {
     expect(img?.type === 'image' && img.geometry?.wrap).toBe('square');
     expect(img?.type === 'image' && img.widthPx).toBe(400);
     expect(img?.type === 'image' && img.heightPx).toBe(300);
+  });
+});
+
+describe('Dynamic fields, single-match replace, chart edit & extended stats', () => {
+  it('evaluates IF, STYLEREF and table formulas via updateAllFields and supports replaceMatchInDocument', () => {
+    expect(evaluateIfField('IF 12 > 5 "Oui" "Non"')).toBe('Oui');
+    expect(evaluateIfField('IF "FR" <> "FR" "Diff" "Identique"')).toBe('Identique');
+
+    let doc = documentFromPlainText('Chapitre 1\nalpha beta alpha');
+    doc = setParagraphStyle(doc, 0, 'Heading1');
+    doc = insertBlock(doc, 2, {
+      type: 'paragraph',
+      styleId: 'Normal',
+      runs: [
+        { text: '', field: { instruction: 'STYLEREF "Heading1"', result: '' } },
+        { text: ' · ' },
+        { text: '', field: { instruction: 'IF 10 >= 10 "Valide" "Rejet"', result: '' } },
+      ],
+    });
+    doc = insertBlock(doc, 3, {
+      type: 'table',
+      borderStyle: 'outer',
+      rows: [
+        { cells: [{ blocks: [{ type: 'paragraph', runs: [{ text: '10' }] }] }] },
+        { cells: [{ blocks: [{ type: 'paragraph', runs: [{ text: '25' }] }] }] },
+        {
+          cells: [
+            {
+              blocks: [
+                {
+                  type: 'paragraph',
+                  runs: [{ text: '', field: { instruction: '=SUM(ABOVE)', result: '' } }],
+                },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    expect(evaluateStyleRef(doc, 'STYLEREF 1', 2)).toBe('Chapitre 1');
+    const tbl = doc.body[3];
+    expect(tbl?.type).toBe('table');
+    if (tbl?.type === 'table') {
+      expect(evaluateTableFormula(tbl, 2, 0, '=SUM(ABOVE)')).toBe('35');
+      expect(evaluateTableFormula(tbl, 2, 0, '=AVERAGE(ABOVE)')).toBe('17.5');
+      expect(evaluateTableFormula(tbl, 2, 0, '=COUNT(ABOVE)')).toBe('2');
+    }
+
+    doc = updateAllFields(doc);
+    const pField = doc.body[2] as Paragraph;
+    expect(pField.runs[0]?.text).toBe('Chapitre 1');
+    expect(pField.runs[2]?.text).toBe('Valide');
+    const sumCellPara =
+      doc.body[3]?.type === 'table' ? (doc.body[3].rows[2]?.cells[0]?.blocks[0] as Paragraph) : undefined;
+    expect(sumCellPara?.runs[0]?.text).toBe('35');
+
+    // Replace only the first match of "alpha"
+    const matches = findInDocument(doc, 'alpha', { caseSensitive: true });
+    expect(matches).toHaveLength(2);
+    doc = replaceMatchInDocument(doc, matches[0]!, 'OMEGA');
+    expect((doc.body[1] as Paragraph).runs.map((r) => r.text).join('')).toBe('OMEGA beta alpha');
+
+    // Update chart inline & check extended stats
+    doc = insertChart(doc, 4, {
+      title: 'Init',
+      chartType: 'bar',
+      categories: ['A', 'B'],
+      series: [{ name: 'S', values: [1, 2] }],
+    });
+    doc = updateChart(doc, 4, { chartType: 'line', title: 'Evolution' });
+    const chart = doc.body[4];
+    expect(chart?.type === 'chart' && chart.chartType).toBe('line');
+    expect(chart?.type === 'chart' && chart.title).toBe('Evolution');
+
+    const stats = documentStats(doc);
+    expect(stats.tables).toBe(1);
+    expect(stats.charactersNoSpaces).toBeGreaterThan(0);
+    expect(stats.charactersNoSpaces).toBeLessThan(stats.characters);
+    expect(stats.readingMinutes).toBeGreaterThanOrEqual(1);
   });
 });

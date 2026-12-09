@@ -3,6 +3,7 @@
  */
 
 import { insertBlock } from './document.js';
+import { evaluateDynamicFields } from './fields.js';
 import type {
   Block,
   CrossRefBlock,
@@ -273,9 +274,9 @@ export function insertCrossRef(
   return insertBlock(doc, at, block);
 }
 
-/** Refreshes TOC, index and cross-refs together. */
+/** Refreshes TOC, index, cross-refs and dynamic fields (IF, STYLEREF, table formulas) together. */
 export function updateAllFields(doc: DocumentModel): DocumentModel {
-  return updateCrossRefs(updateIndex(updateTableOfContents(doc)));
+  return evaluateDynamicFields(updateCrossRefs(updateIndex(updateTableOfContents(doc))));
 }
 
 /** Heading outline as nested list (for navigation pane). */

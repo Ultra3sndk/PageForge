@@ -108,13 +108,21 @@ const tableSpecWithUid: NodeSpec = {
   attrs: {
     ...(rawTableSpec.attrs ?? {}),
     blockUid: { default: null },
+    borderStyle: { default: null },
   },
   toDOM(node) {
+    const bs =
+      node.attrs.borderStyle === 'grid' ||
+      node.attrs.borderStyle === 'outer' ||
+      node.attrs.borderStyle === 'none'
+        ? node.attrs.borderStyle
+        : null;
     return [
       'table',
       {
-        class: 'pf-pm-table',
+        class: `pf-pm-table${bs !== null ? ` pf-table-border-${bs}` : ''}`,
         'data-kind': 'table',
+        ...(bs !== null ? { 'data-border-style': bs } : {}),
         ...(typeof node.attrs.blockUid === 'string' ? { 'data-uid': node.attrs.blockUid } : {}),
       },
       ['tbody', 0],
@@ -517,12 +525,15 @@ const marks: Record<string, MarkSpec> = {
       if (typeof mark.attrs.color === 'string' && /^[0-9A-Fa-f]{6}$/.test(mark.attrs.color)) {
         css.push(`color:#${mark.attrs.color}`);
       }
+      const attrs: Record<string, string> = {};
       if (typeof mark.attrs.shading === 'string' && /^[0-9A-Fa-f]{6}$/.test(mark.attrs.shading)) {
         css.push(`background-color:#${mark.attrs.shading}`);
       } else if (typeof mark.attrs.highlight === 'string' && mark.attrs.highlight !== '') {
         css.push(`background-color:${mark.attrs.highlight}`);
+        attrs['data-highlight'] = mark.attrs.highlight;
       }
-      return ['span', css.length > 0 ? { style: css.join(';') } : {}, 0];
+      if (css.length > 0) attrs.style = css.join(';');
+      return ['span', attrs, 0];
     },
   },
 

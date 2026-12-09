@@ -124,6 +124,20 @@ export function replaceAllInDocument(
   return { document: { ...doc, body: nextBody }, count };
 }
 
+/** Replaces a single text match while preserving run formatting and non-text runs. */
+export function replaceMatchInDocument(
+  doc: DocumentModel,
+  match: TextMatch,
+  replacement: string,
+): DocumentModel {
+  const block = doc.body[match.blockIndex];
+  if (block === undefined || block.type !== 'paragraph') return doc;
+  const updated = spliceParagraphText(block, match.start, match.end, replacement);
+  const nextBody = [...doc.body];
+  nextBody[match.blockIndex] = updated;
+  return { ...doc, body: nextBody };
+}
+
 function paragraphText(block: Paragraph): string {
   return block.runs.map((run) => run.text).join('');
 }

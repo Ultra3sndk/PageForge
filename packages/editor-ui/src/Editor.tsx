@@ -41,6 +41,7 @@ import {
   redo,
   rejectAllRevisions,
   replaceAllInDocument,
+  replaceMatchInDocument,
   resizeDrawing,
   resolveStyleChain,
   setColumns,
@@ -52,9 +53,11 @@ import {
   setWatermark,
   undo,
   updateAllFields,
+  updateChart,
   updateHeaderFooterText,
   type Align,
   type Block,
+  type ChartBlock,
   type Comment,
   type DocumentModel,
   type DocumentTemplateId,
@@ -62,6 +65,7 @@ import {
   type HistoryState,
   type Paragraph,
   type StyleId,
+  type TableBorderStyle,
   type TabStop,
   type WrapMode,
 } from '@pageforge/model';
@@ -86,6 +90,7 @@ import {
   type ShortcutGroup,
 } from './CommandPalette.js';
 import { CommentMargin } from './CommentMargin.js';
+import { DocumentStatsDialog } from './DocumentStatsDialog.js';
 import { EquationPalette } from './EquationPalette.js';
 import {
   IconClose,
@@ -110,6 +115,7 @@ import {
   type PmSelectionState,
   type ProseMirrorHandle,
 } from './pm/ProseMirrorEditor.js';
+import type { FormatSample } from './pm/plugins.js';
 import { PromptDialog, type PromptRequest } from './PromptDialog.js';
 import { ReviewsPanel } from './ReviewsPanel.js';
 import { Ribbon, type RibbonTab } from './Ribbon.js';
@@ -122,6 +128,7 @@ export type ForgeThemeMode = 'system' | 'light' | 'dark';
 const THEME_STORAGE_KEY = 'forge-theme';
 const AUTO_SPELL_DEBOUNCE_MS = 900;
 const SUPPORTED_DROP_EXTS = new Set(['docx', 'odt', 'rtf', 'md', 'html', 'htm', 'txt']);
+const SUPPORTED_IMAGE_EXTS = new Set(['png', 'jpg', 'jpeg', 'gif', 'webp', 'svg']);
 
 function readStoredTheme(): ForgeThemeMode {
   if (typeof window === 'undefined') return 'system';
@@ -250,16 +257,20 @@ const DEFAULT_SELECTION_STATE: PmSelectionState = {
   listLevel: 0,
   indentLeftTwips: 0,
   indentFirstLineTwips: 0,
+  lineSpacing: 1.15,
   tabs: [],
   bold: false,
   italic: false,
   underline: false,
   strike: false,
+  vertAlign: undefined,
   font: 'Calibri',
   sizePt: 11,
   color: '1A1F24',
+  highlight: undefined,
   inTable: false,
   activeCellShading: undefined,
+  activeTableBorderStyle: undefined,
   canUndo: false,
   canRedo: false,
 };
@@ -349,11 +360,16 @@ export function Editor(props: EditorProps): ReactElement {
   const [showRuler, setShowRuler] = useState(true);
   const [styleEditorOpen, setStyleEditorOpen] = useState(false);
   const [eqPaletteOpen, setEqPaletteOpen] = useState(false);
+  const [statsOpen, setStatsOpen] = useState(false);
+  const [hyphenate, setHyphenate] = useState(false);
+  const [formatPainter, setFormatPainter] = useState<FormatSample | null>(null);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
+  const [findCaseSensitive, setFindCaseSensitive] = useState(false);
   const [matchCount, setMatchCount] = useState(0);
+  const [matchIndex, setMatchIndex] = useState(-1);
   const [spellHint, setSpellHint] = useState('');
   const [spellIssues, setSpellIssues] = useState<SpellCheckResult['spelling']>([]);
   const [autoSpell, setAutoSpell] = useState(true);
@@ -547,25 +563,58 @@ export function Editor(props: EditorProps): ReactElement {
       font?: string;
       sizePt?: number;
       color?: string;
+      highlight?: string | null;
       bold?: boolean;
       italic?: boolean;
       underline?: boolean;
       strike?: boolean;
+      vertAlign?: 'superscript' | 'subscript';
     }) => {
       if (patch.bold !== undefined) pmRef.current?.toggleMark('bold');
       if (patch.italic !== undefined) pmRef.current?.toggleMark('italic');
       if (patch.underline !== undefined) pmRef.current?.toggleMark('underline');
       if (patch.strike !== undefined) pmRef.current?.toggleMark('strike');
-      if (patch.font !== undefined || patch.sizePt !== undefined || patch.color !== undefined) {
+      if (patch.vertAlign !== undefined) pmRef.current?.toggleVertAlign(patch.vertAlign);
+      if (
+        patch.font !== undefined ||
+        patch.sizePt !== undefined ||
+        patch.color !== undefined ||
+        patch.highlight !== undefined
+      ) {
         pmRef.current?.applyTextStyle({
           font: patch.font,
           sizePt: patch.sizePt,
           color: patch.color,
+          highlight: patch.highlight,
         });
       }
     },
     [],
   );
+
+  const toggleFormatPainter = useCallback(() => {
+    setFormatPainter((prev) =>
+      prev !== null
+        ? null
+        : {
+            bold: pmSel.bold,
+            italic: pmSel.italic,
+            underline: pmSel.underline,
+            strike: pmSel.strike,
+            vertAlign: pmSel.vertAlign,
+            font: pmSel.font,
+            sizePt: pmSel.sizePt,
+            color: pmSel.color,
+            highlight: pmSel.highlight,
+          },
+    );
+  }, [pmSel]);
+
+  const handlePainterClick = useCallback(() => {
+    if (formatPainter === null) return;
+    pmRef.current?.applyFormatSample(formatPainter);
+    setFormatPainter(null);
+  }, [formatPainter]);
 
   const toggleList = useCallback((type: 'bullet' | 'number') => {
     pmRef.current?.toggleList(type);
@@ -575,26 +624,67 @@ export function Editor(props: EditorProps): ReactElement {
     pmRef.current?.increaseIndent();
   }, []);
 
-  const applyDoubleLineSpacing = useCallback(() => {
-    pmRef.current?.applyDoubleLineSpacing();
+  const decreaseIndent = useCallback(() => {
+    pmRef.current?.decreaseIndent();
   }, []);
 
+  const setLineSpacing = useCallback((multiplier: number) => {
+    pmRef.current?.setLineSpacing(multiplier);
+  }, []);
+
+  const stepFind = useCallback(
+    (delta: number) => {
+      const cur = flushModel();
+      const matches = findInDocument(cur, findQuery, { caseSensitive: findCaseSensitive });
+      setMatchCount(matches.length);
+      if (matches.length === 0) {
+        setMatchIndex(-1);
+        return;
+      }
+      const nextIdx =
+        matchIndex < 0
+          ? delta >= 0
+            ? 0
+            : matches.length - 1
+          : (matchIndex + delta + matches.length) % matches.length;
+      setMatchIndex(nextIdx);
+      const hit = matches[nextIdx];
+      if (hit !== undefined) pmRef.current?.selectBlock(hit.blockIndex);
+    },
+    [findCaseSensitive, findQuery, flushModel, matchIndex],
+  );
+
   const onFind = useCallback(() => {
+    stepFind(1);
+  }, [stepFind]);
+
+  const onReplaceOne = useCallback(() => {
     const cur = flushModel();
-    const matches = findInDocument(cur, findQuery, { caseSensitive: false });
-    setMatchCount(matches.length);
-    const first = matches[0];
-    if (first !== undefined) pmRef.current?.selectBlock(first.blockIndex);
-  }, [findQuery, flushModel]);
+    const matches = findInDocument(cur, findQuery, { caseSensitive: findCaseSensitive });
+    if (matches.length === 0) {
+      setMatchCount(0);
+      setMatchIndex(-1);
+      return;
+    }
+    const idx = matchIndex >= 0 && matchIndex < matches.length ? matchIndex : 0;
+    const hit = matches[idx];
+    if (hit === undefined) return;
+    const nextDoc = replaceMatchInDocument(cur, hit, replaceQuery);
+    commit(nextDoc);
+    const remaining = findInDocument(nextDoc, findQuery, { caseSensitive: findCaseSensitive });
+    setMatchCount(remaining.length);
+    setMatchIndex(remaining.length > 0 ? Math.min(idx, remaining.length - 1) : -1);
+  }, [commit, findCaseSensitive, findQuery, flushModel, matchIndex, replaceQuery]);
 
   const onReplaceAll = useCallback(() => {
     const cur = flushModel();
     const result = replaceAllInDocument(cur, findQuery, replaceQuery, {
-      caseSensitive: false,
+      caseSensitive: findCaseSensitive,
     });
     if (result.count > 0) commit(result.document);
     setMatchCount(result.count);
-  }, [commit, findQuery, flushModel, replaceQuery]);
+    setMatchIndex(-1);
+  }, [commit, findCaseSensitive, findQuery, flushModel, replaceQuery]);
 
   const insertTable = useCallback(() => {
     const cur = flushModel();
@@ -997,6 +1087,25 @@ export function Editor(props: EditorProps): ReactElement {
     [commit, flushModel],
   );
 
+  const onChartUpdate = useCallback(
+    (blockIndex: number, patch: Partial<Omit<ChartBlock, 'type'>>) => {
+      commit(updateChart(flushModel(), blockIndex, patch));
+    },
+    [commit, flushModel],
+  );
+
+  const onRequestRenameChart = useCallback(
+    (blockIndex: number, currentTitle: string) => {
+      setPromptReq({
+        title: 'Titre du graphique',
+        defaultValue: currentTitle,
+        placeholder: 'Nouveau titre…',
+        onSubmit: (title) => commit(updateChart(flushModel(), blockIndex, { title })),
+      });
+    },
+    [commit, flushModel],
+  );
+
   const onUpdateHeaderFooter = useCallback(
     (slot: 'header' | 'footer', text: string) => {
       const cur = flushModel();
@@ -1024,48 +1133,66 @@ export function Editor(props: EditorProps): ReactElement {
     [commit, onCreateFromTemplate],
   );
 
-  const handleShellDragEnter = useCallback(
-    (e: ReactDragEvent<HTMLDivElement>) => {
-      if (onDropFile === undefined) return;
-      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
-      e.preventDefault();
-      dragDepthRef.current += 1;
-      setDragOver(true);
-    },
-    [onDropFile],
-  );
+  const handleShellDragEnter = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+    e.preventDefault();
+    dragDepthRef.current += 1;
+    setDragOver(true);
+  }, []);
 
-  const handleShellDragOver = useCallback(
-    (e: ReactDragEvent<HTMLDivElement>) => {
-      if (onDropFile === undefined) return;
-      if (!Array.from(e.dataTransfer.types).includes('Files')) return;
-      e.preventDefault();
-      e.dataTransfer.dropEffect = 'copy';
-    },
-    [onDropFile],
-  );
+  const handleShellDragOver = useCallback((e: ReactDragEvent<HTMLDivElement>) => {
+    if (!Array.from(e.dataTransfer.types).includes('Files')) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  }, []);
 
   const handleShellDragLeave = useCallback(() => {
-    if (onDropFile === undefined) return;
     dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
     if (dragDepthRef.current === 0) setDragOver(false);
-  }, [onDropFile]);
+  }, []);
 
   const handleShellDrop = useCallback(
     (e: ReactDragEvent<HTMLDivElement>) => {
-      if (onDropFile === undefined) return;
       e.preventDefault();
       dragDepthRef.current = 0;
       setDragOver(false);
       const file = e.dataTransfer.files?.[0];
       if (file === undefined) return;
       const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
-      if (!SUPPORTED_DROP_EXTS.has(ext)) return;
-      void file.arrayBuffer().then((buf) => {
-        onDropFile({ name: file.name, bytes: new Uint8Array(buf) });
-      });
+      if (SUPPORTED_IMAGE_EXTS.has(ext)) {
+        const reader = new FileReader();
+        reader.onload = () => {
+          const result = typeof reader.result === 'string' ? reader.result : '';
+          const comma = result.indexOf(',');
+          if (comma < 0) return;
+          const dataBase64 = result.slice(comma + 1);
+          const contentType =
+            file.type !== ''
+              ? file.type
+              : ext === 'svg'
+                ? 'image/svg+xml'
+                : ext === 'jpg' || ext === 'jpeg'
+                  ? 'image/jpeg'
+                  : `image/${ext}`;
+          commit(
+            insertImage(flushModel(), {
+              at: selected + 1,
+              dataBase64,
+              contentType,
+              alt: file.name,
+            }),
+          );
+        };
+        reader.readAsDataURL(file);
+        return;
+      }
+      if (onDropFile !== undefined && SUPPORTED_DROP_EXTS.has(ext)) {
+        void file.arrayBuffer().then((buf) => {
+          onDropFile({ name: file.name, bytes: new Uint8Array(buf) });
+        });
+      }
     },
-    [onDropFile],
+    [commit, flushModel, onDropFile, selected],
   );
 
   useEffect(() => {
@@ -1671,13 +1798,16 @@ export function Editor(props: EditorProps): ReactElement {
           styleId: pmSel.styleId,
           align: pmSel.align,
           listType: pmSel.listType,
+          lineSpacing: pmSel.lineSpacing,
           bold: pmSel.bold,
           italic: pmSel.italic,
           underline: pmSel.underline,
           strike: pmSel.strike,
+          vertAlign: pmSel.vertAlign,
           font: pmSel.font,
           sizePt: pmSel.sizePt,
           color: pmSel.color,
+          highlight: pmSel.highlight,
         }}
         styleOptions={styleOptions}
         onApplyStyle={applyStyle}
@@ -1689,10 +1819,15 @@ export function Editor(props: EditorProps): ReactElement {
         showRuler={showRuler}
         onToggleRuler={() => setShowRuler((v) => !v)}
         onApplyRunPatch={applyRunPatch}
+        formatPainterActive={formatPainter !== null}
+        onToggleFormatPainter={toggleFormatPainter}
         onApplyAlign={applyAlign}
         onToggleList={toggleList}
         onIncreaseIndent={increaseIndent}
-        onDoubleLineSpacing={applyDoubleLineSpacing}
+        onDecreaseIndent={decreaseIndent}
+        onSetLineSpacing={setLineSpacing}
+        hyphenate={hyphenate}
+        onToggleHyphenate={() => setHyphenate((v) => !v)}
         onInsertTable={insertTable}
         onInsertLink={insertLink}
         onInsertPageBreak={insertPageBreak}
@@ -1758,17 +1893,50 @@ export function Editor(props: EditorProps): ReactElement {
             type="text"
             placeholder="Rechercher dans le document…"
             value={findQuery}
-            onChange={(e) => setFindQuery(e.target.value)}
+            onChange={(e) => {
+              setFindQuery(e.target.value);
+              setMatchIndex(-1);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
-                onFind();
+                stepFind(e.shiftKey ? -1 : 1);
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 setFindOpen(false);
               }
             }}
           />
+          <button
+            type="button"
+            className={`pf-find-btn pf-find-toggle${findCaseSensitive ? ' active' : ''}`}
+            title="Respecter la casse"
+            aria-pressed={findCaseSensitive}
+            onClick={() => {
+              setFindCaseSensitive((v) => !v);
+              setMatchIndex(-1);
+            }}
+          >
+            Aa
+          </button>
+          <button
+            type="button"
+            className="pf-find-btn"
+            aria-label="Occurrence précédente"
+            title="Occurrence précédente (Shift+Entrée)"
+            onClick={() => stepFind(-1)}
+          >
+            ◀
+          </button>
+          <button
+            type="button"
+            className="pf-find-btn"
+            aria-label="Occurrence suivante"
+            title="Occurrence suivante (Entrée)"
+            onClick={onFind}
+          >
+            ▶
+          </button>
           <input
             ref={replaceInputRef}
             type="text"
@@ -1779,20 +1947,26 @@ export function Editor(props: EditorProps): ReactElement {
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
-                onReplaceAll();
+                onReplaceOne();
               } else if (e.key === 'Escape') {
                 e.preventDefault();
                 setFindOpen(false);
               }
             }}
           />
-          <button type="button" className="pf-find-btn" onClick={onFind}>
-            Chercher
+          <button type="button" className="pf-find-btn" onClick={onReplaceOne}>
+            Remplacer
           </button>
           <button type="button" className="pf-find-btn" onClick={onReplaceAll}>
             Remplacer tout
           </button>
-          {matchCount > 0 ? <span className="pf-find-badge">{String(matchCount)}</span> : null}
+          {matchCount > 0 ? (
+            <span className="pf-find-badge">
+              {matchIndex >= 0
+                ? `${String(matchIndex + 1)} / ${String(matchCount)}`
+                : String(matchCount)}
+            </span>
+          ) : null}
           <button
             type="button"
             className="pf-icon-btn pf-find-close"
@@ -1990,6 +2164,18 @@ export function Editor(props: EditorProps): ReactElement {
                   >
                     Sans trame
                   </button>
+                  <select
+                    aria-label="Bordures du tableau"
+                    title="Style de bordures du tableau"
+                    value={pmSel.activeTableBorderStyle ?? 'grid'}
+                    onChange={(e) =>
+                      pmRef.current?.setTableBorderStyle(e.target.value as TableBorderStyle)
+                    }
+                  >
+                    <option value="grid">Bordures : Grille</option>
+                    <option value="outer">Bordures : Cadre</option>
+                    <option value="none">Bordures : Aucune</option>
+                  </select>
                 </div>
               ) : null}
 
@@ -2000,6 +2186,9 @@ export function Editor(props: EditorProps): ReactElement {
                 mediaById={mediaById}
                 misspelledSet={misspelledSet}
                 trackChanges={present.trackChanges === true}
+                hyphenate={hyphenate}
+                painterActive={formatPainter !== null}
+                lang={present.meta.language ?? 'fr'}
                 bodyStyle={bodyColumnsStyle}
                 onModelChange={handlePmModelChange}
                 onSelectionChange={setPmSel}
@@ -2010,8 +2199,11 @@ export function Editor(props: EditorProps): ReactElement {
                 onDrawingWrapChange={onDrawingWrapChange}
                 onDrawingResize={onDrawingResize}
                 onDrawingSetSize={onDrawingSetSize}
+                onChartUpdate={onChartUpdate}
+                onRequestRenameChart={onRequestRenameChart}
                 onSpellContextMenu={handleSpellContextMenu}
                 onSelectCommentAnchor={(cid) => setActiveCommentId(cid)}
+                onPainterClick={handlePainterClick}
               />
 
               {present.footnotes.length > 0 ? (
@@ -2097,9 +2289,14 @@ export function Editor(props: EditorProps): ReactElement {
         <span className="pf-status-left">
           <span className="pf-status-pill">{activeStyleLabel}</span>
           <span className="pf-status-meta">{`Page ${String(currentPageNum)} / ${String(pageSlices.length)}`}</span>
-          <span>
+          <button
+            type="button"
+            className="pf-status-stats-btn"
+            title="Afficher les statistiques détaillées du document"
+            onClick={() => setStatsOpen(true)}
+          >
             {`${String(stats.words)} mot${stats.words > 1 ? 's' : ''} · ${String(stats.characters)} car.`}
-          </span>
+          </button>
           {colCount > 1 ? <span className="pf-status-meta">{`${String(colCount)} colonnes`}</span> : null}
           {pmSel.listType !== undefined ? (
             <span className="pf-status-meta">{`Liste niv. ${String(pmSel.listLevel + 1)}`}</span>
@@ -2201,13 +2398,20 @@ export function Editor(props: EditorProps): ReactElement {
       {dragOver ? (
         <div className="pf-drop-overlay" aria-live="polite">
           <div className="pf-drop-card">
-            <strong>Déposer pour ouvrir dans PageForge</strong>
-            <span>Formats pris en charge : .docx, .odt, .rtf, .md, .html, .txt</span>
+            <strong>Déposer pour ouvrir ou insérer dans PageForge</strong>
+            <span>Documents (.docx, .odt, .rtf, .md, .html, .txt) ou images (.png, .jpg, .webp, .svg)</span>
           </div>
         </div>
       ) : null}
 
       <PromptDialog request={promptReq} onClose={() => setPromptReq(null)} />
+      <DocumentStatsDialog
+        open={statsOpen}
+        stats={stats}
+        pageCount={pageSlices.length}
+        title={fileName ?? present.meta.title ?? 'Sans titre'}
+        onClose={() => setStatsOpen(false)}
+      />
       <StyleEditorDialog
         open={styleEditorOpen}
         document={present}

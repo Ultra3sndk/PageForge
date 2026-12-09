@@ -119,4 +119,28 @@ describe('docx round-trip', () => {
       { posTwips: 8640, align: 'right', leader: 'dot' },
     ]);
   });
+
+  it('round-trips explicit table border styles (outer / none) via w:tblBorders', () => {
+    const source: DocumentModel = {
+      ...documentFromPlainText('Tableaux'),
+      body: [
+        {
+          type: 'table',
+          borderStyle: 'outer',
+          rows: [{ cells: [{ blocks: [{ type: 'paragraph', runs: [{ text: 'Cadre' }] }] }] }],
+        },
+        {
+          type: 'table',
+          borderStyle: 'none',
+          rows: [{ cells: [{ blocks: [{ type: 'paragraph', runs: [{ text: 'Sans bord' }] }] }] }],
+        },
+      ],
+    };
+    const { bytes } = writeDocument(source);
+    const { document } = readDocument(bytes);
+    const t0 = document.body[0];
+    const t1 = document.body[1];
+    expect(t0?.type === 'table' && t0.borderStyle).toBe('outer');
+    expect(t1?.type === 'table' && t1.borderStyle).toBe('none');
+  });
 });

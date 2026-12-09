@@ -227,6 +227,9 @@ export function createBlockIndexPlugin(): Plugin {
             'data-index': String(index),
           };
           if (index === activeIdx) attrs['data-selected'] = 'true';
+          if (child.type.name === 'table' && typeof child.attrs.borderStyle === 'string') {
+            attrs['data-border-style'] = child.attrs.borderStyle;
+          }
           decos.push(Decoration.node(offset, offset + child.nodeSize, attrs));
         });
         return DecorationSet.create(state.doc, decos);
@@ -433,7 +436,7 @@ export function isMarkActiveAtSelection(state: EditorState, markType: MarkType):
 /** Applies textStyle (`font`, `sizePt`, `color`, `highlight`) across any multi-paragraph selection. */
 export function applyTextStyleInView(
   view: EditorView,
-  patch: { font?: string; sizePt?: number; color?: string; highlight?: string },
+  patch: { font?: string; sizePt?: number; color?: string; highlight?: string | null },
 ): boolean {
   const tsType = pageforgeSchema.marks.textStyle!;
   const { state } = view;
@@ -443,11 +446,15 @@ export function applyTextStyleInView(
   const targetTo = empty && $from.parent.type.name === 'paragraph' ? $from.end($from.depth) : to;
 
   const currentMark = tsType.isInSet(state.storedMarks ?? $from.marks());
+  const nextHighlight =
+    patch.highlight === null
+      ? null
+      : (patch.highlight ?? (currentMark?.attrs.highlight as string | null) ?? null);
   const mergedAttrs = {
     font: patch.font ?? (currentMark?.attrs.font as string | null) ?? null,
     sizePt: patch.sizePt ?? (currentMark?.attrs.sizePt as number | null) ?? null,
     color: patch.color ?? (currentMark?.attrs.color as string | null) ?? null,
-    highlight: patch.highlight ?? (currentMark?.attrs.highlight as string | null) ?? null,
+    highlight: nextHighlight,
     shading: (currentMark?.attrs.shading as string | null) ?? null,
   };
 
@@ -457,6 +464,83 @@ export function applyTextStyleInView(
     return true;
   }
   view.dispatch(state.tr.addStoredMark(tsType.create(mergedAttrs)));
+  return true;
+}
+
+/** Toggles superscript or subscript (`vertAlign` mark) across selection or active paragraph. */
+export function toggleVertAlignInView(
+  view: EditorView,
+  value: 'superscript' | 'subscript',
+): boolean {
+  const vaType = pageforgeSchema.marks.vertAlign!;
+  const { state } = view;
+  const { from, to, empty, $from } = state.selection;
+  const targetFrom = empty && $from.parent.type.name === 'paragraph' ? $from.start($from.depth) : from;
+  const targetTo = empty && $from.parent.type.name === 'paragraph' ? $from.end($from.depth) : to;
+  const current = vaType.isInSet(state.storedMarks ?? $from.marks());
+  const turningOff = current?.attrs.value === value;
+
+  if (targetTo > targetFrom) {
+    const tr = state.tr.removeMark(targetFrom, targetTo, vaType);
+    if (!turningOff) tr.addMark(targetFrom, targetTo, vaType.create({ value }));
+    view.dispatch(tr);
+    return true;
+  }
+  const tr = turningOff
+    ? state.tr.removeStoredMark(vaType)
+    : state.tr.addStoredMark(vaType.create({ value }));
+  view.dispatch(tr);
+  return true;
+}
+
+export interface FormatSample {
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  vertAlign: 'superscript' | 'subscript' | undefined;
+  font: string;
+  sizePt: number;
+  color: string;
+  highlight: string | undefined;
+}
+
+/** Applies a captured Format Painter sample onto the current selection or active paragraph. */
+export function applyFormatSampleInView(view: EditorView, sample: FormatSample): boolean {
+  const { state } = view;
+  const { from, to, empty, $from } = state.selection;
+  const targetFrom = empty && $from.parent.type.name === 'paragraph' ? $from.start($from.depth) : from;
+  const targetTo = empty && $from.parent.type.name === 'paragraph' ? $from.end($from.depth) : to;
+  if (targetTo <= targetFrom) return false;
+
+  const s = pageforgeSchema.marks;
+  const tr = state.tr;
+  const setBoolMark = (markType: MarkType, enabled: boolean) => {
+    tr.removeMark(targetFrom, targetTo, markType);
+    if (enabled) tr.addMark(targetFrom, targetTo, markType.create());
+  };
+  setBoolMark(s.bold!, sample.bold);
+  setBoolMark(s.italic!, sample.italic);
+  setBoolMark(s.underline!, sample.underline);
+  setBoolMark(s.strike!, sample.strike);
+
+  tr.removeMark(targetFrom, targetTo, s.vertAlign!);
+  if (sample.vertAlign !== undefined) {
+    tr.addMark(targetFrom, targetTo, s.vertAlign!.create({ value: sample.vertAlign }));
+  }
+  tr.removeMark(targetFrom, targetTo, s.textStyle!);
+  tr.addMark(
+    targetFrom,
+    targetTo,
+    s.textStyle!.create({
+      font: sample.font,
+      sizePt: sample.sizePt,
+      color: sample.color,
+      highlight: sample.highlight ?? null,
+      shading: null,
+    }),
+  );
+  view.dispatch(tr);
   return true;
 }
 

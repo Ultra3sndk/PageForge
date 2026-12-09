@@ -1728,6 +1728,22 @@ function parseTable(tblEl: XmlElement, ctx: ReadCtx): Table {
   const styleId = attr(child(tblPr, 'tblStyle'), 'val');
   const tblW = child(tblPr, 'tblW');
   const widthTwips = tblW !== undefined ? numAttr(tblW, 'w') : undefined;
+  const tblBorders = child(tblPr, 'tblBorders');
+  let borderStyle: Table['borderStyle'];
+  if (tblBorders !== undefined) {
+    const topVal = attr(child(tblBorders, 'top'), 'val');
+    const insideHVal = attr(child(tblBorders, 'insideH'), 'val');
+    const insideVVal = attr(child(tblBorders, 'insideV'), 'val');
+    const topColor = attr(child(tblBorders, 'top'), 'color')?.toUpperCase();
+    const isNone = (v: string | undefined) => v === 'none' || v === 'nil';
+    if (isNone(topVal) && isNone(insideHVal) && isNone(insideVVal)) {
+      borderStyle = 'none';
+    } else if (topVal === 'single' && isNone(insideHVal) && isNone(insideVVal) && topColor === '1F2937') {
+      borderStyle = 'outer';
+    } else if (topVal === 'single' && insideHVal === 'single' && topColor === 'D0D7DE') {
+      borderStyle = 'grid';
+    }
+  }
 
   const grid = child(tblEl, 'tblGrid');
   const columnWidthsTwips =
@@ -1751,6 +1767,7 @@ function parseTable(tblEl: XmlElement, ctx: ReadCtx): Table {
     type: 'table',
     rows,
     styleId,
+    borderStyle,
     widthTwips,
     columnWidthsTwips,
   };

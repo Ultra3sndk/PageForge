@@ -246,7 +246,7 @@ function blockToPmNode(
       return pageforgeSchema.nodes.table_row!.create(null, pmCells);
     });
     const tableNode = pageforgeSchema.nodes.table!.create(
-      { blockUid: uid },
+      { blockUid: uid, borderStyle: block.borderStyle ?? null },
       pmRows.length > 0
         ? pmRows
         : [
@@ -606,10 +606,16 @@ function pmNodeToBlock(
       rows.push({ cells });
     });
     const orig = stored?.original;
+    const rawBorder = node.attrs.borderStyle;
+    const borderStyle: Table['borderStyle'] =
+      rawBorder === 'grid' || rawBorder === 'outer' || rawBorder === 'none'
+        ? rawBorder
+        : orig?.borderStyle;
     return {
       type: 'table',
       rows,
       styleId: orig?.styleId,
+      borderStyle,
       widthTwips: orig?.widthTwips,
       captionId: orig?.captionId,
     };

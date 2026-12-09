@@ -1,18 +1,8 @@
-# Publipostage, formulaires, équations, graphiques
+# Publipostage en lot, formulaires, équations et graphiques
 
-Ouvrez le panneau **Outils** dans la barre d’outils :
+Depuis le panneau **Outils** (`Cmd/Ctrl+Shift+O`) et l’onglet **Insertion** :
 
-- **Publipostage** : coller un CSV (en-tête + lignes), charger la source,
-  insérer un `MERGEFIELD`, fusionner l’enregistrement actif
-- **Formulaires** : champ texte, case à cocher, liste déroulante — le texte
-  autour d’une case à cocher est conservé ; les cases modernes Word
-  (`w14:checkbox` / SDT) sont préservées à l’import/export
-- **Équation** : saisir une forme linéaire (`E = mc^2`, `a/b`, `sqrt(x)`) ;
-  l’export écrit de l’OMML structuré (`m:sSup`, `m:f`, `m:rad`), pas un seul
-  run linéaire
-- **Graphique** : titre, catégories et séries éditables ; l’export écrit une
-  partie `word/charts/chartN.xml` **avec** les séries et catégories (pas un
-  `plotArea` vide)
-- **Table des matières** : insertion TdM depuis le panneau Outils
-
-Les champs MERGEFIELD / DATE / FORM* et l’OMML importés sont conservés.
+- **Publipostage** : coller un CSV (en-tête + lignes, compatible RFC 4180), cliquer sur **Charger CSV**, insérer des champs **MERGEFIELD**, parcourir les enregistrements avec `◀ 1 / N ▶`, cliquer sur **Fusionner** pour la fiche active ou sur **Exporter lot .docx** / **Exporter lot .pdf** pour générer un fichier par enregistrement dans un dossier choisi.
+- **Formulaires** : champ **Texte**, **Case** à cocher et **Liste** déroulante ; les cases modernes Word (`w14:checkbox` / SDT) sont préservées en aller-retour `.docx`.
+- **Équation (OMML ↔ MathML)** : saisir une formule linéaire ou ouvrir la **Palette visuelle…** (structures `a/b`, `x²`, `xᵢ`, `√x`, `∑`, `∫`, `lim`, `Quad.`, 22 symboles grecs/maths + aperçu MathML en direct) ; l’export écrit de l’OMML structuré (`m:oMath`).
+- **Graphique vectoriel SVG** : choisir **Barres**, **Courbes**, **Aires** ou **Secteurs**, définir titre, catégories et séries ; un clic sur un graphique inséré permet d’en changer le type ou de le **Renommer…** en place. L’export `.docx` génère `word/charts/chartN.xml`.

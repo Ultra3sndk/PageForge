@@ -724,15 +724,25 @@ export function updateHeaderFooterText(
   return { ...doc, sections: nextSections };
 }
 
-/** Computes live word, character, paragraph, and block counts for the document body. */
+/** Computes live word, character, paragraph, and structural counts for the document body. */
 export function documentStats(doc: DocumentModel): DocumentStats {
   const text = documentPlainText(doc);
   const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
+  const charactersNoSpaces = text.replace(/\s+/g, '').length;
   let paragraphs = 0;
+  let tables = 0;
+  let images = 0;
   const countBlocks = (blocks: readonly Block[]): void => {
     for (const b of blocks) {
-      if (b.type === 'paragraph') paragraphs += 1;
-      else if (b.type === 'table') {
+      if (b.type === 'paragraph') {
+        paragraphs += 1;
+        for (const r of b.runs) {
+          if (r.drawing?.type === 'image') images += 1;
+        }
+      } else if (b.type === 'image') {
+        images += 1;
+      } else if (b.type === 'table') {
+        tables += 1;
         for (const r of b.rows) {
           for (const c of r.cells) countBlocks(c.blocks);
         }
@@ -745,8 +755,15 @@ export function documentStats(doc: DocumentModel): DocumentStats {
   return {
     words,
     characters: text.length,
+    charactersNoSpaces,
     paragraphs,
     blocks: doc.body.length,
+    tables,
+    images,
+    footnotes: doc.footnotes.length,
+    endnotes: doc.endnotes.length,
+    comments: doc.comments.length,
+    readingMinutes: words === 0 ? 0 : Math.max(1, Math.ceil(words / 220)),
   };
 }
 

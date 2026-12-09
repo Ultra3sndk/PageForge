@@ -109,8 +109,15 @@ function renderPreviewBlock(
     );
   }
   if (block.type === 'table') {
+    const borderCls =
+      block.borderStyle !== undefined ? `pf-table-border-${block.borderStyle}` : undefined;
     return (
-      <table key={blockIndex} onClick={() => onJumpToBlock(blockIndex)}>
+      <table
+        key={blockIndex}
+        className={borderCls}
+        data-border-style={block.borderStyle}
+        onClick={() => onJumpToBlock(blockIndex)}
+      >
         <tbody>
           {block.rows.map((row, ri) => (
             <tr key={ri}>

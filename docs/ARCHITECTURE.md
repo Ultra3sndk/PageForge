@@ -41,7 +41,7 @@ flowchart LR
 | Fichiers Word | `@pageforge/docx-io` | Parseur/sérialiseur DOM OOXML (`@xmldom/xmldom` + `fflate`, `<w:tabs>` inclus), DrawingML, charts, validation `CT_SectPr`, `CompatibilityReport` | `node:*`, `electron` (hors tests) |
 | Autres formats | `@pageforge/formats` | Lecture/écriture `.txt`, `.md`, `.html` (assaini), `.rtf`, `.odt` | `node:*`, `electron` |
 | Orthographe | `@pageforge/spell` | `/node` : Hunspell (`nspell` + `dictionary-{fr,en,de}`) ; `/browser` : thésaurus et heuristiques de grammaire | Le renderer ne doit jamais importer `/node` ni la racine `@pageforge/spell` |
-| Interface | `@pageforge/editor-ui` | Moteur **ProseMirror** + pont sans perte (`pm/{schema,bridge,plugins,ProseMirrorEditor}`), `Editor`, `Ribbon`, `Ruler`, `MultiPagePreview`, `StyleEditorDialog`, `EquationPalette`, `NavigationPane`, `CommentMargin`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
+| Interface | `@pageforge/editor-ui` | Moteur **ProseMirror** + pont sans perte (`pm/{schema,bridge,plugins,ProseMirrorEditor}`), `Editor`, `Ribbon`, `Ruler`, `MultiPagePreview`, `StyleEditorDialog`, `EquationPalette`, `DocumentStatsDialog`, `NavigationPane`, `CommentMargin`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
 | Coque desktop | `@pageforge/desktop` | Fenêtre Electron, menus natifs (modèles & récents), dialogues OS, `open-file`, écriture atomique, liste blanche de chemins & dossiers (`PathAllowlist` + export lot publipostage), récupération crash, IPC `spellCheck`, export PDF LibreOffice | Décider du contenu documentaire |
 
 ### Règles d’architecture invariantes
@@ -101,7 +101,7 @@ Le contrat détaillé des structures, schémas OOXML, règles de validation et c
 | --- | --- |
 | ESLint + `scripts/lint.mjs` + `tsc` | Isolation des couches, CSP, packaging, typage strict |
 | Vitest (`packages/*`, `apps/desktop`) | Tests unitaires modèle, OOXML, formats, Hunspell, SSR éditeur, récupération, export PDF |
-| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 14 scénarios interactifs Electron via CDP natif + module récupération |
+| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 16 scénarios interactifs Electron via CDP natif + module récupération |
 | `tools/docx-verify` | Relecture indépendante via `python-docx` |
 | `tools/libreoffice` | Conversion headless `soffice --convert-to docx` |
 | `tools/word` | Ouverture/ré-enregistrement Microsoft Word via AppleScript (opt-in `PAGEFORGE_VERIFY_WORD=1`) |

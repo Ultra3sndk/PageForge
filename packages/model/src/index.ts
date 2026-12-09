@@ -41,6 +41,7 @@ export type {
   StyleId,
   TabStop,
   Table,
+  TableBorderStyle,
   TableCell,
   TableRow,
   TextBoxBlock,
@@ -107,7 +108,7 @@ export type { HistoryState } from './history.js';
 export { canRedo, canUndo, createHistory, pushHistory, redo, undo } from './history.js';
 
 export type { TextMatch } from './search.js';
-export { findInDocument, replaceAllInDocument } from './search.js';
+export { findInDocument, replaceAllInDocument, replaceMatchInDocument } from './search.js';
 
 export {
   acceptAllRevisions,
@@ -155,7 +156,11 @@ export { compareDocuments } from './compare.js';
 export { linearToOmml, ommlToMathMl } from './omml.js';
 
 export {
+  evaluateDynamicFields,
+  evaluateIfField,
   evaluateSimpleField,
+  evaluateStyleRef,
+  evaluateTableFormula,
   insertChart,
   insertEquation,
   insertFormField,
@@ -165,6 +170,7 @@ export {
   refreshPageFields,
   setFormFieldValue,
   setMailMerge,
+  updateChart,
 } from './fields.js';
 
 export {

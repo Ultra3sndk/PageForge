@@ -28,7 +28,7 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
    - Si une copie de récupération après incident existe dans `<userData>/recovery`, une boîte de confirmation propose de la restaurer au démarrage.
 
 2. **Saisir, coller et mettre en forme le texte (moteur ProseMirror)**
-   - Cliquer dans la page et saisir le texte. La sélection et le formatage fonctionnent aussi bien sur un mot que **sur plusieurs paragraphes simultanément** (style, police, taille, couleur, **G** `Cmd/Ctrl+B`, **I** `Cmd/Ctrl+I`, **S** `Cmd/Ctrl+U`, barré `Cmd/Ctrl+Shift+X`, alignement, listes).
+   - Cliquer dans la page et saisir le texte. La sélection et le formatage fonctionnent aussi bien sur un mot que **sur plusieurs paragraphes simultanément** (style, police, taille, couleur, **surlignage**, **G** `Cmd/Ctrl+B`, **I** `Cmd/Ctrl+I`, **S** `Cmd/Ctrl+U`, barré `Cmd/Ctrl+Shift+X`, **exposant `x²`**, **indice `x₂`**, **Pinceau** pour reproduire la mise en forme, alignement, retraits `−`/`+`, interligne `1,0`/`1,15`/`1,5`/`2,0`, listes et **Césure** automatique dans *Mise en page*).
    - **Listes imbriquées et raccourcis Markdown** : taper `# `, `## `, `### ` convertit en Titre 1–3 ; taper `- ` ou `1. ` démarre une liste. Dans une liste, `Tab` augmente le niveau d’imbrication (jusqu’à 6 niveaux) et `Shift+Tab` réduit le niveau (ou sort de la liste).
    - **Copier-coller riche** : coller depuis Word, LibreOffice ou un navigateur Web conserve titres, gras/italique/souligné, liens sûrs, listes et tableaux tout en éliminant scripts, styles de page et schémas dangereux.
    - **Galerie, éditeur de styles & thèmes** : l’onglet *Accueil* propose une galerie rapide des styles (`Normal`, `Titre 1`–`3`, styles personnalisés) ainsi que le dialogue **Styles…** permettant de modifier police, taille, couleur, alignement, gras/italique ou de créer/supprimer des styles hérités (`basedOn`). L’onglet *Mise en page* propose quatre **Thèmes** complets (*Forge*, *Classique*, *Éditorial*, *Ardoise*).
@@ -37,11 +37,11 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
    - Annuler / rétablir via la barre d’outils ou `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` (historique fin ProseMirror sur 100 états).
 
 3. **Insérer et éditer des objets (onglets *Insertion*, *Mise en page* et *Références*)**
-   - **Tableau** : insère un tableau 2 × 2 dont les cellules sont éditables directement dans la page ; la touche `Tab` / `Shift+Tab` navigue de cellule en cellule (et crée une nouvelle ligne depuis la dernière cellule). Sélectionner le tableau affiche les contrôles **+ Ligne**, **− Ligne**, **+ Col**, **− Col**, **Fusionner →**, **Scinder** ainsi qu’un sélecteur de **trame de fond** de cellule.
+   - **Tableau** : insère un tableau 2 × 2 dont les cellules sont éditables directement dans la page ; la touche `Tab` / `Shift+Tab` navigue de cellule en cellule (et crée une nouvelle ligne depuis la dernière cellule). Sélectionner le tableau affiche les contrôles **+ Ligne**, **− Ligne**, **+ Col**, **− Col**, **Fusionner →**, **Scinder**, un sélecteur de **trame de fond** de cellule et le sélecteur de **Bordures** (*Grille*, *Cadre*, *Aucune*).
    - **Lien** (`Cmd/Ctrl+K`) : ouvre un dialogue interne pour saisir l’URL et l’appliquer à la sélection ou au paragraphe.
    - **Saut de page** / **TdM** : insère un saut de page explicite ou une table des matières générée à partir des titres (niveaux 1 à 3).
-   - **Image** / **Forme** / **Zone** : insère une image (`PNG`, `JPEG`, `GIF`, `WebP`, `SVG`), une forme DrawingML ou une zone de texte flottante ; sélectionner l’objet affiche les contrôles d’habillage (**Aligné**, **Carré**, **Rapproché**, **Haut/Bas**), les boutons **−** / **+** et une **poignée de redimensionnement à la souris** en bas à droite.
-   - **Graphiques & Équations** : les graphiques (`bar`, `line`, `area`, `pie`) s’affichent directement en **SVG vectoriel** dans la page ; les équations OMML sont rendues en MathML natif.
+   - **Image** / **Forme** / **Zone** : insère une image (`PNG`, `JPEG`, `GIF`, `WebP`, `SVG`, aussi par **glisser-déposer direct** d’une image sur la fenêtre), une forme DrawingML ou une zone de texte flottante ; sélectionner l’objet affiche les contrôles d’habillage (**Aligné**, **Carré**, **Rapproché**, **Haut/Bas**), les boutons **−** / **+** et une **poignée de redimensionnement à la souris** en bas à droite.
+   - **Graphiques & Équations** : les graphiques (`bar`, `line`, `area`, `pie`) s’affichent en **SVG vectoriel** dans la page et un clic dessus permet d’en changer le type ou de les **Renommer…** en place ; les équations OMML sont rendues en MathML natif.
    - **En-tête / Pied, colonnes et notes de bas de page** : les colonnes (`1`–`3` col + filet séparateur) s’affichent en direct dans la page, les options **1re page diff.** et **Paires / Impaires** sont accessibles depuis l’onglet *Mise en page*, et les notes de bas de page apparaissent en bas de feuille au-dessus du pied de page.
 
 4. **Vérifier l’orthographe, la grammaire et les synonymes**
@@ -63,8 +63,9 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
      - **Mise en page** : sélectionner la section cible (ou ajouter une section via **+ Section**) puis régler **1 col** / **2 col** / **3 col**, **Orientation** (portrait/paysage), **Bordures** de page ou **Filigrane** texte (aperçu visuel dans la page et export VML WordArt natif dans `.docx` et PDF).
      - **Comparaison** : cliquer une première fois sur **Comparer / référence** pour mémoriser l’état de référence, modifier le document, puis cliquer à nouveau pour générer les révisions (`+insertions / −suppressions`). Le bouton **Effacer réf.** réinitialise la référence.
 
-7. **Rechercher et remplacer**
-   - Ouvrir la barre de recherche par `Cmd/Ctrl+F` (ou `Cmd/Ctrl+H` pour le remplacement, ou via l’icône loupe dans l’en-tête). Saisir le texte puis appuyer sur `Entrée` ou cliquer sur **Chercher** (sélectionne le premier bloc correspondant et affiche le compteur d’occurrences) ou **Remplacer tout** (insensible à la casse, préserve la mise en forme des runs). `Échap` referme la barre.
+7. **Rechercher, remplacer et statistiques**
+   - Ouvrir la barre de recherche par `Cmd/Ctrl+F` (ou `Cmd/Ctrl+H` pour le remplacement, ou via l’icône loupe dans l’en-tête). Utiliser **`Aa`** pour respecter la casse, **`◀` / `▶`** (`Entrée` / `Shift+Entrée`) pour naviguer d’occurrence en occurrence (`1 / N`), **Remplacer** pour une occurrence unique ou **Remplacer tout** (préserve la mise en forme des runs). `Échap` referme la barre.
+   - Cliquer sur le compteur `N mots · M car.` dans la barre d’état ouvre le dialogue **Statistiques** (pages, mots, caractères avec/sans espaces, paragraphes, tableaux, images, notes, commentaires, temps de lecture estimé).
 
 8. **Palette de commandes, raccourcis et thème**
    - `Cmd/Ctrl+Shift+P` ouvre la **Palette de commandes** filtrable au clavier (`↑` / `↓` / `Entrée` / `Échap`) pour déclencher n’importe quelle commande de fichier, formatage, insertion ou affichage.
@@ -171,7 +172,7 @@ Les 12 fiches thématiques dédiées sont regroupées dans [docs/utilisateur/REA
 
 ## Capture
 
-![Aperçu visuel et architecture — pageforge](apercu.png)
+![Aperçu natif de l’interface — PageForge](apercu.png)
 
-> *Fiche visuelle générée depuis la documentation vérifiée (remplaçable par une capture d'écran native lors d'un lancement interactif).*
+> *Capture d’écran native haute résolution de l’application Electron (ruban Word 6 onglets, règle graduée, volet Plan, modèle Rapport structuré, graphique SVG vectoriel et commentaire ancré en marge).*
 

@@ -231,6 +231,9 @@ export interface TableRow {
   heightTwips?: number;
 }
 
+/** Table border visual preset. */
+export type TableBorderStyle = 'grid' | 'outer' | 'none';
+
 /** A table block. */
 export interface Table {
   type: 'table';
@@ -239,6 +242,8 @@ export interface Table {
   captionId?: string;
   /** Table style id. */
   styleId?: string;
+  /** Visual border preset (OOXML w:tblBorders). */
+  borderStyle?: TableBorderStyle;
   /** Preferred table width in twips. */
   widthTwips?: number;
   /** Column widths from tblGrid. */
@@ -579,12 +584,19 @@ export interface IndexMark {
 /** Current additive schema version of `DocumentModel`. */
 export const DOCUMENT_SCHEMA_VERSION = 1;
 
-/** Lightweight live counts for the status bar. */
+/** Lightweight live counts for the status bar and statistics dialog. */
 export interface DocumentStats {
   words: number;
   characters: number;
+  charactersNoSpaces: number;
   paragraphs: number;
   blocks: number;
+  tables: number;
+  images: number;
+  footnotes: number;
+  endnotes: number;
+  comments: number;
+  readingMinutes: number;
 }
 
 /**

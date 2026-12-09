@@ -14,11 +14,13 @@ import {
   ommlToMathMl,
   type Align,
   type Block,
+  type ChartBlock,
   type DocumentModel,
   type MediaItem,
   type Paragraph,
   type Revision,
   type StyleId,
+  type TableBorderStyle,
   type TabStop,
   type WrapMode,
 } from '@pageforge/model';
@@ -62,6 +64,7 @@ import { documentToPm, pmToDocument, type BridgeContext } from './bridge.js';
 import {
   applyAlignInView,
   applyCommentAnchorInView,
+  applyFormatSampleInView,
   applyLinkInView,
   applyStyleInView,
   applyTextStyleInView,
@@ -76,8 +79,10 @@ import {
   spellDecoPluginKey,
   toggleListInView,
   toggleMarkInView,
+  toggleVertAlignInView,
   topLevelBlockIndexAt,
   updateSelectedParagraphs,
+  type FormatSample,
 } from './plugins.js';
 import { pageforgeSchema } from './schema.js';
 
@@ -89,16 +94,20 @@ export interface PmSelectionState {
   listLevel: number;
   indentLeftTwips: number;
   indentFirstLineTwips: number;
+  lineSpacing: number;
   tabs: TabStop[];
   bold: boolean;
   italic: boolean;
   underline: boolean;
   strike: boolean;
+  vertAlign: 'superscript' | 'subscript' | undefined;
   font: string;
   sizePt: number;
   color: string;
+  highlight: string | undefined;
   inTable: boolean;
   activeCellShading: string | undefined;
+  activeTableBorderStyle: TableBorderStyle | undefined;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -116,17 +125,22 @@ export interface ProseMirrorHandle {
   undo: () => boolean;
   redo: () => boolean;
   toggleMark: (markName: 'bold' | 'italic' | 'underline' | 'strike') => void;
-  applyTextStyle: (patch: { font?: string; sizePt?: number; color?: string; highlight?: string }) => void;
+  toggleVertAlign: (value: 'superscript' | 'subscript') => void;
+  applyTextStyle: (patch: { font?: string; sizePt?: number; color?: string; highlight?: string | null }) => void;
+  applyFormatSample: (sample: FormatSample) => void;
   applyLink: (href: string) => void;
   applyStyle: (styleId: StyleId) => void;
   applyAlign: (align: Align) => void;
   toggleList: (type: 'bullet' | 'number') => void;
   increaseIndent: () => void;
+  decreaseIndent: () => void;
   setIndent: (patch: { left?: number; firstLine?: number }) => void;
   setTabs: (nextTabs: TabStop[]) => void;
+  setLineSpacing: (multiplier: number) => void;
   applyDoubleLineSpacing: () => void;
   tableAction: (action: PmTableAction) => void;
   setCellShading: (hex: string | undefined) => void;
+  setTableBorderStyle: (style: TableBorderStyle) => void;
   anchorComment: (commentId: string) => { startBlock: number; endBlock: number; excerpt: string };
   selectBlock: (blockIndex: number) => void;
   focus: () => void;
@@ -139,6 +153,9 @@ export interface ProseMirrorEditorProps {
   mediaById: Map<string, MediaItem>;
   misspelledSet: ReadonlySet<string>;
   trackChanges: boolean;
+  hyphenate?: boolean;
+  painterActive?: boolean;
+  lang?: string;
   bodyStyle?: CSSProperties;
   onModelChange: (nextDoc: DocumentModel) => void;
   onSelectionChange: (state: PmSelectionState) => void;
@@ -149,8 +166,11 @@ export interface ProseMirrorEditorProps {
   onDrawingWrapChange: (blockIndex: number, wrap: WrapMode) => void;
   onDrawingResize: (blockIndex: number, scaleDelta: number) => void;
   onDrawingSetSize: (blockIndex: number, widthPx: number, heightPx: number) => void;
+  onChartUpdate?: (blockIndex: number, patch: Partial<Omit<ChartBlock, 'type'>>) => void;
+  onRequestRenameChart?: (blockIndex: number, currentTitle: string) => void;
   onSpellContextMenu: (word: string, x: number, y: number) => void;
   onSelectCommentAnchor?: (commentId: string) => void;
+  onPainterClick?: () => void;
 }
 
 interface PortalEntry {
@@ -178,16 +198,24 @@ function readSelectionState(state: EditorState): PmSelectionState {
   const { $from } = state.selection;
   const marks = state.storedMarks ?? $from.marks();
   const tsMark = pageforgeSchema.marks.textStyle!.isInSet(marks);
+  const vaMark = pageforgeSchema.marks.vertAlign!.isInSet(marks);
   const paraNode = $from.parent.type.name === 'paragraph' ? $from.parent : null;
   const inTableNow = isInTable(state);
 
   let activeCellShading: string | undefined;
+  let activeTableBorderStyle: TableBorderStyle | undefined;
   if (inTableNow) {
     for (let d = $from.depth; d >= 1; d -= 1) {
       const n = $from.node(d);
-      if (n.type.name === 'table_cell' || n.type.name === 'table_header') {
+      if (activeCellShading === undefined && (n.type.name === 'table_cell' || n.type.name === 'table_header')) {
         if (typeof n.attrs.shading === 'string' && n.attrs.shading !== '') {
           activeCellShading = n.attrs.shading;
+        }
+      }
+      if (n.type.name === 'table') {
+        const bs = n.attrs.borderStyle;
+        if (bs === 'grid' || bs === 'outer' || bs === 'none') {
+          activeTableBorderStyle = bs;
         }
         break;
       }
@@ -213,6 +241,13 @@ function readSelectionState(state: EditorState): PmSelectionState {
     }
   }
 
+  const rawLine = paraNode?.attrs.spacingLine;
+  const lineSpacing =
+    typeof rawLine === 'number' && rawLine > 0 ? Math.round((rawLine / 240) * 100) / 100 : 1.15;
+  const vertAlignVal = vaMark?.attrs.value;
+  const vertAlign: 'superscript' | 'subscript' | undefined =
+    vertAlignVal === 'superscript' || vertAlignVal === 'subscript' ? vertAlignVal : undefined;
+
   return {
     selectedBlockIndex: topLevelBlockIndexAt(state, state.selection.from),
     styleId: typeof paraNode?.attrs.styleId === 'string' ? paraNode.attrs.styleId : 'Normal',
@@ -222,16 +257,23 @@ function readSelectionState(state: EditorState): PmSelectionState {
     indentLeftTwips: typeof paraNode?.attrs.indentLeft === 'number' ? paraNode.attrs.indentLeft : 0,
     indentFirstLineTwips:
       typeof paraNode?.attrs.indentFirstLine === 'number' ? paraNode.attrs.indentFirstLine : 0,
+    lineSpacing,
     tabs: parsedTabs,
     bold: isMarkActiveAtSelection(state, pageforgeSchema.marks.bold!),
     italic: isMarkActiveAtSelection(state, pageforgeSchema.marks.italic!),
     underline: isMarkActiveAtSelection(state, pageforgeSchema.marks.underline!),
     strike: isMarkActiveAtSelection(state, pageforgeSchema.marks.strike!),
+    vertAlign,
     font: typeof tsMark?.attrs.font === 'string' && tsMark.attrs.font !== '' ? tsMark.attrs.font : 'Calibri',
     sizePt: typeof tsMark?.attrs.sizePt === 'number' && tsMark.attrs.sizePt > 0 ? tsMark.attrs.sizePt : 11,
     color: typeof tsMark?.attrs.color === 'string' && tsMark.attrs.color !== '' ? tsMark.attrs.color : '1A1F24',
+    highlight:
+      typeof tsMark?.attrs.highlight === 'string' && tsMark.attrs.highlight !== ''
+        ? tsMark.attrs.highlight
+        : undefined,
     inTable: inTableNow,
     activeCellShading,
+    activeTableBorderStyle,
     canUndo: undoDepth(state) > 0,
     canRedo: redoDepth(state) > 0,
   };
@@ -336,6 +378,8 @@ function RichAtomContent(props: {
   onDrawingWrapChange: (blockIndex: number, wrap: WrapMode) => void;
   onDrawingResize: (blockIndex: number, scaleDelta: number) => void;
   onDrawingSetSize: (blockIndex: number, widthPx: number, heightPx: number) => void;
+  onChartUpdate?: (blockIndex: number, patch: Partial<Omit<ChartBlock, 'type'>>) => void;
+  onRequestRenameChart?: (blockIndex: number, currentTitle: string) => void;
 }): ReactElement {
   const {
     block,
@@ -346,6 +390,8 @@ function RichAtomContent(props: {
     onDrawingWrapChange,
     onDrawingResize,
     onDrawingSetSize,
+    onChartUpdate,
+    onRequestRenameChart,
   } = props;
 
   if (block.type === 'toc') {
@@ -397,8 +443,42 @@ function RichAtomContent(props: {
     );
   }
   if (block.type === 'chart') {
+    const chartKinds: ReadonlyArray<{ id: ChartBlock['chartType']; label: string }> = [
+      { id: 'bar', label: 'Barres' },
+      { id: 'line', label: 'Courbes' },
+      { id: 'area', label: 'Aires' },
+      { id: 'pie', label: 'Secteurs' },
+    ];
     return (
       <div data-kind="chart" className="pf-chart" onClick={onSelect}>
+        {selected && onChartUpdate !== undefined ? (
+          <div className="pf-inline-controls" role="toolbar" aria-label="Actions graphique">
+            {chartKinds.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={block.chartType === opt.id ? 'active' : ''}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onChartUpdate(blockIndex, { chartType: opt.id });
+                }}
+              >
+                {opt.label}
+              </button>
+            ))}
+            {onRequestRenameChart !== undefined ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onRequestRenameChart(blockIndex, block.title ?? '');
+                }}
+              >
+                Renommer…
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         <ChartView chart={block} />
       </div>
     );
@@ -744,6 +824,9 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
       mediaById,
       misspelledSet,
       trackChanges,
+      hyphenate = false,
+      painterActive = false,
+      lang,
       bodyStyle,
       onModelChange,
       onSelectionChange,
@@ -754,8 +837,11 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
       onDrawingWrapChange,
       onDrawingResize,
       onDrawingSetSize,
+      onChartUpdate,
+      onRequestRenameChart,
       onSpellContextMenu,
       onSelectCommentAnchor,
+      onPainterClick,
     } = props;
 
     const mountRef = useRef<HTMLDivElement>(null);
@@ -1010,10 +1096,22 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           toggleMarkInView(view, markName);
           view.focus();
         },
+        toggleVertAlign: (value) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          toggleVertAlignInView(view, value);
+          view.focus();
+        },
         applyTextStyle: (patch) => {
           const view = viewRef.current;
           if (view === null) return;
           applyTextStyleInView(view, patch);
+          view.focus();
+        },
+        applyFormatSample: (sample) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          applyFormatSampleInView(view, sample);
           view.focus();
         },
         applyLink: (href) => {
@@ -1053,6 +1151,20 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           });
           view.focus();
         },
+        decreaseIndent: () => {
+          const view = viewRef.current;
+          if (view === null) return;
+          updateSelectedParagraphs(view, (attrs) => {
+            if (attrs.listType === 'bullet' || attrs.listType === 'number') {
+              const lvl = typeof attrs.listLevel === 'number' ? attrs.listLevel : 0;
+              if (lvl <= 0) return { ...attrs, listType: null, listLevel: 0 };
+              return { ...attrs, listLevel: lvl - 1 };
+            }
+            const curLeft = typeof attrs.indentLeft === 'number' ? attrs.indentLeft : 0;
+            return { ...attrs, indentLeft: Math.max(0, curLeft - 720) };
+          });
+          view.focus();
+        },
         setIndent: (patch) => {
           const view = viewRef.current;
           if (view === null) return;
@@ -1069,6 +1181,17 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           updateSelectedParagraphs(view, (attrs) => ({
             ...attrs,
             tabsJson: nextTabs.length > 0 ? JSON.stringify(nextTabs) : '',
+          }));
+          view.focus();
+        },
+        setLineSpacing: (multiplier) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          const clamped = Math.max(1, Math.min(3, multiplier));
+          updateSelectedParagraphs(view, (attrs) => ({
+            ...attrs,
+            spacingLine: Math.round(clamped * 240),
+            spacingLineRule: 'auto',
           }));
           view.focus();
         },
@@ -1099,6 +1222,24 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           const normalized =
             hex !== undefined && /^[0-9A-Fa-f]{6}$/.test(hex) ? hex.toUpperCase() : null;
           setCellAttr('shading', normalized)(view.state, view.dispatch);
+          view.focus();
+        },
+        setTableBorderStyle: (style) => {
+          const view = viewRef.current;
+          if (view === null || !isInTable(view.state)) return;
+          const { $from } = view.state.selection;
+          for (let d = $from.depth; d >= 1; d -= 1) {
+            const node = $from.node(d);
+            if (node.type.name === 'table') {
+              const tablePos = $from.before(d);
+              const tr = view.state.tr.setNodeMarkup(tablePos, undefined, {
+                ...node.attrs,
+                borderStyle: style,
+              });
+              view.dispatch(tr);
+              break;
+            }
+          }
           view.focus();
         },
         anchorComment: (commentId) => {
@@ -1156,13 +1297,20 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           onSelectCommentAnchor?.(cid);
         }
       }
+      if (painterActive && onPainterClick !== undefined) {
+        // Apply after ProseMirror processes the click/mouseup selection.
+        window.setTimeout(() => {
+          onPainterClick();
+        }, 0);
+      }
     };
 
     const isServer = typeof window === 'undefined';
 
     return (
       <div
-        className="pf-page-body"
+        className={`pf-page-body${hyphenate ? ' pf-hyphenate' : ''}${painterActive ? ' pf-painter-active' : ''}`}
+        lang={lang ?? 'fr'}
         style={bodyStyle}
         onContextMenu={handleContextMenu}
         onClick={handleClick}
@@ -1215,6 +1363,8 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
                 onDrawingWrapChange={onDrawingWrapChange}
                 onDrawingResize={onDrawingResize}
                 onDrawingSetSize={onDrawingSetSize}
+                onChartUpdate={onChartUpdate}
+                onRequestRenameChart={onRequestRenameChart}
               />,
               entry.dom,
               entry.id,

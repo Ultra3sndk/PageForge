@@ -1,10 +1,7 @@
-# Notes et commentaires
+# Notes et commentaires en marge
 
-Ouvrez le panneau **Révisions** :
+Depuis l’onglet **Révision**, l’onglet **Insertion** ou le panneau **Révisions** (`Cmd/Ctrl+Alt+M`) :
 
-- **Note bas** / **Note fin** : ajoute une note ; export dans
-  `footnotes.xml` / `endnotes.xml`
-- **Commentaire** : ancré au paragraphe sélectionné ; réponses via `parentId`
-- **Résoudre** / **Supprimer** : cycle de vie du commentaire
-
-Les notes et commentaires sont listés dans le panneau latéral.
+- **Note bas** / **Note fin** : insère un appel de note dans le texte, affiche les notes de bas de page en pied de feuille (et dans chaque feuille de l’aperçu multi-pages) et exporte `word/footnotes.xml` / `word/endnotes.xml`.
+- **+ Commentaire** : ancre le commentaire sur la **plage de mots sélectionnée** (surlignage discret dans le texte) et affiche une **carte dédiée dans la marge droite** (`CommentMargin`) avec extrait cité, auteur, date et boutons **Résoudre** / **Supprimer**.
+- Cliquer sur un passage surligné ou une carte en marge synchronise le focus entre le texte et la marge.

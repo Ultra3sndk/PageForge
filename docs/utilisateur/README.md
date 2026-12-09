@@ -1,23 +1,22 @@
 # Guide utilisateur PageForge
 
-PageForge est un traitement de texte desktop (Windows 11, macOS, Linux)
-compatible Microsoft Word pour les documents du quotidien — **sans macros VBA**.
+> Mis à jour le 09/12/2026.
+
+PageForge est un traitement de texte desktop (Windows 11, macOS, Linux) compatible Microsoft Word pour les documents du quotidien — **sans macros VBA**. Il repose sur un moteur d’édition riche **ProseMirror** relié sans perte au modèle OOXML `.docx`, un ruban à 6 onglets, une règle graduée en cm, un aperçu WYSIWYG multi-pages et l’export PDF via LibreOffice.
 
 ## Sommaire
 
 1. [Démarrer](01-demarrer.md)
-2. [Mise en forme](02-mise-en-forme.md)
+2. [Mise en forme, styles & règle](02-mise-en-forme.md)
 3. [Images, formes et zones de texte](03-images-formes.md)
-4. [En-têtes et pieds de page](04-en-tetes-pieds.md)
-5. [Table des matières, index, légendes](05-tdm-index-legendes.md)
-6. [Notes et commentaires](06-notes-commentaires.md)
-7. [Suivi des modifications](07-suivi-modifications.md)
-8. [Correcteur et synonymes](08-correcteur.md)
+4. [En-têtes, pieds de page & aperçu multi-pages](04-en-tetes-pieds.md)
+5. [Table des matières, index, légendes & champs dynamiques](05-tdm-index-legendes.md)
+6. [Notes et commentaires en marge](06-notes-commentaires.md)
+7. [Suivi des modifications en temps réel & comparaison](07-suivi-modifications.md)
+8. [Correcteur orthographique, grammaire & synonymes](08-correcteur.md)
 9. [Exporter en PDF](09-export-pdf.md)
-10. [Publipostage et formulaires](10-publipostage-formulaires.md)
-11. [Colonnes, sections et filigrane](11-colonnes-sections.md)
+10. [Publipostage en lot, formulaires, équations & graphiques](10-publipostage-formulaires.md)
+11. [Colonnes, sections, thèmes & filigrane](11-colonnes-sections.md)
 12. [Compatibilité et formats](12-compatibilite.md)
 
-Chaque page décrit une fonctionnalité telle qu’elle apparaît dans l’interface.
-
-Export PDF : LibreOffice requis (voir [09 — Exporter en PDF](09-export-pdf.md)).
+Voir aussi le [guide complet](../UTILISATION.md) et le [contrat de compatibilité](../COMPATIBILITY.md).

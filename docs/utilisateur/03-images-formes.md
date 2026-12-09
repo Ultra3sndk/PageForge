@@ -1,11 +1,9 @@
 # Images, formes et zones de texte
 
-Boutons **Image**, **Forme** et **Zone** :
+Depuis l’onglet **Insertion** (ou par glisser-déposer direct d’une image `.png`/`.jpg`/`.gif`/`.webp`/`.svg` sur la fenêtre) :
 
-- **Image** : ouvre un sélecteur de fichier (`PNG`, `JPEG`, `GIF`, `WebP`, `SVG`) et intègre l’image dans le document (ainsi que les images importées via `.docx`)
-- **Forme** : rectangle / ellipse flottante avec couleur de fond
-- **Zone** : cadre de texte flottant
+- **Image** : insère une image locale dans le corps du document (stockée dans `word/media/` à l’enregistrement `.docx`).
+- **Forme** : rectangle ou ellipse DrawingML avec couleur de fond et contour.
+- **Zone** : zone de texte flottante (`textBox`).
 
-L’habillage (wrap) suit Word : inline, carré, serré, transparent, haut et bas,
-derrière / devant le texte. À l’enregistrement `.docx`, PageForge écrit du
-DrawingML réel avec les fichiers dans `word/media/`.
+Sélectionner un dessin affiche sa barre contextuelle d’habillage (**Aligné**, **Carré**, **Rapproché**, **Haut/Bas**), les boutons **−** / **+** et une **poignée de redimensionnement à la souris** en bas à droite. À l’export `.docx`, PageForge écrit du DrawingML réel (y compris pour les images placées dans les en-têtes/pieds via `headerN.xml.rels`).

@@ -14,6 +14,7 @@ import type {
   MailMerge,
   Paragraph,
   Run,
+  Table,
 } from './types.js';
 
 /** Attaches a mail-merge data source. */
@@ -163,6 +164,225 @@ export function insertChart(
   chart: Omit<ChartBlock, 'type'>,
 ): DocumentModel {
   return insertBlock(doc, at, { type: 'chart', ...chart });
+}
+
+/** Updates an existing chart block in place (title, kind, categories, series). */
+export function updateChart(
+  doc: DocumentModel,
+  blockIndex: number,
+  patch: Partial<Omit<ChartBlock, 'type'>>,
+): DocumentModel {
+  const block = doc.body[blockIndex];
+  if (block === undefined || block.type !== 'chart') return doc;
+  const nextBody = doc.body.map((b, i) =>
+    i === blockIndex ? ({ ...block, ...patch } as ChartBlock) : b,
+  );
+  return { ...doc, body: nextBody };
+}
+
+function tokenizeFieldArgs(input: string): string[] {
+  const tokens: string[] = [];
+  const re = /"([^"]*)"|([^\s]+)/g;
+  let m: RegExpExecArray | null = re.exec(input);
+  while (m !== null) {
+    tokens.push(m[1] !== undefined ? m[1] : (m[2] ?? ''));
+    m = re.exec(input);
+  }
+  return tokens;
+}
+
+/**
+ * Evaluates a Word `IF` field: `IF left op right "then" ["else"]`.
+ * Supports `=`, `==`, `<>`, `!=`, `<`, `>`, `<=`, `>=` for numbers and strings.
+ */
+export function evaluateIfField(instruction: string): string | undefined {
+  const trimmed = instruction.trim();
+  if (!/^IF\s+/i.test(trimmed)) return undefined;
+  const tokens = tokenizeFieldArgs(trimmed.replace(/^IF\s+/i, ''));
+  if (tokens.length < 4) return undefined;
+  const [leftRaw, op, rightRaw, thenVal, elseVal = ''] = tokens;
+  if (leftRaw === undefined || op === undefined || rightRaw === undefined || thenVal === undefined) {
+    return undefined;
+  }
+  const leftNum = Number(leftRaw.replace(',', '.'));
+  const rightNum = Number(rightRaw.replace(',', '.'));
+  const bothNum =
+    leftRaw.trim() !== '' &&
+    rightRaw.trim() !== '' &&
+    Number.isFinite(leftNum) &&
+    Number.isFinite(rightNum);
+
+  let ok: boolean;
+  if (op === '=' || op === '==') ok = bothNum ? leftNum === rightNum : leftRaw === rightRaw;
+  else if (op === '<>' || op === '!=') ok = bothNum ? leftNum !== rightNum : leftRaw !== rightRaw;
+  else if (op === '<') ok = bothNum ? leftNum < rightNum : leftRaw < rightRaw;
+  else if (op === '>') ok = bothNum ? leftNum > rightNum : leftRaw > rightRaw;
+  else if (op === '<=') ok = bothNum ? leftNum <= rightNum : leftRaw <= rightRaw;
+  else if (op === '>=') ok = bothNum ? leftNum >= rightNum : leftRaw >= rightRaw;
+  else return undefined;
+
+  return ok ? thenVal : elseVal;
+}
+
+/**
+ * Evaluates a Word `STYLEREF` field (`STYLEREF "Heading1"` or `STYLEREF 1`),
+ * returning the text of the nearest preceding (or first) paragraph matching the style.
+ */
+export function evaluateStyleRef(
+  doc: DocumentModel,
+  instruction: string,
+  upToBlockIndex: number,
+): string | undefined {
+  const m = /^\s*STYLEREF\s+(?:"([^"]+)"|([^\s\\]+))/i.exec(instruction);
+  const rawTarget = m?.[1] ?? m?.[2];
+  if (rawTarget === undefined || rawTarget.trim() === '') return undefined;
+
+  const targetNorm = rawTarget.trim().toLowerCase();
+  const numericLevel = /^[1-9]$/.test(targetNorm) ? Number.parseInt(targetNorm, 10) : null;
+  const matchesStyle = (p: Paragraph): boolean => {
+    const sid = (p.styleId ?? 'Normal').toLowerCase();
+    if (numericLevel !== null) {
+      return sid === `heading${String(numericLevel)}` || sid === `titre${String(numericLevel)}`;
+    }
+    if (sid === targetNorm) return true;
+    const style = doc.styles.find((s) => s.id.toLowerCase() === sid);
+    return style?.name.toLowerCase() === targetNorm;
+  };
+
+  const paraText = (p: Paragraph): string => p.runs.map((r) => r.text).join('').trim();
+  const limit = Math.min(upToBlockIndex, doc.body.length - 1);
+  for (let i = limit; i >= 0; i -= 1) {
+    const b = doc.body[i];
+    if (b?.type === 'paragraph' && matchesStyle(b)) return paraText(b);
+  }
+  for (let i = Math.max(0, limit + 1); i < doc.body.length; i += 1) {
+    const b = doc.body[i];
+    if (b?.type === 'paragraph' && matchesStyle(b)) return paraText(b);
+  }
+  return '';
+}
+
+function extractCellNumber(cell: Table['rows'][number]['cells'][number]): number | null {
+  const txt = cell.blocks
+    .filter((b): b is Paragraph => b.type === 'paragraph')
+    .map((p) => p.runs.map((r) => r.text).join(''))
+    .join(' ')
+    .trim()
+    .replace(/\s+/g, '')
+    .replace(/,/g, '.');
+  if (txt === '') return null;
+  const m = /^-?\d+(?:\.\d+)?/.exec(txt);
+  if (m === null) return null;
+  const num = Number.parseFloat(m[0]);
+  return Number.isFinite(num) ? num : null;
+}
+
+/**
+ * Evaluates a Word table formula (`=SUM(ABOVE)`, `=AVERAGE(LEFT)`, `=COUNT(ABOVE)`,
+ * `=MIN(ABOVE)`, `=MAX(LEFT)`).
+ */
+export function evaluateTableFormula(
+  table: Table,
+  rowIndex: number,
+  colIndex: number,
+  instruction: string,
+): string | undefined {
+  const m = /^\s*=\s*(SUM|AVERAGE|COUNT|MIN|MAX)\s*\(\s*(ABOVE|LEFT)\s*\)/i.exec(instruction);
+  if (m?.[1] === undefined || m[2] === undefined) return undefined;
+  const fn = m[1].toUpperCase();
+  const dir = m[2].toUpperCase();
+
+  const values: number[] = [];
+  if (dir === 'ABOVE') {
+    for (let r = 0; r < rowIndex; r += 1) {
+      const cell = table.rows[r]?.cells[colIndex];
+      if (cell !== undefined) {
+        const n = extractCellNumber(cell);
+        if (n !== null) values.push(n);
+      }
+    }
+  } else {
+    const row = table.rows[rowIndex];
+    if (row !== undefined) {
+      for (let c = 0; c < colIndex; c += 1) {
+        const cell = row.cells[c];
+        if (cell !== undefined) {
+          const n = extractCellNumber(cell);
+          if (n !== null) values.push(n);
+        }
+      }
+    }
+  }
+
+  let out = 0;
+  if (fn === 'SUM') out = values.reduce((a, b) => a + b, 0);
+  else if (fn === 'COUNT') out = values.length;
+  else if (fn === 'AVERAGE') out = values.length > 0 ? values.reduce((a, b) => a + b, 0) / values.length : 0;
+  else if (fn === 'MIN') out = values.length > 0 ? Math.min(...values) : 0;
+  else if (fn === 'MAX') out = values.length > 0 ? Math.max(...values) : 0;
+
+  return Number.isInteger(out) ? String(out) : String(Math.round(out * 100) / 100);
+}
+
+/** Evaluates dynamic `IF`, `STYLEREF` and table formula (`=SUM/AVERAGE/COUNT/MIN/MAX`) fields across the document. */
+export function evaluateDynamicFields(doc: DocumentModel): DocumentModel {
+  const evalParagraph = (
+    p: Paragraph,
+    blockIndex: number,
+    tableCtx?: { table: Table; rowIndex: number; colIndex: number },
+  ): Paragraph => {
+    let changed = false;
+    const runs = p.runs.map((run) => {
+      if (run.field === undefined) return run;
+      const instr = run.field.instruction;
+      let next: string | undefined;
+      if (tableCtx !== undefined && /^\s*=/.test(instr)) {
+        next = evaluateTableFormula(tableCtx.table, tableCtx.rowIndex, tableCtx.colIndex, instr);
+      }
+      if (next === undefined) next = evaluateIfField(instr);
+      if (next === undefined) next = evaluateStyleRef(doc, instr, blockIndex);
+      if (next === undefined) return run;
+      changed = true;
+      return { ...run, text: next, field: { ...run.field, result: next, dirty: false } };
+    });
+    if (!changed) return p;
+    return { ...p, runs, bodyXml: undefined, rawRels: undefined };
+  };
+
+  let anyChanged = false;
+  const nextBody = doc.body.map((block, blockIndex): Block => {
+    if (block.type === 'paragraph') {
+      const updated = evalParagraph(block, blockIndex);
+      if (updated !== block) anyChanged = true;
+      return updated;
+    }
+    if (block.type === 'table') {
+      let tblChanged = false;
+      const nextRows = block.rows.map((row, rowIndex) => ({
+        ...row,
+        cells: row.cells.map((cell, colIndex) => ({
+          ...cell,
+          blocks: cell.blocks.map((inner) => {
+            if (inner.type !== 'paragraph') return inner;
+            const updated = evalParagraph(inner, blockIndex, {
+              table: block,
+              rowIndex,
+              colIndex,
+            });
+            if (updated !== inner) tblChanged = true;
+            return updated;
+          }),
+        })),
+      }));
+      if (tblChanged) {
+        anyChanged = true;
+        return { ...block, rows: nextRows };
+      }
+    }
+    return block;
+  });
+
+  return anyChanged ? { ...doc, body: nextBody } : doc;
 }
 
 /** Evaluates PAGE / NUMPAGES / DATE / TIME / TITLE field results for display. */

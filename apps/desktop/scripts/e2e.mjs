@@ -713,8 +713,109 @@ try {
     `Mail merge record switcher should advance to 2 / 2, got: ${eqAndMultiPageCheck.mergeNavText}`,
   );
 
+  // 15. Final Word polish: Highlight, Superscript, Format Painter, Hyphenation & Inline Chart edit.
+  const polishCheck = await cdp.eval(`
+    document.querySelector('button[data-ribbon-tab="home"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const p0 = document.querySelector('.pf-pm-content [data-index="0"]');
+    const r0 = document.createRange();
+    r0.selectNodeContents(p0);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r0);
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Apply yellow highlight + superscript on paragraph 0
+    const hlSel = document.querySelector('select[aria-label="Surlignage"]');
+    const selSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    selSetter.call(hlSel, 'yellow');
+    hlSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 60));
+    document.querySelector('button[aria-label="Exposant"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const hasHighlight = document.querySelector('.pf-pm-content [data-highlight="yellow"]') !== null;
+    const hasSup = document.querySelector('.pf-pm-content sup') !== null;
+
+    // Activate Format Painter (Pinceau) and click paragraph 1 to copy style
+    const painterBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Pinceau',
+    );
+    painterBtn.click();
+    await new Promise((r) => setTimeout(r, 50));
+    const painterActive = document.querySelector('.pf-page-body.pf-painter-active') !== null;
+    const p1 = document.querySelector('.pf-pm-content [data-index="1"]');
+    p1.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const painterCleared = document.querySelector('.pf-page-body.pf-painter-active') === null;
+
+    // Toggle Hyphenation in Layout tab
+    document.querySelector('button[data-ribbon-tab="layout"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const hyphBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Césure',
+    );
+    hyphBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const hyphenated = document.querySelector('.pf-page-body.pf-hyphenate') !== null;
+
+    // Inline chart editing: click existing chart and switch from pie to line
+    const chartEl = document.querySelector('.pf-pm-content [data-kind="chart"]');
+    let switchedChart = false;
+    if (chartEl) {
+      chartEl.click();
+      await new Promise((r) => setTimeout(r, 80));
+      const lineBtn = Array.from(chartEl.querySelectorAll('.pf-inline-controls button')).find(
+        (b) => b.textContent?.trim() === 'Courbes',
+      );
+      if (lineBtn) {
+        lineBtn.click();
+        await new Promise((r) => setTimeout(r, 80));
+        switchedChart = chartEl.querySelector('svg polyline') !== null;
+      }
+    }
+    return { hasHighlight, hasSup, painterActive, painterCleared, hyphenated, switchedChart };
+  `);
+  assert.equal(polishCheck.hasHighlight, true, 'Highlight selector should apply data-highlight="yellow"');
+  assert.equal(polishCheck.hasSup, true, 'Superscript button should wrap text in <sup>');
+  assert.equal(polishCheck.painterActive, true, 'Pinceau button should activate Format Painter mode');
+  assert.equal(polishCheck.painterCleared, true, 'Clicking a target paragraph should apply Format Painter and disarm it');
+  assert.equal(polishCheck.hyphenated, true, 'Césure button should apply .pf-hyphenate');
+  assert.equal(polishCheck.switchedChart, true, 'Inline chart controls should switch chart type to Courbes (<polyline>)');
+
+  // 16. Enhanced Find/Replace (Aa case-sensitive + Next/Prev + Single Replace) & Document Statistics modal.
+  const findAndStatsCheck = await cdp.eval(`
+    document.querySelector('button[aria-label="Rechercher et remplacer"]').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const findInput = document.querySelector('.pf-find-bar input[type="text"]');
+    const inSetter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    inSetter.call(findInput, 'Bonjour');
+    findInput.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    document.querySelector('.pf-find-toggle').click();
+    await new Promise((r) => setTimeout(r, 40));
+    document.querySelector('button[aria-label="Occurrence suivante"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const findBadge = document.querySelector('.pf-find-badge')?.textContent ?? '';
+    document.querySelector('.pf-find-close').click();
+    await new Promise((r) => setTimeout(r, 50));
+
+    // Open Document Statistics dialog from status bar word counter
+    document.querySelector('.pf-status-stats-btn').click();
+    await new Promise((r) => setTimeout(r, 80));
+    const statsText = document.querySelector('.pf-stats-modal')?.textContent ?? '';
+    return { findBadge, statsText };
+  `);
+  assert.ok(
+    findAndStatsCheck.findBadge.includes('1 /'),
+    `Enhanced find bar should show "1 / N" badge, got: ${findAndStatsCheck.findBadge}`,
+  );
+  assert.ok(
+    findAndStatsCheck.statsText.includes('Temps de lecture estimé') &&
+      findAndStatsCheck.statsText.includes('Paragraphes'),
+    `DocumentStatsDialog should display detailed counts, got: ${findAndStatsCheck.statsText}`,
+  );
+
   cdp.close();
-  console.log('pageforge: e2e test passed (14/14 interactive Electron scenarios)');
+  console.log('pageforge: e2e test passed (16/16 interactive Electron scenarios)');
 } finally {
   clearTimeout(killTimer);
   if (child.exitCode === null) {

@@ -59,13 +59,16 @@ export interface ActiveFormatState {
   styleId: string;
   align: Align | undefined;
   listType: 'bullet' | 'number' | undefined;
+  lineSpacing: number;
   bold: boolean;
   italic: boolean;
   underline: boolean;
   strike: boolean;
+  vertAlign: 'superscript' | 'subscript' | undefined;
   font: string;
   sizePt: number;
   color: string;
+  highlight: string | undefined;
 }
 
 export interface RibbonProps {
@@ -92,15 +95,22 @@ export interface RibbonProps {
     font?: string;
     sizePt?: number;
     color?: string;
+    highlight?: string | null;
     bold?: boolean;
     italic?: boolean;
     underline?: boolean;
     strike?: boolean;
+    vertAlign?: 'superscript' | 'subscript';
   }) => void;
+  formatPainterActive: boolean;
+  onToggleFormatPainter: () => void;
   onApplyAlign: (align: Align) => void;
   onToggleList: (type: 'bullet' | 'number') => void;
   onIncreaseIndent: () => void;
-  onDoubleLineSpacing: () => void;
+  onDecreaseIndent: () => void;
+  onSetLineSpacing: (multiplier: number) => void;
+  hyphenate: boolean;
+  onToggleHyphenate: () => void;
   onInsertTable: () => void;
   onInsertLink: () => void;
   onInsertPageBreak: () => void;
@@ -171,10 +181,15 @@ export function Ribbon(props: RibbonProps): ReactElement {
     showRuler,
     onToggleRuler,
     onApplyRunPatch,
+    formatPainterActive,
+    onToggleFormatPainter,
     onApplyAlign,
     onToggleList,
     onIncreaseIndent,
-    onDoubleLineSpacing,
+    onDecreaseIndent,
+    onSetLineSpacing,
+    hyphenate,
+    onToggleHyphenate,
     onInsertTable,
     onInsertLink,
     onInsertPageBreak,
@@ -355,6 +370,20 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 value={`#${activeFormat.color}`}
                 onChange={(e) => onApplyRunPatch({ color: e.target.value.slice(1).toUpperCase() })}
               />
+              <select
+                aria-label="Surlignage"
+                title="Couleur de surlignage"
+                value={activeFormat.highlight ?? ''}
+                onChange={(e) =>
+                  onApplyRunPatch({ highlight: e.target.value === '' ? null : e.target.value })
+                }
+              >
+                <option value="">Surligner</option>
+                <option value="yellow">Jaune</option>
+                <option value="green">Vert</option>
+                <option value="cyan">Cyan</option>
+                <option value="magenta">Rose</option>
+              </select>
             </div>
 
             <div className="pf-group">
@@ -394,6 +423,35 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 onClick={() => onApplyRunPatch({ strike: !activeFormat.strike })}
               >
                 ab
+              </button>
+              <button
+                type="button"
+                className={`pf-fmt-btn${activeFormat.vertAlign === 'superscript' ? ' active' : ''}`}
+                aria-label="Exposant"
+                title="Exposant"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onApplyRunPatch({ vertAlign: 'superscript' })}
+              >
+                x²
+              </button>
+              <button
+                type="button"
+                className={`pf-fmt-btn${activeFormat.vertAlign === 'subscript' ? ' active' : ''}`}
+                aria-label="Indice"
+                title="Indice"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onApplyRunPatch({ vertAlign: 'subscript' })}
+              >
+                x₂
+              </button>
+              <button
+                type="button"
+                className={formatPainterActive ? 'active' : ''}
+                title="Reproduire la mise en forme (pinceau)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onToggleFormatPainter}
+              >
+                Pinceau
               </button>
             </div>
 
@@ -455,14 +513,26 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 <IconListNumber />
                 Numéros
               </button>
+              <button type="button" title="Diminuer le retrait" onClick={onDecreaseIndent}>
+                Retrait−
+              </button>
               <button type="button" title="Augmenter le retrait" onClick={onIncreaseIndent}>
                 <IconIndent />
                 Retrait+
               </button>
-              <button type="button" title="Appliquer double interligne" onClick={onDoubleLineSpacing}>
+              <label className="pf-inline-select" title="Interligne du paragraphe">
                 <IconLineSpacing />
-                Interligne
-              </button>
+                <select
+                  aria-label="Interligne"
+                  value={String(activeFormat.lineSpacing)}
+                  onChange={(e) => onSetLineSpacing(Number(e.target.value))}
+                >
+                  <option value="1">1,0</option>
+                  <option value="1.15">1,15</option>
+                  <option value="1.5">1,5</option>
+                  <option value="2">2,0</option>
+                </select>
+              </label>
             </div>
 
             <div className="pf-group pf-style-gallery" aria-label="Galerie de styles">
@@ -608,6 +678,14 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 onClick={onTogglePageBorder}
               >
                 Bordure page
+              </button>
+              <button
+                type="button"
+                className={hyphenate ? 'active' : ''}
+                onClick={onToggleHyphenate}
+                title="Activer la césure automatique des mots"
+              >
+                Césure
               </button>
               <button type="button" onClick={onAddSectionBreak}>
                 + Section

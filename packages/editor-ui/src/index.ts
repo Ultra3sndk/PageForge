@@ -11,6 +11,8 @@ export { ChartView } from './ChartView.js';
 export type { ChartViewProps } from './ChartView.js';
 export { CommentMargin, extractCommentExcerpt } from './CommentMargin.js';
 export type { CommentMarginProps } from './CommentMargin.js';
+export { DocumentStatsDialog } from './DocumentStatsDialog.js';
+export type { DocumentStatsDialogProps } from './DocumentStatsDialog.js';
 export { EquationPalette } from './EquationPalette.js';
 export type { EquationPaletteProps } from './EquationPalette.js';
 export { MultiPagePreview } from './MultiPagePreview.js';
