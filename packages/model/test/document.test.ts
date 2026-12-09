@@ -8,12 +8,15 @@ import {
   addSection,
   addTableColumn,
   addTableRow,
+  applyDocumentTheme,
   createDocumentFromTemplate,
   createEmptyDocument,
   createHistory,
   deleteComment,
+  deleteStyle,
   DOCUMENT_SCHEMA_VERSION,
   DOCUMENT_TEMPLATES,
+  DOCUMENT_THEMES,
   documentFromPlainText,
   documentPlainText,
   documentStats,
@@ -23,17 +26,21 @@ import {
   formatParagraphRuns,
   insertBlock,
   mergeTableCellsRight,
+  paginateDocument,
   pushHistory,
   redo,
   removeBlock,
   removeTableColumn,
   removeTableRow,
   replaceAllInDocument,
+  resolveStyleChain,
+  setHeaderFooterModes,
   setParagraphAlign,
   setParagraphStyle,
   setTableCellShading,
   splitTableCell,
   undo,
+  upsertStyle,
   updateHeaderFooterText,
   updateParagraphTextPreservingRuns,
   updateTableCellText,
@@ -292,6 +299,103 @@ describe('DocumentModel', () => {
     expect(report.body.some((b) => b.type === 'table')).toBe(true);
     expect(report.sections[0]?.header).toBeDefined();
     expect(report.sections[0]?.footer).toBeDefined();
+  });
+
+  it('resolves style inheritance, manages custom styles, and applies document themes', () => {
+    let doc = createEmptyDocument('Styles');
+    doc = {
+      ...doc,
+      opaqueParts: [{ path: 'word/styles.xml', dataBase64: 'QQ==' }],
+    };
+    doc = upsertStyle(doc, {
+      id: 'Quote',
+      name: 'Citation',
+      basedOn: 'Normal',
+      run: { italic: true, color: '4A5568' },
+      indent: { left: 720 },
+    });
+    // Editing styles must strip opaque word/styles.xml so edits serialize cleanly.
+    expect(doc.opaqueParts?.some((p) => p.path === 'word/styles.xml')).toBe(false);
+
+    const resolved = resolveStyleChain(doc, 'Quote');
+    expect(resolved.run?.font).toBe('Calibri'); // inherited from Normal
+    expect(resolved.run?.italic).toBe(true);
+    expect(resolved.run?.color).toBe('4A5568');
+
+    doc = setParagraphStyle(doc, 0, 'Quote');
+    // Built-in styles cannot be deleted.
+    expect(deleteStyle(doc, 'Normal').styles.some((s) => s.id === 'Normal')).toBe(true);
+    // Deleting custom style resets referencing paragraphs back to Normal.
+    doc = deleteStyle(doc, 'Quote');
+    expect(doc.styles.some((s) => s.id === 'Quote')).toBe(false);
+    expect((doc.body[0] as Paragraph).styleId).toBe('Normal');
+
+    expect(DOCUMENT_THEMES.length).toBeGreaterThanOrEqual(4);
+    const themed = applyDocumentTheme(doc, 'editorial');
+    expect(themed.docDefaults?.run?.font).toBe('Georgia');
+    expect(themed.styles.find((s) => s.id === 'Heading1')?.run?.color).toBe('7A2E2E');
+  });
+
+  it('paginates multi-section documents honoring breaks, titlePage, differentOddEven, PAGE/NUMPAGES, and footnotes', () => {
+    let doc = documentFromPlainText('Page 1 intro');
+    doc = addFootnote(doc, 'Note de page 1', 0).document;
+    doc = insertBlock(doc, 1, { type: 'pageBreak' });
+    doc = insertBlock(doc, 2, { type: 'paragraph', styleId: 'Normal', runs: [{ text: 'Page 2 suite' }] });
+    doc = addSection(doc, { orientation: 'landscape' });
+    doc = ensureHeaderFooter(doc, 0);
+    doc = setHeaderFooterModes(doc, 0, { titlePage: true, differentOddEven: true });
+    doc = {
+      ...doc,
+      sections: doc.sections.map((s, idx) =>
+        idx === 0
+          ? {
+              ...s,
+              headerFirst: { blocks: [{ type: 'paragraph', runs: [{ text: 'Couverture' }] }] },
+              headerEven: { blocks: [{ type: 'paragraph', runs: [{ text: 'En-tête pair' }] }] },
+              footer: {
+                blocks: [
+                  {
+                    type: 'paragraph',
+                    runs: [
+                      { text: 'P.' },
+                      { text: '', field: { instruction: 'PAGE', result: '1' } },
+                      { text: '/' },
+                      { text: '', field: { instruction: 'NUMPAGES', result: '1' } },
+                    ],
+                  },
+                ],
+              },
+              footerFirst: {
+                blocks: [{ type: 'paragraph', runs: [{ text: 'Pied page 1' }] }],
+              },
+              footerEven: {
+                blocks: [
+                  {
+                    type: 'paragraph',
+                    runs: [
+                      { text: 'Pair ' },
+                      { text: '', field: { instruction: 'PAGE', result: '2' } },
+                      { text: '/' },
+                      { text: '', field: { instruction: 'NUMPAGES', result: '3' } },
+                    ],
+                  },
+                ],
+              },
+            }
+          : s,
+      ),
+    };
+
+    const pages = paginateDocument(doc);
+    expect(pages).toHaveLength(3);
+    expect(pages[0]?.pageNumber).toBe(1);
+    expect(pages[0]?.totalPages).toBe(3);
+    expect(pages[0]?.headerText).toBe('Couverture');
+    expect(pages[0]?.footerText).toBe('Pied page 1');
+    expect(pages[0]?.footnoteIds).toHaveLength(1);
+    expect(pages[1]?.headerText).toBe('En-tête pair');
+    expect(pages[1]?.footerText).toBe('Pair 2/3');
+    expect(pages[2]?.pageSetup.orientation).toBe('landscape');
   });
 });
 

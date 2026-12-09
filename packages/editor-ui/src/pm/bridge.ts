@@ -201,6 +201,7 @@ function paragraphToPmNode(
       indentLeft: para.indent?.left ?? null,
       indentRight: para.indent?.right ?? null,
       indentFirstLine: para.indent?.firstLine ?? null,
+      tabsJson: para.tabs !== undefined && para.tabs.length > 0 ? JSON.stringify(para.tabs) : null,
       spacingBefore: para.spacing?.before ?? null,
       spacingAfter: para.spacing?.after ?? null,
       spacingLine: para.spacing?.line ?? null,
@@ -531,11 +532,23 @@ function pmNodeToParagraph(
     listType !== undefined ? { type: listType, level: listLevel, numId: listNumId } : undefined;
 
   const orig = stored?.original;
+  let tabs = orig?.tabs;
+  if (typeof node.attrs.tabsJson === 'string' && node.attrs.tabsJson !== '') {
+    try {
+      const parsed = JSON.parse(node.attrs.tabsJson) as Paragraph['tabs'];
+      if (Array.isArray(parsed)) tabs = parsed.length > 0 ? parsed : undefined;
+    } catch {
+      // Ignore malformed tabsJson.
+    }
+  } else if (node.attrs.tabsJson === '') {
+    tabs = undefined;
+  }
   const para: Paragraph = {
     type: 'paragraph',
     styleId: typeof node.attrs.styleId === 'string' ? node.attrs.styleId : 'Normal',
     align,
     indent,
+    tabs,
     spacing,
     list,
     runs: runs.length > 0 ? runs : [{ text: '' }],

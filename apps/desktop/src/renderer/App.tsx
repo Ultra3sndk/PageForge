@@ -31,6 +31,7 @@ import {
   createDocumentFromTemplate,
   createEmptyDocument,
   documentPlainText,
+  mergeAllRecords,
   setOrientation,
   type DocumentModel,
   type DocumentTemplateId,
@@ -577,6 +578,51 @@ export function App(): ReactElement {
     })();
   }, []);
 
+  const handleBatchMailMerge = useCallback(
+    (format: 'docx' | 'pdf') => {
+      void (async () => {
+        try {
+          setBannerError(undefined);
+          const cur = currentDoc();
+          const mergedDocs = mergeAllRecords(cur);
+          if (mergedDocs.length === 0) return;
+          const directory = await window.pageforge.pickDirectory();
+          if (directory === null) return;
+          const outFiles: Array<{ name: string; bytes: Uint8Array }> = [];
+          for (let i = 0; i < mergedDocs.length; i += 1) {
+            const docItem = mergedDocs[i]!;
+            const { bytes: docxBytes } = writeDocument(docItem);
+            const seq = String(i + 1).padStart(3, '0');
+            if (format === 'docx') {
+              outFiles.push({ name: `publipostage-${seq}.docx`, bytes: docxBytes });
+            } else {
+              const pdfRes = await window.pageforge.exportPdf({ docxBytes });
+              if (!pdfRes.ok) {
+                setBannerError({
+                  message:
+                    pdfRes.error === 'libreoffice-missing'
+                      ? 'LibreOffice est requis pour exporter le lot en PDF.'
+                      : pdfRes.message,
+                  downloadUrl:
+                    pdfRes.error === 'libreoffice-missing'
+                      ? (pdfRes.downloadUrl ?? LIBREOFFICE_DOWNLOAD_URL)
+                      : undefined,
+                });
+                return;
+              }
+              outFiles.push({ name: `publipostage-${seq}.pdf`, bytes: pdfRes.bytes });
+            }
+          }
+          await window.pageforge.saveBatchFiles({ directory, files: outFiles });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : String(err);
+          setBannerError({ message: `Export par lot impossible : ${message}` });
+        }
+      })();
+    },
+    [currentDoc],
+  );
+
   const fileName = path?.split(/[/\\]/).pop();
 
   return (
@@ -620,6 +666,7 @@ export function App(): ReactElement {
           void handleMenu({ command: 'new-template', templateId })
         }
         onDropFile={handleDropFile}
+        onBatchMailMerge={handleBatchMailMerge}
         spell={spellApi}
         onRegisterActions={registerActions}
       />

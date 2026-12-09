@@ -26,6 +26,7 @@ import {
   type DocumentState,
   type ExportPdfRequest,
   type ExportPdfResult,
+  type SaveBatchFilesRequest,
   type SaveFileRequest,
   type SaveTextRequest,
   type SpellCheckRequest,
@@ -323,6 +324,29 @@ function registerIpc(): void {
     const result = win !== null ? await dialog.showSaveDialog(win, opts) : await dialog.showSaveDialog(opts);
     if (result.canceled || result.filePath === undefined) return null;
     return authorizePath(result.filePath);
+  });
+
+  ipcMain.handle(IPC.pickDirectory, async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    const opts: OpenDialogOptions = {
+      properties: ['openDirectory', 'createDirectory'],
+    };
+    const result = win !== null ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
+    const dirPath = result.filePaths[0];
+    if (result.canceled || dirPath === undefined) return null;
+    return authorizedPaths.authorizeDirectory(dirPath);
+  });
+
+  ipcMain.handle(IPC.saveBatchFiles, async (_event, request: SaveBatchFilesRequest) => {
+    const dir = authorizedPaths.assertDirectoryWritable(request?.directory);
+    const files = Array.isArray(request?.files) ? request.files : [];
+    let count = 0;
+    for (const item of files) {
+      const target = authorizedPaths.confineBatchFilePath(dir, item?.name);
+      await writeFileAtomic(target, item.bytes);
+      count += 1;
+    }
+    return { ok: true as const, count, directory: dir };
   });
 
   ipcMain.handle(IPC.saveFile, async (_event, request: SaveFileRequest) => {

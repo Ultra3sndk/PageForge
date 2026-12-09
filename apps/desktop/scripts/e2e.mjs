@@ -601,8 +601,120 @@ try {
     `CommentMargin should display anchored comment card, got: ${commentMarginOk.cardText}`,
   );
 
+  // 12. Palier 3: Graduated horizontal Ruler visible + click adds/removes custom tab stop.
+  const rulerCheck = await cdp.eval(`
+    const ruler = document.querySelector('.pf-ruler');
+    if (!ruler) return { present: false, added: 0, afterRemove: 0 };
+    const rect = ruler.getBoundingClientRect();
+    // Click inside printable area (e.g. 240px from left edge of ruler).
+    ruler.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: rect.left + 240, clientY: rect.top + 12 }));
+    await new Promise((r) => setTimeout(r, 80));
+    const tabsAfterAdd = document.querySelectorAll('.pf-ruler-tab');
+    const added = tabsAfterAdd.length;
+    if (tabsAfterAdd[0]) tabsAfterAdd[0].click();
+    await new Promise((r) => setTimeout(r, 80));
+    const afterRemove = document.querySelectorAll('.pf-ruler-tab').length;
+    return { present: true, added, afterRemove };
+  `);
+  assert.equal(rulerCheck.present, true, 'Graduated horizontal ruler should be visible');
+  assert.equal(rulerCheck.added, 1, 'Clicking printable ruler track should add a tab stop');
+  assert.equal(rulerCheck.afterRemove, 0, 'Clicking tab stop marker should remove it');
+
+  // 13. Palier 3: Style Editor dialog creates & applies a custom style + Theme switcher.
+  const styleCheck = await cdp.eval(`
+    document.querySelector('button[data-ribbon-tab="home"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const stylesBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Styles…',
+    );
+    stylesBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const dlg = document.querySelector('.pf-style-dialog');
+    if (!dlg) return { opened: false, created: false };
+    const newBtn = Array.from(dlg.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === '+ Nouveau',
+    );
+    newBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const saveBtn = Array.from(dlg.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Enregistrer et appliquer',
+    );
+    saveBtn.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const statusText = document.querySelector('.pf-status')?.textContent ?? '';
+    return { opened: true, created: statusText.includes('Style personnalisé 1') };
+  `);
+  assert.equal(styleCheck.opened, true, 'StyleEditorDialog should open');
+  assert.equal(styleCheck.created, true, 'Custom style should be applied and reflected in status bar');
+
+  // 14. Palier 3: Visual Equation Palette live MathML preview + Multi-Page WYSIWYG Preview + Mail Merge nav.
+  const eqAndMultiPageCheck = await cdp.eval(`
+    document.querySelector('button[data-ribbon-tab="insert"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const eqOpenBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Équation',
+    );
+    eqOpenBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const eqDlg = document.querySelector('.pf-equation-dialog');
+    if (!eqDlg) return { eqPreview: false, multiPages: 0, mergeNavText: '' };
+    const quadBtn = Array.from(eqDlg.querySelectorAll('.pf-eq-chip')).find(
+      (b) => b.textContent?.trim() === 'Quad.',
+    );
+    quadBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+    const eqPreview = eqDlg.querySelector('.pf-eq-preview-box math mfrac') !== null &&
+      eqDlg.querySelector('.pf-eq-preview-box math msqrt') !== null;
+    const insertEqBtn = Array.from(eqDlg.querySelectorAll('button')).find(
+      (b) => b.textContent?.trim() === 'Insérer l’équation',
+    );
+    insertEqBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Insert a page break so MultiPagePreview renders at least 2 distinct physical sheets.
+    const pbBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Saut de page',
+    );
+    pbBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const pagesToggle = Array.from(document.querySelectorAll('.pf-ribbon-quick button')).find(
+      (b) => (b.textContent ?? '').startsWith('Pages'),
+    );
+    pagesToggle.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const multiPages = document.querySelectorAll('.pf-multipage-stack .pf-sheet').length;
+
+    // Switch back to edit mode and verify ToolsPanel mail-merge record switcher (1 / 2 -> 2 / 2).
+    const editToggle = Array.from(document.querySelectorAll('.pf-ribbon-quick button')).find(
+      (b) => b.textContent?.trim() === 'Édition',
+    );
+    editToggle.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const toolsBtn = Array.from(document.querySelectorAll('.pf-ribbon-quick button')).find(
+      (b) => b.textContent?.trim() === 'Outils',
+    );
+    toolsBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const loadCsvBtn = Array.from(document.querySelectorAll('.pf-tools button')).find(
+      (b) => b.textContent?.trim() === 'Charger CSV',
+    );
+    loadCsvBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    document.querySelector('.pf-merge-nav button[aria-label="Enregistrement suivant"]')?.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const mergeNavText = document.querySelector('.pf-merge-nav')?.textContent ?? '';
+    return { eqPreview, multiPages, mergeNavText };
+  `);
+  assert.equal(eqAndMultiPageCheck.eqPreview, true, 'EquationPalette should render live MathML <mfrac> + <msqrt>');
+  assert.ok(eqAndMultiPageCheck.multiPages >= 2, `MultiPagePreview should show >= 2 sheets, got: ${String(eqAndMultiPageCheck.multiPages)}`);
+  assert.ok(
+    eqAndMultiPageCheck.mergeNavText.includes('2 / 2'),
+    `Mail merge record switcher should advance to 2 / 2, got: ${eqAndMultiPageCheck.mergeNavText}`,
+  );
+
   cdp.close();
-  console.log('pageforge: e2e test passed (11/11 interactive Electron scenarios)');
+  console.log('pageforge: e2e test passed (14/14 interactive Electron scenarios)');
 } finally {
   clearTimeout(killTimer);
   if (child.exitCode === null) {

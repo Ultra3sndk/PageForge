@@ -36,6 +36,8 @@ export interface ToolsPanelProps {
   compareBaseline?: DocumentModel | null;
   onSetBaseline?: (doc: DocumentModel | null) => void;
   onRequestPrompt: (request: PromptRequest) => void;
+  onOpenEquationPalette?: () => void;
+  onBatchMailMerge?: (format: 'docx' | 'pdf') => void;
   onClose?: () => void;
 }
 
@@ -76,6 +78,8 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
     compareBaseline,
     onSetBaseline,
     onRequestPrompt,
+    onOpenEquationPalette,
+    onBatchMailMerge,
     onClose,
   } = props;
   const [mergeCsv, setMergeCsv] = useState('Nom,Ville\nAlice,Paris\nBob,Lyon');
@@ -128,6 +132,14 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
 
   const runMerge = () => {
     onChange(mergeActiveRecord(doc));
+  };
+
+  const stepMergeRecord = (delta: -1 | 1) => {
+    const merge = doc.mailMerge;
+    if (merge === undefined || merge.records.length === 0) return;
+    const cur = merge.activeRecord ?? 0;
+    const nextIdx = (cur + delta + merge.records.length) % merge.records.length;
+    onChange(setMailMerge(doc, { ...merge, activeRecord: nextIdx }));
   };
 
   const addForm = (kind: 'text' | 'checkbox' | 'dropdown') => {
@@ -328,11 +340,68 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
       createElement('button', { type: 'button', onClick: insertField }, 'MERGEFIELD'),
       createElement('button', { type: 'button', onClick: runMerge }, 'Fusionner'),
     ),
+    doc.mailMerge !== undefined && doc.mailMerge.records.length > 0
+      ? createElement(
+          'div',
+          { className: 'pf-merge-nav', role: 'group', 'aria-label': 'Navigation enregistrements' },
+          createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: () => stepMergeRecord(-1),
+              'aria-label': 'Enregistrement précédent',
+            },
+            '◀',
+          ),
+          createElement(
+            'span',
+            null,
+            `${String((doc.mailMerge.activeRecord ?? 0) + 1)} / ${String(doc.mailMerge.records.length)}`,
+          ),
+          createElement(
+            'button',
+            {
+              type: 'button',
+              onClick: () => stepMergeRecord(1),
+              'aria-label': 'Enregistrement suivant',
+            },
+            '▶',
+          ),
+        )
+      : null,
+    doc.mailMerge !== undefined &&
+    doc.mailMerge.records.length > 0 &&
+    onBatchMailMerge !== undefined
+      ? createElement(
+          'div',
+          { className: 'pf-reviews-actions' },
+          createElement(
+            'button',
+            { type: 'button', onClick: () => onBatchMailMerge('docx') },
+            'Exporter lot .docx',
+          ),
+          createElement(
+            'button',
+            { type: 'button', onClick: () => onBatchMailMerge('pdf') },
+            'Exporter lot .pdf',
+          ),
+        )
+      : null,
     createElement(
       'p',
       { className: 'pf-hint' },
       doc.mailMerge !== undefined
-        ? `${String(doc.mailMerge.records.length)} enregistrement(s) · champs: ${doc.mailMerge.fields.join(', ')}`
+        ? (() => {
+            const idx = doc.mailMerge.activeRecord ?? 0;
+            const rec = doc.mailMerge.records[idx];
+            const preview =
+              rec !== undefined
+                ? Object.entries(rec)
+                    .map(([k, v]) => `${k}=${v}`)
+                    .join(', ')
+                : '';
+            return `${String(doc.mailMerge.records.length)} enregistrement(s) · actif : ${preview}`;
+          })()
         : 'Aucune source.',
     ),
     createElement('h3', null, 'Formulaires'),
@@ -352,7 +421,18 @@ export function ToolsPanel(props: ToolsPanelProps): ReactElement {
       placeholder: 'E = mc^2  ou  a/b  ou  sqrt(x)',
     }),
     createElement('p', { className: 'pf-hint' }, '^ exposant · _ indice · a/b fraction · sqrt(x)'),
-    createElement('button', { type: 'button', onClick: addEquation }, 'Insérer équation'),
+    createElement(
+      'div',
+      { className: 'pf-reviews-actions' },
+      createElement('button', { type: 'button', onClick: addEquation }, 'Insérer équation'),
+      onOpenEquationPalette !== undefined
+        ? createElement(
+            'button',
+            { type: 'button', onClick: onOpenEquationPalette },
+            'Palette visuelle…',
+          )
+        : null,
+    ),
     createElement('h3', null, 'Graphique'),
     createElement(
       'select',

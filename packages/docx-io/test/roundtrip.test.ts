@@ -93,4 +93,30 @@ describe('docx round-trip', () => {
     expect(isOleCompoundFile(oleMagic)).toBe(true);
     expect(() => readDocument(oleMagic)).toThrow(EncryptedDocumentError);
   });
+
+  it('round-trips paragraph custom tab stops (w:tabs / w:tab) cleanly in OOXML', () => {
+    const source: DocumentModel = {
+      ...documentFromPlainText('Article\t12,00 EUR'),
+      body: [
+        {
+          type: 'paragraph',
+          styleId: 'Normal',
+          tabs: [
+            { posTwips: 2880, align: 'left' },
+            { posTwips: 8640, align: 'right', leader: 'dot' },
+          ],
+          runs: [{ text: 'Article' }, { text: '', tab: true }, { text: '12,00 EUR' }],
+        },
+      ],
+    };
+    const { bytes } = writeDocument(source);
+    const { document } = readDocument(bytes);
+    const p = document.body[0];
+    expect(p?.type).toBe('paragraph');
+    if (p?.type !== 'paragraph') return;
+    expect(p.tabs).toEqual([
+      { posTwips: 2880, align: 'left', leader: undefined },
+      { posTwips: 8640, align: 'right', leader: 'dot' },
+    ]);
+  });
 });

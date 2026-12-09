@@ -9,6 +9,7 @@ import {
   addRevision,
   addSection,
   createDocumentFromTemplate,
+  DEFAULT_PAGE_SETUP,
   documentFromPlainText,
   insertChart,
   insertEquation,
@@ -28,11 +29,15 @@ import {
   CommandPalette,
   CommentMargin,
   Editor,
+  EquationPalette,
+  MultiPagePreview,
   NavigationPane,
   PromptDialog,
   ReviewsPanel,
   RIBBON_TABS,
+  Ruler,
   ShortcutsDialog,
+  StyleEditorDialog,
   ToolsPanel,
 } from '../src/index.js';
 
@@ -188,6 +193,62 @@ describe('@pageforge/editor-ui', () => {
     expect(marginHtml).toContain('pf-comment-margin');
     expect(marginHtml).toContain('Vérifier les chiffres');
     expect(marginHtml).toContain('Ada');
+  });
+
+  it('renders Palier 3 Ruler, StyleEditorDialog, EquationPalette, and MultiPagePreview cleanly', () => {
+    const rulerHtml = renderToStaticMarkup(
+      createElement(Ruler, {
+        pageSetup: DEFAULT_PAGE_SETUP,
+        indentLeftTwips: 720,
+        indentFirstLineTwips: 360,
+        tabs: [{ posTwips: 2880, align: 'left' }],
+        zoom: 1,
+        onChangeMargins: () => undefined,
+        onChangeIndent: () => undefined,
+        onChangeTabs: () => undefined,
+      }),
+    );
+    expect(rulerHtml).toContain('pf-ruler');
+    expect(rulerHtml).toContain('pf-ruler-tab');
+    expect(rulerHtml).toContain('Retrait de première ligne');
+
+    let doc = createDocumentFromTemplate('report');
+    doc = addSection(doc, { orientation: 'landscape' });
+
+    const styleDialogHtml = renderToStaticMarkup(
+      createElement(StyleEditorDialog, {
+        open: true,
+        document: doc,
+        onChange: () => undefined,
+        onClose: () => undefined,
+      }),
+    );
+    expect(styleDialogHtml).toContain('Éditeur de styles');
+    expect(styleDialogHtml).toContain('Aperçu typographique');
+
+    const eqPaletteHtml = renderToStaticMarkup(
+      createElement(EquationPalette, {
+        open: true,
+        initialLinear: 'a/b + sqrt(x)',
+        onInsert: () => undefined,
+        onClose: () => undefined,
+      }),
+    );
+    expect(eqPaletteHtml).toContain('Palette d’équations');
+    expect(eqPaletteHtml).toContain('<mfrac');
+    expect(eqPaletteHtml).toContain('<msqrt');
+
+    const multiPageHtml = renderToStaticMarkup(
+      createElement(MultiPagePreview, {
+        document: doc,
+        mediaById: new Map(),
+        zoom: 1,
+        onJumpToBlock: () => undefined,
+      }),
+    );
+    expect(multiPageHtml).toContain('pf-multipage-stack');
+    expect(multiPageHtml).toContain('data-orientation="portrait"');
+    expect(multiPageHtml).toContain('data-orientation="landscape"');
   });
 
   it('renders ReviewsPanel, ToolsPanel, and PromptDialog cleanly', () => {

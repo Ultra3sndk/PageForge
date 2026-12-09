@@ -137,6 +137,7 @@ const nodes: Record<string, NodeSpec> = {
       indentLeft: { default: null },
       indentRight: { default: null },
       indentFirstLine: { default: null },
+      tabsJson: { default: null },
       spacingBefore: { default: null },
       spacingAfter: { default: null },
       spacingLine: { default: null },

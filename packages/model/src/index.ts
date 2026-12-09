@@ -39,6 +39,7 @@ export type {
   Spacing,
   StyleDefinition,
   StyleId,
+  TabStop,
   Table,
   TableCell,
   TableRow,
@@ -89,6 +90,18 @@ export {
 
 export type { DocumentTemplateId, DocumentTemplateInfo } from './templates.js';
 export { createDocumentFromTemplate, DOCUMENT_TEMPLATES } from './templates.js';
+
+export type { DocumentTheme, DocumentThemeId } from './styles.js';
+export {
+  applyDocumentTheme,
+  deleteStyle,
+  DOCUMENT_THEMES,
+  resolveStyleChain,
+  upsertStyle,
+} from './styles.js';
+
+export type { PageSlice } from './pagination.js';
+export { paginateDocument } from './pagination.js';
 
 export type { HistoryState } from './history.js';
 export { canRedo, canUndo, createHistory, pushHistory, redo, undo } from './history.js';

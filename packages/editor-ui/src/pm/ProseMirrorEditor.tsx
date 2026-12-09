@@ -19,6 +19,7 @@ import {
   type Paragraph,
   type Revision,
   type StyleId,
+  type TabStop,
   type WrapMode,
 } from '@pageforge/model';
 import { baseKeymap } from 'prosemirror-commands';
@@ -86,6 +87,9 @@ export interface PmSelectionState {
   align: Align | undefined;
   listType: 'bullet' | 'number' | undefined;
   listLevel: number;
+  indentLeftTwips: number;
+  indentFirstLineTwips: number;
+  tabs: TabStop[];
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -118,6 +122,8 @@ export interface ProseMirrorHandle {
   applyAlign: (align: Align) => void;
   toggleList: (type: 'bullet' | 'number') => void;
   increaseIndent: () => void;
+  setIndent: (patch: { left?: number; firstLine?: number }) => void;
+  setTabs: (nextTabs: TabStop[]) => void;
   applyDoubleLineSpacing: () => void;
   tableAction: (action: PmTableAction) => void;
   setCellShading: (hex: string | undefined) => void;
@@ -197,12 +203,26 @@ function readSelectionState(state: EditorState): PmSelectionState {
   const listType: 'bullet' | 'number' | undefined =
     ltRaw === 'bullet' || ltRaw === 'number' ? ltRaw : undefined;
 
+  let parsedTabs: TabStop[] = [];
+  if (typeof paraNode?.attrs.tabsJson === 'string' && paraNode.attrs.tabsJson !== '') {
+    try {
+      const candidate = JSON.parse(paraNode.attrs.tabsJson) as TabStop[];
+      if (Array.isArray(candidate)) parsedTabs = candidate;
+    } catch {
+      parsedTabs = [];
+    }
+  }
+
   return {
     selectedBlockIndex: topLevelBlockIndexAt(state, state.selection.from),
     styleId: typeof paraNode?.attrs.styleId === 'string' ? paraNode.attrs.styleId : 'Normal',
     align,
     listType,
     listLevel: typeof paraNode?.attrs.listLevel === 'number' ? paraNode.attrs.listLevel : 0,
+    indentLeftTwips: typeof paraNode?.attrs.indentLeft === 'number' ? paraNode.attrs.indentLeft : 0,
+    indentFirstLineTwips:
+      typeof paraNode?.attrs.indentFirstLine === 'number' ? paraNode.attrs.indentFirstLine : 0,
+    tabs: parsedTabs,
     bold: isMarkActiveAtSelection(state, pageforgeSchema.marks.bold!),
     italic: isMarkActiveAtSelection(state, pageforgeSchema.marks.italic!),
     underline: isMarkActiveAtSelection(state, pageforgeSchema.marks.underline!),
@@ -1031,6 +1051,25 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
             const curLeft = typeof attrs.indentLeft === 'number' ? attrs.indentLeft : 0;
             return { ...attrs, indentLeft: curLeft + 720 };
           });
+          view.focus();
+        },
+        setIndent: (patch) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          updateSelectedParagraphs(view, (attrs) => ({
+            ...attrs,
+            indentLeft: patch.left !== undefined ? patch.left : attrs.indentLeft,
+            indentFirstLine: patch.firstLine !== undefined ? patch.firstLine : attrs.indentFirstLine,
+          }));
+          view.focus();
+        },
+        setTabs: (nextTabs) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          updateSelectedParagraphs(view, (attrs) => ({
+            ...attrs,
+            tabsJson: nextTabs.length > 0 ? JSON.stringify(nextTabs) : '',
+          }));
           view.focus();
         },
         applyDoubleLineSpacing: () => {

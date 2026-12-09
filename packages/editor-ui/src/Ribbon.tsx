@@ -3,7 +3,13 @@
  * Références, Révision, Affichage) + quick-access toggles.
  */
 
-import type { Align, Section, StyleId } from '@pageforge/model';
+import {
+  DOCUMENT_THEMES,
+  type Align,
+  type DocumentThemeId,
+  type Section,
+  type StyleId,
+} from '@pageforge/model';
 import type { SpellLocale } from '@pageforge/spell/browser';
 import type { ReactElement } from 'react';
 
@@ -73,8 +79,15 @@ export interface RibbonProps {
   onUndo: () => void;
   onRedo: () => void;
   activeFormat: ActiveFormatState;
-  styleOptions: ReadonlyArray<{ id: string; label: string }>;
+  styleOptions: ReadonlyArray<{ id: string; label: string; color?: string; bold?: boolean }>;
   onApplyStyle: (styleId: StyleId) => void;
+  onOpenStyleEditor: () => void;
+  onApplyTheme: (themeId: DocumentThemeId) => void;
+  viewMode: 'edit' | 'pages';
+  pageCount: number;
+  onToggleViewMode: () => void;
+  showRuler: boolean;
+  onToggleRuler: () => void;
   onApplyRunPatch: (patch: {
     font?: string;
     sizePt?: number;
@@ -150,6 +163,13 @@ export function Ribbon(props: RibbonProps): ReactElement {
     activeFormat,
     styleOptions,
     onApplyStyle,
+    onOpenStyleEditor,
+    onApplyTheme,
+    viewMode,
+    pageCount,
+    onToggleViewMode,
+    showRuler,
+    onToggleRuler,
     onApplyRunPatch,
     onApplyAlign,
     onToggleList,
@@ -227,6 +247,14 @@ export function Ribbon(props: RibbonProps): ReactElement {
           ))}
         </div>
         <div className="pf-ribbon-quick">
+          <button
+            type="button"
+            className={viewMode === 'pages' ? 'active' : ''}
+            title="Basculer entre édition continue et aperçu multi-pages WYSIWYG"
+            onClick={onToggleViewMode}
+          >
+            <span>{viewMode === 'pages' ? 'Édition' : `Pages (${String(pageCount)})`}</span>
+          </button>
           <button
             type="button"
             className={showNav ? 'active' : ''}
@@ -436,6 +464,33 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 Interligne
               </button>
             </div>
+
+            <div className="pf-group pf-style-gallery" aria-label="Galerie de styles">
+              {styleOptions.slice(0, 4).map((opt) => (
+                <button
+                  key={opt.id}
+                  type="button"
+                  className={`pf-style-chip${activeFormat.styleId === opt.id ? ' active' : ''}`}
+                  style={{
+                    color:
+                      activeFormat.styleId !== opt.id && opt.color !== undefined
+                        ? `#${opt.color}`
+                        : undefined,
+                    fontWeight: opt.bold === true ? 700 : undefined,
+                  }}
+                  onClick={() => onApplyStyle(opt.id)}
+                >
+                  {opt.label}
+                </button>
+              ))}
+              <button
+                type="button"
+                title="Ouvrir l’éditeur de styles"
+                onClick={onOpenStyleEditor}
+              >
+                Styles…
+              </button>
+            </div>
           </>
         ) : null}
 
@@ -576,6 +631,26 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 Paires / Impaires
               </button>
             </div>
+            <div className="pf-group">
+              <select
+                aria-label="Thème du document"
+                defaultValue=""
+                onChange={(e) => {
+                  const val = e.target.value as DocumentThemeId | '';
+                  if (val !== '') {
+                    onApplyTheme(val);
+                    e.target.value = '';
+                  }
+                }}
+              >
+                <option value="">Thèmes…</option>
+                {DOCUMENT_THEMES.map((theme) => (
+                  <option key={theme.id} value={theme.id}>
+                    {theme.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </>
         ) : null}
 
@@ -662,6 +737,22 @@ export function Ribbon(props: RibbonProps): ReactElement {
 
         {activeTab === 'view' ? (
           <>
+            <div className="pf-group">
+              <button
+                type="button"
+                className={viewMode === 'pages' ? 'active' : ''}
+                onClick={onToggleViewMode}
+              >
+                {`Aperçu pages (${String(pageCount)})`}
+              </button>
+              <button
+                type="button"
+                className={showRuler ? 'active' : ''}
+                onClick={onToggleRuler}
+              >
+                Règle graduée
+              </button>
+            </div>
             <div className="pf-group">
               <button type="button" className={showNav ? 'active' : ''} onClick={onToggleNav}>
                 <IconOutline />

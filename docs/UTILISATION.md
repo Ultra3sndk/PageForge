@@ -31,6 +31,9 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
    - Cliquer dans la page et saisir le texte. La sélection et le formatage fonctionnent aussi bien sur un mot que **sur plusieurs paragraphes simultanément** (style, police, taille, couleur, **G** `Cmd/Ctrl+B`, **I** `Cmd/Ctrl+I`, **S** `Cmd/Ctrl+U`, barré `Cmd/Ctrl+Shift+X`, alignement, listes).
    - **Listes imbriquées et raccourcis Markdown** : taper `# `, `## `, `### ` convertit en Titre 1–3 ; taper `- ` ou `1. ` démarre une liste. Dans une liste, `Tab` augmente le niveau d’imbrication (jusqu’à 6 niveaux) et `Shift+Tab` réduit le niveau (ou sort de la liste).
    - **Copier-coller riche** : coller depuis Word, LibreOffice ou un navigateur Web conserve titres, gras/italique/souligné, liens sûrs, listes et tableaux tout en éliminant scripts, styles de page et schémas dangereux.
+   - **Galerie, éditeur de styles & thèmes** : l’onglet *Accueil* propose une galerie rapide des styles (`Normal`, `Titre 1`–`3`, styles personnalisés) ainsi que le dialogue **Styles…** permettant de modifier police, taille, couleur, alignement, gras/italique ou de créer/supprimer des styles hérités (`basedOn`). L’onglet *Mise en page* propose quatre **Thèmes** complets (*Forge*, *Classique*, *Éditorial*, *Ardoise*).
+   - **Règle graduée & taquets de tabulation** : la règle horizontale graduée en centimètres (affichable via *Affichage → Règle graduée*) permet de glisser les marges gauche/droite de la section, les retraits première ligne et gauche du paragraphe actif, et d’ajouter/retirer des taquets de tabulation OOXML (`<w:tabs>`) d’un clic.
+   - **Aperçu WYSIWYG multi-pages** : le bouton **Pages (N)** (barre rapide et onglet *Affichage*) affiche le document découpé en feuilles physiques distinctes (portrait/paysage par section, en-têtes/pieds avec `PAGE`/`NUMPAGES`, notes de bas de page et filigrane). Un clic sur un bloc dans une feuille ramène directement le curseur d’édition ProseMirror sur ce paragraphe.
    - Annuler / rétablir via la barre d’outils ou `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` (historique fin ProseMirror sur 100 états).
 
 3. **Insérer et éditer des objets (onglets *Insertion*, *Mise en page* et *Références*)**
@@ -52,9 +55,9 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
 
 6. **Utiliser les fonctions avancées (panneau Outils)**
    - Cliquer sur **Outils** dans la barre d’outils :
-     - **Publipostage** : coller un CSV (en-tête + lignes, compatible RFC 4180 avec guillemets), cliquer sur **Charger CSV**, choisir un champ puis cliquer sur **MERGEFIELD**, et enfin **Fusionner** pour appliquer l’enregistrement actif.
+     - **Publipostage** : coller un CSV (en-tête + lignes, compatible RFC 4180 avec guillemets), cliquer sur **Charger CSV**, choisir un champ puis cliquer sur **MERGEFIELD**, naviguer entre les fiches (`◀ 1 / N ▶`), cliquer sur **Fusionner** pour appliquer la fiche active ou utiliser **Exporter lot .docx** / **Exporter lot .pdf** pour générer un fichier par enregistrement dans un dossier cible.
      - **Formulaires** : insérer un champ **Texte**, **Case** à cocher ou **Liste** déroulante.
-     - **Équation (OMML)** : saisir une formule linéaire (`E = mc^2`, `a/b`, `sqrt(x)`, `_` indice, `^` exposant) puis cliquer sur **Insérer équation** (rendu MathML à l’écran, export OMML structuré en `.docx`).
+     - **Équation (OMML)** : saisir une formule linéaire (`E = mc^2`, `a/b`, `sqrt(x)`, `_` indice, `^` exposant) ou ouvrir la **Palette visuelle…** (structures prêtes `a/b`, `x²`, `√x`, `∑`, `∫`, `lim`, 22 symboles grecs/mathématiques et aperçu MathML en direct), puis cliquer sur **Insérer équation** (export OMML structuré en `.docx`).
      - **Graphique** : choisir le type (**Barres**, **Courbes** ou **Secteurs**), renseigner le titre, les catégories et les séries (`Nom:v1,v2,v3`, séparées par `;`), puis cliquer sur **Insérer graphique** (export `word/charts/chartN.xml`).
      - **Références** : **Insérer TdM**, **Actualiser champs**, **Légende**, **Renvoi**, **Marquer index**, **Insérer index**.
      - **Mise en page** : sélectionner la section cible (ou ajouter une section via **+ Section**) puis régler **1 col** / **2 col** / **3 col**, **Orientation** (portrait/paysage), **Bordures** de page ou **Filigrane** texte (aperçu visuel dans la page et export VML WordArt natif dans `.docx` et PDF).
@@ -97,13 +100,14 @@ Raccourcis d’édition dans la page : `Cmd/Ctrl+B` (Gras), `Cmd/Ctrl+I` (Italiq
 
 - **Bandeau d’alerte** (conditionnel, en haut) : affiche les erreurs d’export PDF (avec lien direct vers le téléchargement de LibreOffice s’il est absent) ou d’opération fichier, avec bouton de fermeture `×`.
 - **En-tête Forge** : monogramme `PF`, nom du document avec pastille ambre `•` en cas de modifications non enregistrées, boutons rapides (**Nouveau**, **Modèles**, **Ouvrir**, **Récents**, **Enregistrer**, **PDF**, **Imprimer**), accès recherche, **Palette de commandes** (`Cmd/Ctrl+Shift+P`), guide des raccourcis (`Cmd/Ctrl+/`) et bascule de thème (**Système / Clair / Sombre**).
-- **Ruban à onglets Word** : 6 onglets (**Accueil**, **Insertion**, **Mise en page**, **Références**, **Révision**, **Affichage**) + accès rapides permanents (**Plan**, **Orthographe**, **Révisions**, **Outils**).
+- **Ruban à onglets Word** : 6 onglets (**Accueil** avec galerie de styles & **Styles…**, **Insertion**, **Mise en page** avec sélecteur de **Thème**, **Références**, **Révision**, **Affichage** avec **Règle graduée** & **Pages (N)**) + accès rapides permanents (**Plan**, **Pages (N)**, **Orthographe**, **Révisions**, **Outils**).
+- **Règle graduée (cm)** : barre interactive au-dessus de la feuille pour ajuster marges, retraits et taquets de tabulation (`<w:tabs>`).
 - **Volet Navigation (Plan)** (`Cmd/Ctrl+Shift+N`) : panneau escamotable à gauche listant la hiérarchie des titres (`T1`–`T3`) avec saut direct au paragraphe cliqué.
 - **Barre de recherche/remplacement** (escamotable via `Cmd/Ctrl+F` ou `Cmd/Ctrl+H`) : recherche incrémentale, remplacement global et compteur d’occurrences.
-- **Zone de page** : en-tête de section, corps éditable avec repère discret sur le paragraphe actif, pied de page.
+- **Zone de page** : en mode édition continue (ProseMirror + en-tête, notes de bas de page, pied de page et cartes `CommentMargin`) ou en mode **Aperçu multi-pages** (`MultiPagePreview`) affichant chaque feuille physique numérotée.
 - **Panneaux latéraux** : **Révisions** et **Outils**, affichables indépendamment à droite de la page avec bouton de fermeture.
-- **Barre d’état** (en bas) : à gauche, style actif, compteur mots/caractères et dernier résultat du correcteur/thésaurus ; à droite, résumé du `CompatibilityReport` (`dégradé: … · perdu: …`) si présent et contrôle interactif du zoom (`− Zoom 100 % +`).
-- **Dialogues internes** (`PromptDialog`, `CommandPalette`, `ShortcutsDialog`) : remplacent `window.prompt` et offrent un pilotage clavier complet.
+- **Barre d’état** (en bas) : à gauche, indicateur `Page X / N`, style actif, compteur mots/caractères et dernier résultat du correcteur/thésaurus ; à droite, résumé du `CompatibilityReport` (`dégradé: … · perdu: …`) si présent et contrôle interactif du zoom (`− Zoom 100 % +`).
+- **Dialogues internes** (`PromptDialog`, `StyleEditorDialog`, `EquationPalette`, `CommandPalette`, `ShortcutsDialog`) : remplacent `window.prompt` et offrent un pilotage clavier complet.
 
 ## Gérer les données, sauvegarder et exporter
 

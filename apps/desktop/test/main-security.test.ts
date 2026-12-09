@@ -32,6 +32,19 @@ describe('main-process security guards & personal dictionary', () => {
     expect(allow.assertWritable('/tmp/pageforge-test-doc.docx')).toBe(`${picked}.docx`);
     expect(allow.assertWritable('/tmp/pageforge-test-doc.pdf')).toBe(`${picked}.pdf`);
     expect(() => allow.assertWritable('/tmp/pageforge-test-doc.exe')).toThrow(/non autorisé/i);
+
+    // Batch mail-merge directory allowlist & filename confinement
+    expect(() => allow.assertDirectoryWritable('/tmp/unapproved-dir')).toThrow(/non autorisé/i);
+    const dir = allow.authorizeDirectory('/tmp/pageforge-batch-dir');
+    expect(allow.confineBatchFilePath(dir, 'publipostage-001.docx')).toBe(
+      path.resolve(dir, 'publipostage-001.docx'),
+    );
+    expect(allow.confineBatchFilePath(dir, 'publipostage-002.pdf')).toBe(
+      path.resolve(dir, 'publipostage-002.pdf'),
+    );
+    expect(() => allow.confineBatchFilePath(dir, '../escape.docx')).toThrow(/invalide/i);
+    expect(() => allow.confineBatchFilePath(dir, 'sub/file.docx')).toThrow(/invalide/i);
+    expect(() => allow.confineBatchFilePath(dir, 'bad.exe')).toThrow(/invalide/i);
   });
 
   it('classifies navigation URLs cleanly (allow local, external http(s), deny dangerous schemes)', () => {

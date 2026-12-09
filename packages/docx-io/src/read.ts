@@ -699,6 +699,25 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
           firstLine: numAttr(indEl, 'firstLine'),
         };
 
+  const tabsEl = child(pPr, 'tabs');
+  let tabs: Paragraph['tabs'];
+  if (tabsEl !== undefined) {
+    const parsedTabs: NonNullable<Paragraph['tabs']> = [];
+    for (const tabEl of children(tabsEl, 'tab')) {
+      const val = attr(tabEl, 'val');
+      const pos = numAttr(tabEl, 'pos');
+      if (pos === undefined) continue;
+      if (val !== 'left' && val !== 'center' && val !== 'right' && val !== 'decimal') continue;
+      const leaderRaw = attr(tabEl, 'leader');
+      const leader =
+        leaderRaw === 'dot' || leaderRaw === 'hyphen' || leaderRaw === 'underscore'
+          ? leaderRaw
+          : undefined;
+      parsedTabs.push({ posTwips: pos, align: val, leader });
+    }
+    if (parsedTabs.length > 0) tabs = parsedTabs;
+  }
+
   const spEl = child(pPr, 'spacing');
   const spacing =
     spEl === undefined
@@ -763,6 +782,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
       styleId,
       align,
       indent,
+      tabs,
       spacing,
       keepNext,
       keepLines,
@@ -846,6 +866,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     styleId,
     align,
     indent,
+    tabs,
     spacing,
     keepNext,
     keepLines,

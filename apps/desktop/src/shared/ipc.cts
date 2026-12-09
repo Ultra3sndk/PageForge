@@ -11,6 +11,8 @@ export const IPC = {
   saveText: 'pageforge:save-text',
   pickOpen: 'pageforge:pick-open',
   pickSave: 'pageforge:pick-save',
+  pickDirectory: 'pageforge:pick-directory',
+  saveBatchFiles: 'pageforge:save-batch-files',
   getRecentFiles: 'pageforge:get-recent-files',
   openRecentFile: 'pageforge:open-recent-file',
   clearRecentFiles: 'pageforge:clear-recent-files',
@@ -110,6 +112,17 @@ export interface SaveFileResult {
 export interface SaveTextRequest {
   path: string;
   text: string;
+}
+
+export interface SaveBatchFilesRequest {
+  directory: string;
+  files: Array<{ name: string; bytes: Uint8Array }>;
+}
+
+export interface SaveBatchFilesResult {
+  ok: true;
+  count: number;
+  directory: string;
 }
 
 export interface AutosaveRequest {

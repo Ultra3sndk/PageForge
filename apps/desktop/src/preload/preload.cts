@@ -17,6 +17,8 @@ import {
   type MenuCommand,
   type OpenedFile,
   type RecoveredDocument,
+  type SaveBatchFilesRequest,
+  type SaveBatchFilesResult,
   type SaveFileRequest,
   type SaveFileResult,
   type SaveTextRequest,
@@ -27,6 +29,8 @@ import {
 export interface PageForgeBridge {
   pickOpen: () => Promise<OpenedFile | null>;
   pickSave: (defaultPath?: string) => Promise<string | null>;
+  pickDirectory: () => Promise<string | null>;
+  saveBatchFiles: (request: SaveBatchFilesRequest) => Promise<SaveBatchFilesResult>;
   getRecentFiles: () => Promise<string[]>;
   openRecentFile: (filePath: string) => Promise<OpenedFile | null>;
   clearRecentFiles: () => Promise<void>;
@@ -59,6 +63,9 @@ function subscribe<T>(channel: string, listener: (payload: T) => void): () => vo
 const bridge: PageForgeBridge = {
   pickOpen: () => ipcRenderer.invoke(IPC.pickOpen) as Promise<OpenedFile | null>,
   pickSave: (defaultPath) => ipcRenderer.invoke(IPC.pickSave, defaultPath) as Promise<string | null>,
+  pickDirectory: () => ipcRenderer.invoke(IPC.pickDirectory) as Promise<string | null>,
+  saveBatchFiles: (request) =>
+    ipcRenderer.invoke(IPC.saveBatchFiles, request) as Promise<SaveBatchFilesResult>,
   getRecentFiles: () => ipcRenderer.invoke(IPC.getRecentFiles) as Promise<string[]>,
   openRecentFile: (filePath) =>
     ipcRenderer.invoke(IPC.openRecentFile, filePath) as Promise<OpenedFile | null>,

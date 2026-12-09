@@ -45,6 +45,11 @@ declare global {
   interface PageForgeBridge {
     pickOpen: () => Promise<{ path: string; bytes: Uint8Array } | null>;
     pickSave: (defaultPath?: string) => Promise<string | null>;
+    pickDirectory: () => Promise<string | null>;
+    saveBatchFiles: (request: {
+      directory: string;
+      files: Array<{ name: string; bytes: Uint8Array }>;
+    }) => Promise<{ ok: true; count: number; directory: string }>;
     getRecentFiles: () => Promise<string[]>;
     openRecentFile: (filePath: string) => Promise<{ path: string; bytes: Uint8Array } | null>;
     clearRecentFiles: () => Promise<void>;

@@ -719,6 +719,18 @@ function buildPPrXml(p: Paragraph, ctx: WriteContext, doc: DocumentModel): strin
       `<w:numPr><w:ilvl w:val="${String(p.list.level)}"/><w:numId w:val="${escapeXml(numId)}"/></w:numPr>`,
     );
   }
+  if (p.tabs !== undefined && p.tabs.length > 0) {
+    const tabItems = p.tabs
+      .map((t) => {
+        const leaderAttr =
+          t.leader !== undefined && t.leader !== 'none'
+            ? ` w:leader="${escapeXml(t.leader)}"`
+            : '';
+        return `<w:tab w:val="${escapeXml(t.align)}"${leaderAttr} w:pos="${String(Math.round(t.posTwips))}"/>`;
+      })
+      .join('');
+    pPr.push(`<w:tabs>${tabItems}</w:tabs>`);
+  }
   if (p.spacing !== undefined) {
     const attrs: string[] = [];
     if (p.spacing.before !== undefined) attrs.push(`w:before="${String(p.spacing.before)}"`);

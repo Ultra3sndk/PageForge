@@ -13,11 +13,13 @@ import {
   addFootnote,
   addIndexMark,
   addSection,
+  applyDocumentTheme,
   canRedo,
   canUndo,
   createDocumentFromTemplate,
   createEmptyDocument,
   createHistory,
+  DEFAULT_PAGE_SETUP,
   DOCUMENT_TEMPLATES,
   documentPlainText,
   documentStats,
@@ -34,11 +36,13 @@ import {
   insertShape,
   insertTextBox,
   insertToc,
+  paginateDocument,
   pushHistory,
   redo,
   rejectAllRevisions,
   replaceAllInDocument,
   resizeDrawing,
+  resolveStyleChain,
   setColumns,
   setDrawingWrap,
   setHeaderFooterModes,
@@ -54,9 +58,11 @@ import {
   type Comment,
   type DocumentModel,
   type DocumentTemplateId,
+  type DocumentThemeId,
   type HistoryState,
   type Paragraph,
   type StyleId,
+  type TabStop,
   type WrapMode,
 } from '@pageforge/model';
 import { lookupSynonyms, type SpellLocale } from '@pageforge/spell/browser';
@@ -80,6 +86,7 @@ import {
   type ShortcutGroup,
 } from './CommandPalette.js';
 import { CommentMargin } from './CommentMargin.js';
+import { EquationPalette } from './EquationPalette.js';
 import {
   IconClose,
   IconCommand,
@@ -96,6 +103,7 @@ import {
   IconSun,
   IconTemplate,
 } from './icons.js';
+import { MultiPagePreview } from './MultiPagePreview.js';
 import { NavigationPane } from './NavigationPane.js';
 import {
   ProseMirrorEditor,
@@ -105,6 +113,8 @@ import {
 import { PromptDialog, type PromptRequest } from './PromptDialog.js';
 import { ReviewsPanel } from './ReviewsPanel.js';
 import { Ribbon, type RibbonTab } from './Ribbon.js';
+import { Ruler } from './Ruler.js';
+import { StyleEditorDialog } from './StyleEditorDialog.js';
 import { ToolsPanel } from './ToolsPanel.js';
 
 export type ForgeThemeMode = 'system' | 'light' | 'dark';
@@ -188,6 +198,8 @@ export interface EditorProps {
   onCreateFromTemplate?: (templateId: DocumentTemplateId) => void;
   /** Handle drag-and-drop import of supported document files. */
   onDropFile?: (payload: DroppedFilePayload) => void;
+  /** Export all mail-merge records in batch (.docx or .pdf) via desktop shell. */
+  onBatchMailMerge?: (format: 'docx' | 'pdf') => void;
   /** Optional spell API (IPC from Electron main). Thesaurus stays local. */
   spell?: SpellApi;
   /** Registers imperative hooks for the host shell (e.g. before Cmd+S and menu items). */
@@ -236,6 +248,9 @@ const DEFAULT_SELECTION_STATE: PmSelectionState = {
   align: undefined,
   listType: undefined,
   listLevel: 0,
+  indentLeftTwips: 0,
+  indentFirstLineTwips: 0,
+  tabs: [],
   bold: false,
   italic: false,
   underline: false,
@@ -248,6 +263,56 @@ const DEFAULT_SELECTION_STATE: PmSelectionState = {
   canUndo: false,
   canRedo: false,
 };
+
+function sanitizeCssFont(raw: string | undefined): string | null {
+  if (raw === undefined) return null;
+  const cleaned = raw.replace(/[^A-Za-z0-9\s-]/g, '').trim();
+  return cleaned !== '' ? `"${cleaned}", var(--pf-font-doc)` : null;
+}
+
+/** Builds strictly sanitized dynamic CSS rules from `doc.styles` & `doc.docDefaults`. */
+function buildDocumentStylesCss(doc: DocumentModel): string {
+  const rules: string[] = [];
+  const defaultFont = sanitizeCssFont(doc.docDefaults?.run?.font);
+  const defaultColor =
+    doc.docDefaults?.run?.color !== undefined && /^[0-9A-Fa-f]{6}$/.test(doc.docDefaults.run.color)
+      ? `#${doc.docDefaults.run.color.toUpperCase()}`
+      : null;
+  if (defaultFont !== null || defaultColor !== null) {
+    const decls: string[] = [];
+    if (defaultFont !== null) decls.push(`font-family:${defaultFont}`);
+    if (defaultColor !== null) decls.push(`color:${defaultColor}`);
+    rules.push(`.pf-page{${decls.join(';')}}`);
+  }
+
+  for (const s of doc.styles) {
+    if ((s.kind ?? 'paragraph') !== 'paragraph') continue;
+    if (!/^[A-Za-z0-9_-]{1,64}$/.test(s.id)) continue;
+    const resolved = resolveStyleChain(doc, s.id);
+    const decls: string[] = [];
+    const font = sanitizeCssFont(resolved.run?.font);
+    if (font !== null) decls.push(`font-family:${font}`);
+    if (typeof resolved.run?.sizePt === 'number' && resolved.run.sizePt >= 6 && resolved.run.sizePt <= 72) {
+      decls.push(`font-size:${String(resolved.run.sizePt)}pt`);
+    }
+    if (resolved.run?.color !== undefined && /^[0-9A-Fa-f]{6}$/.test(resolved.run.color)) {
+      decls.push(`color:#${resolved.run.color.toUpperCase()}`);
+    }
+    if (resolved.run?.bold === true) decls.push('font-weight:700');
+    if (resolved.run?.italic === true) decls.push('font-style:italic');
+    if (resolved.align !== undefined) decls.push(`text-align:${resolved.align}`);
+    if (typeof resolved.spacing?.before === 'number' && resolved.spacing.before > 0) {
+      decls.push(`margin-top:${String(resolved.spacing.before / 20)}pt`);
+    }
+    if (typeof resolved.spacing?.after === 'number' && resolved.spacing.after > 0) {
+      decls.push(`margin-bottom:${String(resolved.spacing.after / 20)}pt`);
+    }
+    if (decls.length > 0) {
+      rules.push(`.pf-page [data-style="${s.id}"]{${decls.join(';')}}`);
+    }
+  }
+  return rules.join('\n');
+}
 
 export function Editor(props: EditorProps): ReactElement {
   const {
@@ -271,6 +336,7 @@ export function Editor(props: EditorProps): ReactElement {
     onClearRecentFiles,
     onCreateFromTemplate,
     onDropFile,
+    onBatchMailMerge,
     spell,
     onRegisterActions,
   } = props;
@@ -279,6 +345,10 @@ export function Editor(props: EditorProps): ReactElement {
   const [docResetKey, setDocResetKey] = useState(0);
   const [pmSel, setPmSel] = useState<PmSelectionState>(DEFAULT_SELECTION_STATE);
   const [activeTab, setActiveTab] = useState<RibbonTab>('home');
+  const [viewMode, setViewMode] = useState<'edit' | 'pages'>('edit');
+  const [showRuler, setShowRuler] = useState(true);
+  const [styleEditorOpen, setStyleEditorOpen] = useState(false);
+  const [eqPaletteOpen, setEqPaletteOpen] = useState(false);
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
@@ -615,13 +685,37 @@ export function Editor(props: EditorProps): ReactElement {
   }, [addAnchoredComment]);
 
   const quickEquationPrompt = useCallback(() => {
-    setPromptReq({
-      title: 'Équation mathématique (OMML)',
-      defaultValue: 'E = mc^2',
-      placeholder: 'Ex: a/b, sqrt(x), E = mc^2',
-      onSubmit: (linear) => commit(insertEquation(flushModel(), selected + 1, linear)),
-    });
-  }, [commit, flushModel, selected]);
+    setEqPaletteOpen(true);
+  }, []);
+
+  const handleApplyTheme = useCallback(
+    (themeId: DocumentThemeId) => {
+      commit(applyDocumentTheme(flushModel(), themeId));
+    },
+    [commit, flushModel],
+  );
+
+  const handleRulerMargins = useCallback(
+    (patch: { left?: number; right?: number }) => {
+      const cur = flushModel();
+      const sec = cur.sections[0];
+      if (sec === undefined) return;
+      commit(
+        setSectionPageSetup(cur, 0, {
+          margins: { ...sec.pageSetup.margins, ...patch },
+        }),
+      );
+    },
+    [commit, flushModel],
+  );
+
+  const handleRulerIndent = useCallback((patch: { left?: number; firstLine?: number }) => {
+    pmRef.current?.setIndent(patch);
+  }, []);
+
+  const handleRulerTabs = useCallback((nextTabs: TabStop[]) => {
+    pmRef.current?.setTabs(nextTabs);
+  }, []);
 
   const quickInsertChart = useCallback(() => {
     commit(
@@ -1051,25 +1145,39 @@ export function Editor(props: EditorProps): ReactElement {
   }, [checkSpelling, findOpen, openFindBar, paletteOpen, promptReq, shortcutsOpen]);
 
   const styleOptions = useMemo(() => {
-    const items: Array<{ id: string; label: string }> = [
-      { id: 'Normal', label: 'Normal' },
-      { id: 'Heading1', label: 'Titre 1' },
-      { id: 'Heading2', label: 'Titre 2' },
-      { id: 'Heading3', label: 'Titre 3' },
-    ];
-    const seen = new Set(items.map((x) => x.id));
+    const labelFor = (id: string, fallback: string): string => {
+      if (id === 'Heading1') return 'Titre 1';
+      if (id === 'Heading2') return 'Titre 2';
+      if (id === 'Heading3') return 'Titre 3';
+      return fallback;
+    };
+    const items: Array<{ id: string; label: string; color?: string; bold?: boolean }> = [];
+    const seen = new Set<string>();
     for (const s of present.styles) {
       if ((s.kind ?? 'paragraph') !== 'paragraph') continue;
       if (!seen.has(s.id)) {
         seen.add(s.id);
-        items.push({ id: s.id, label: s.name });
+        const resolved = resolveStyleChain(present, s.id);
+        items.push({
+          id: s.id,
+          label: labelFor(s.id, s.name),
+          color: resolved.run?.color,
+          bold: resolved.run?.bold,
+        });
       }
     }
     if (!seen.has(pmSel.styleId)) {
       items.push({ id: pmSel.styleId, label: pmSel.styleId });
     }
     return items;
-  }, [present.styles, pmSel.styleId]);
+  }, [present, pmSel.styleId]);
+
+  const dynamicStyleCss = useMemo(() => buildDocumentStylesCss(present), [present]);
+  const pageSlices = useMemo(() => paginateDocument(present), [present]);
+  const currentPageNum = useMemo(() => {
+    const found = pageSlices.find((p) => p.blockIndices.includes(selected));
+    return found?.pageNumber ?? 1;
+  }, [pageSlices, selected]);
 
   const mediaById = useMemo(
     () => new Map(present.media.map((m) => [m.id, m])),
@@ -1346,6 +1454,7 @@ export function Editor(props: EditorProps): ReactElement {
         onChange={onImageFilePicked}
         aria-hidden="true"
       />
+      {dynamicStyleCss !== '' ? <style>{dynamicStyleCss}</style> : null}
 
       <header className="pf-app-header">
         <div className="pf-identity">
@@ -1572,6 +1681,13 @@ export function Editor(props: EditorProps): ReactElement {
         }}
         styleOptions={styleOptions}
         onApplyStyle={applyStyle}
+        onOpenStyleEditor={() => setStyleEditorOpen(true)}
+        onApplyTheme={handleApplyTheme}
+        viewMode={viewMode}
+        pageCount={pageSlices.length}
+        onToggleViewMode={() => setViewMode((m) => (m === 'edit' ? 'pages' : 'edit'))}
+        showRuler={showRuler}
+        onToggleRuler={() => setShowRuler((v) => !v)}
         onApplyRunPatch={applyRunPatch}
         onApplyAlign={applyAlign}
         onToggleList={toggleList}
@@ -1735,8 +1851,34 @@ export function Editor(props: EditorProps): ReactElement {
         ) : null}
 
         <div className="pf-canvas">
-          <div className="pf-canvas-stage">
-            <div className="pf-page" style={padStyle}>
+          {viewMode === 'pages' ? (
+            <MultiPagePreview
+              document={present}
+              mediaById={mediaById}
+              zoom={zoom}
+              onJumpToBlock={(blockIndex) => {
+                setViewMode('edit');
+                window.requestAnimationFrame(() => {
+                  pmRef.current?.selectBlock(blockIndex);
+                });
+              }}
+            />
+          ) : (
+            <div className="pf-canvas-stage">
+              <div className="pf-page-column">
+                {showRuler ? (
+                  <Ruler
+                    pageSetup={pageSetup ?? DEFAULT_PAGE_SETUP}
+                    indentLeftTwips={pmSel.indentLeftTwips}
+                    indentFirstLineTwips={pmSel.indentFirstLineTwips}
+                    tabs={pmSel.tabs}
+                    zoom={zoom}
+                    onChangeMargins={handleRulerMargins}
+                    onChangeIndent={handleRulerIndent}
+                    onChangeTabs={handleRulerTabs}
+                  />
+                ) : null}
+                <div className="pf-page" style={padStyle}>
               {watermark !== undefined ? (
                 <div
                   className="pf-watermark"
@@ -1907,21 +2049,23 @@ export function Editor(props: EditorProps): ReactElement {
                       .join(' ') || 'Page 1'}
                   </div>
                 ) : (
-                  <div className="pf-pagenum">Page 1</div>
+                  <div className="pf-pagenum">{`Page ${String(currentPageNum)} sur ${String(pageSlices.length)}`}</div>
                 )}
               </footer>
-            </div>
+              </div>
+              </div>
 
-            <CommentMargin
-              document={present}
-              activeCommentId={activeCommentId}
-              onSelectComment={(cid, blockIndex) => {
-                setActiveCommentId(cid);
-                pmRef.current?.selectBlock(blockIndex);
-              }}
-              onChange={(next) => commit(next)}
-            />
-          </div>
+              <CommentMargin
+                document={present}
+                activeCommentId={activeCommentId}
+                onSelectComment={(cid, blockIndex) => {
+                  setActiveCommentId(cid);
+                  pmRef.current?.selectBlock(blockIndex);
+                }}
+                onChange={(next) => commit(next)}
+              />
+            </div>
+          )}
         </div>
 
         {showReviews ? (
@@ -1942,6 +2086,8 @@ export function Editor(props: EditorProps): ReactElement {
             compareBaseline={compareBaseline}
             onSetBaseline={setCompareBaseline}
             onRequestPrompt={setPromptReq}
+            onOpenEquationPalette={() => setEqPaletteOpen(true)}
+            onBatchMailMerge={onBatchMailMerge}
             onClose={() => setShowTools(false)}
           />
         ) : null}
@@ -1950,6 +2096,7 @@ export function Editor(props: EditorProps): ReactElement {
       <footer className="pf-status">
         <span className="pf-status-left">
           <span className="pf-status-pill">{activeStyleLabel}</span>
+          <span className="pf-status-meta">{`Page ${String(currentPageNum)} / ${String(pageSlices.length)}`}</span>
           <span>
             {`${String(stats.words)} mot${stats.words > 1 ? 's' : ''} · ${String(stats.characters)} car.`}
           </span>
@@ -2061,6 +2208,19 @@ export function Editor(props: EditorProps): ReactElement {
       ) : null}
 
       <PromptDialog request={promptReq} onClose={() => setPromptReq(null)} />
+      <StyleEditorDialog
+        open={styleEditorOpen}
+        document={present}
+        initialStyleId={pmSel.styleId}
+        onChange={(next) => commit(next)}
+        onApplyStyle={applyStyle}
+        onClose={() => setStyleEditorOpen(false)}
+      />
+      <EquationPalette
+        open={eqPaletteOpen}
+        onInsert={(linear) => commit(insertEquation(flushModel(), selected + 1, linear))}
+        onClose={() => setEqPaletteOpen(false)}
+      />
       <CommandPalette
         open={paletteOpen}
         commands={paletteCommands}

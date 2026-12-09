@@ -111,6 +111,14 @@ export interface Indent {
   firstLine?: number;
 }
 
+/** Custom paragraph tab stop (OOXML w:tabs / w:tab). */
+export interface TabStop {
+  /** Position from the left margin in twips (1440 twips = 2.54 cm). */
+  posTwips: number;
+  align: 'left' | 'center' | 'right' | 'decimal';
+  leader?: 'none' | 'dot' | 'hyphen' | 'underscore';
+}
+
 /** Paragraph spacing. Line spacing is a multiple when `lineRule` is `auto`. */
 export interface Spacing {
   before?: number;
@@ -161,6 +169,8 @@ export interface Paragraph {
   styleId?: StyleId;
   align?: Align;
   indent?: Indent;
+  /** Custom paragraph tab stops (OOXML w:tabs). */
+  tabs?: TabStop[];
   spacing?: Spacing;
   list?: ListMarker;
   runs: Run[];

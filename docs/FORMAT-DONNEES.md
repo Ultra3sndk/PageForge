@@ -173,7 +173,7 @@ PageForge s’appuie sur un modèle canonique pur en mémoire (`DocumentModel`, 
 
 Les 13 variantes de `Block` dans `DocumentModel.body` sont : `paragraph`, `table`, `image`, `shape`, `textBox`, `pageBreak`, `sectionBreak`, `toc`, `index`, `crossRef`, `formField`, `equation`, `chart`.
 
-- **Paragraphe (`Paragraph`)** : contient `runs: Run[]` (texte, formatage caractère dont `bold`, `italic`, `underline`, `strike`, `doubleStrike`, `shading`, `caps`, `smallCaps`, `vertAlign`, `highlight`, `font`, `sizePt`, `color`, `link`, `field`, `fieldResult`, `noteRef`, `commentRef`, `bookmarkStart`/`bookmarkEnd`, `revisionId`, `rPrChangeXml`, `drawing`, `rawXml`, `opaqueBlock`, `rawRels`), plus style, alignement, retraits, espacements, marqueur de liste, signets, légende, `sectionEndIndex`, révision de marque de paragraphe et fragments bruts `bodyXml`/`pPrRawXml` pour les champs complexes.
+- **Paragraphe (`Paragraph`)** : contient `runs: Run[]` (texte, formatage caractère dont `bold`, `italic`, `underline`, `strike`, `doubleStrike`, `shading`, `caps`, `smallCaps`, `vertAlign`, `highlight`, `font`, `sizePt`, `color`, `link`, `field`, `fieldResult`, `noteRef`, `commentRef`, `bookmarkStart`/`bookmarkEnd`, `revisionId`, `rPrChangeXml`, `drawing`, `rawXml`, `opaqueBlock`, `rawRels`), plus style, alignement, retraits, espacements, taquets de tabulation (`tabs?: TabStop[]` avec `{ posTwips, align: 'left' | 'center' | 'right' | 'decimal', leader? }`, sérialisés en `<w:tabs><w:tab …/></w:tabs>` entre `<w:numPr>` et `<w:spacing>`), marqueur de liste, signets, légende, `sectionEndIndex`, révision de marque de paragraphe et fragments bruts `bodyXml`/`pPrRawXml` pour les champs complexes.
 - **Unités de mesure** :
   - **Twips** (`1/20` de point, `1440 twips = 1 pouce = 2,54 cm`) : format de page (`DEFAULT_PAGE_SETUP` A4 = `11906 × 16838` twips), marges (`1440` twips par défaut), retraits, largeurs de tableaux/cellules, colonnes, `docGridLinePitch`.
   - **EMU** (`914 400 EMU = 1 pouce`, `1 px à 96 dpi = 9 525 EMU`) : géométrie DrawingML (`DrawingGeometry`, `DrawingPosition`, `distEmu`).
@@ -230,11 +230,13 @@ Une archive `.docx` lue ou écrite par `@pageforge/docx-io` (`fflate` + DOM `@xm
 | --- | --- | --- |
 | `pageforge:pick-open` | Renderer → Main | `() → OpenedFile \| null` (`{ path, bytes }`) |
 | `pageforge:pick-save` | Renderer → Main | `(defaultPath?) → string \| null` |
+| `pageforge:pick-directory` | Renderer → Main | `() → string \| null` (autorise le dossier choisi dans `PathAllowlist` pour export en lot) |
 | `pageforge:get-recent-files` | Renderer → Main | `() → string[]` (liste persistée dans `<userData>/recent-files.json`) |
 | `pageforge:open-recent-file` | Renderer → Main | `(filePath) → OpenedFile \| null` (rejeté si absent de la liste des récents) |
 | `pageforge:clear-recent-files` | Renderer → Main | `() → void` |
 | `pageforge:consume-pending-external-file` | Renderer → Main | `() → OpenedFile \| null` (fichier ouvert via Finder `open-file` ou CLI au démarrage) |
 | `pageforge:save-file` | Renderer → Main | `({ path, bytes, clearRecovery? }) → { ok: true, path }` |
+| `pageforge:save-batch-files` | Renderer → Main | `({ directory, files: Array<{ name, bytes }> }) → { ok: true, written: string[] }` (confiné strictement au dossier autorisé, extensions `.docx`/`.pdf` uniquement) |
 | `pageforge:save-text` | Renderer → Main | `({ path, text }) → { ok: true, path }` |
 | `pageforge:autosave` | Renderer → Main | `({ name, documentPath?, bytes }) → void` |
 | `pageforge:get-recovery` | Renderer → Main | `() → RecoveredDocument \| null` |
@@ -256,7 +258,7 @@ Une archive `.docx` lue ou écrite par `@pageforge/docx-io` (`fflate` + DOM `@xm
 3. **Analyse XML stricte** (`packages/docx-io/src/xml.ts`) : `@xmldom/xmldom` lève une exception sur toute erreur XML (`error` ou `fatalError`) ou absence d’élément racine ; un `word/document.xml` corrompu ne renvoie jamais un document vide silencieux.
 4. **Monotonicité du `CompatibilityReport`** (`packages/docx-io/src/report.ts`) : l’ordre de sévérité est `dropped > degraded > preserved`. Une fois une fonctionnalité classée `degraded` ou `dropped`, aucune occurrence ultérieure ne peut la reclasser en `preserved`.
 5. **Champs complexes et renvois mixtes** : les runs appartenant au résultat d’un champ (`fieldResult: true`) ne sont jamais fusionnés avec le texte du corps adjacent à travers `fldChar` ou `fldSimple`.
-6. **Confinement des chemins** : `isRecoveryFileName` interdit `""`, `"."`, `".."`, les octets nuls et tout séparateur de dossier ; `confinedRecoveryPath` vérifie que le chemin résolu reste sous `<userData>/recovery`. Les écritures `saveFile` / `saveText` sont rejetées si le chemin n’a pas été autorisé par `pickOpen`, `pickSave` ou `getRecovery`.
+6. **Confinement des chemins** : `isRecoveryFileName` interdit `""`, `"."`, `".."`, les octets nuls et tout séparateur de dossier ; `confinedRecoveryPath` vérifie que le chemin résolu reste sous `<userData>/recovery`. Les écritures `saveFile` / `saveText` sont rejetées si le chemin n’a pas été autorisé par `pickOpen`, `pickSave` ou `getRecovery`, et `saveBatchFiles` impose un dossier autorisé par `pickDirectory` ainsi que `confineBatchFilePath` (nom simple `.docx`/`.pdf` uniquement, sans séparateur ni traversée `..`).
 
 ## Versionnage
 

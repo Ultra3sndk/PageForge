@@ -10,10 +10,12 @@ import { normalizeLocale, type SpellLocale } from '@pageforge/spell/node';
 
 const MAX_SPELLCHECK_TEXT_CHARS = 2_000_000;
 const USER_WORD_RE = /^[\p{L}\p{N}][\p{L}\p{N}'’-]{0,79}$/u;
+const SAFE_BATCH_FILENAME_RE = /^[\p{L}\p{N}_.-]{1,120}\.(docx|pdf)$/iu;
 
-/** Tracks file paths explicitly chosen by the user via OS dialogs or crash recovery. */
+/** Tracks file paths and directories explicitly chosen by the user via OS dialogs or crash recovery. */
 export class PathAllowlist {
   private readonly paths = new Set<string>();
+  private readonly directories = new Set<string>();
 
   authorize(filePath: string): string {
     const resolved = path.resolve(filePath);
@@ -21,8 +23,45 @@ export class PathAllowlist {
     return resolved;
   }
 
+  authorizeDirectory(dirPath: string): string {
+    const resolved = path.resolve(dirPath);
+    this.directories.add(resolved);
+    return resolved;
+  }
+
   has(filePath: string): boolean {
     return this.paths.has(path.resolve(filePath));
+  }
+
+  assertDirectoryWritable(dirPath: string): string {
+    if (typeof dirPath !== 'string' || dirPath.trim() === '' || dirPath.includes('\0')) {
+      throw new Error('Dossier de sortie invalide.');
+    }
+    const resolved = path.resolve(dirPath);
+    if (!this.directories.has(resolved)) {
+      throw new Error(`Dossier de sortie non autorisé : ${dirPath}`);
+    }
+    return resolved;
+  }
+
+  confineBatchFilePath(dirPath: string, rawFileName: string): string {
+    const baseDir = this.assertDirectoryWritable(dirPath);
+    if (
+      typeof rawFileName !== 'string' ||
+      rawFileName.includes('/') ||
+      rawFileName.includes('\\') ||
+      rawFileName.includes('\0') ||
+      rawFileName.includes('..') ||
+      !SAFE_BATCH_FILENAME_RE.test(rawFileName)
+    ) {
+      throw new Error(`Nom de fichier batch invalide : ${String(rawFileName)}`);
+    }
+    const target = path.resolve(baseDir, rawFileName);
+    const rel = path.relative(baseDir, target);
+    if (rel === '' || rel.startsWith('..') || path.isAbsolute(rel)) {
+      throw new Error(`Chemin batch hors dossier autorisé : ${rawFileName}`);
+    }
+    return target;
   }
 
   assertWritable(filePath: string): string {
@@ -42,6 +81,7 @@ export class PathAllowlist {
 
   clear(): void {
     this.paths.clear();
+    this.directories.clear();
   }
 }
 
