@@ -42,7 +42,7 @@ flowchart LR
 | Autres formats | `@pageforge/formats` | Lecture/écriture `.txt`, `.md`, `.html` (assaini), `.rtf`, `.odt` | `node:*`, `electron` |
 | Orthographe | `@pageforge/spell` | `/node` : Hunspell (`nspell` + `dictionary-{fr,en,de}`) ; `/browser` : thésaurus et heuristiques de grammaire | Le renderer ne doit jamais importer `/node` ni la racine `@pageforge/spell` |
 | Interface | `@pageforge/editor-ui` | Moteur **ProseMirror** + pont sans perte (`pm/{schema,bridge,plugins,ProseMirrorEditor}`), `Editor`, `Ribbon`, `Ruler`, `MultiPagePreview`, `StyleEditorDialog`, `EquationPalette`, `DocumentStatsDialog`, `NavigationPane`, `CommentMargin`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
-| Coque desktop | `@pageforge/desktop` | Fenêtre Electron, menus natifs (modèles & récents), dialogues OS, `open-file`, écriture atomique, liste blanche de chemins & dossiers (`PathAllowlist` + export lot publipostage), récupération crash, IPC `spellCheck`, export PDF LibreOffice | Décider du contenu documentaire |
+| Coque desktop | `@pageforge/desktop` | Fenêtre Electron, menus natifs (modèles, récents, mises à jour `Cmd+U`), dialogues OS, `open-file`, écriture atomique, liste blanche de chemins & dossiers (`PathAllowlist` + export lot publipostage), récupération crash, IPC `spellCheck`, export PDF LibreOffice, mise à jour automatique 1-clic (`updater.ts`) | Décider du contenu documentaire |
 
 ### Règles d’architecture invariantes
 
@@ -76,7 +76,7 @@ Le contrat détaillé des structures, schémas OOXML, règles de validation et c
 
 ## Processus Electron et frontières de sécurité
 
-- **Main** (`apps/desktop/src/main/`) : fenêtre `BrowserWindow` avec `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` ; gardes de sécurité isolés et testés dans `security.ts` (`PathAllowlist`, `classifyNavigationUrl`, validation IPC) ; dictionnaire personnel dans `user-dict.ts` (`<userData>/user-dict.txt`) ; écriture atomique ; récupération confinée (`schemaVersion: 1`) ; correcteur Hunspell ; export PDF LibreOffice.
+- **Main** (`apps/desktop/src/main/`) : fenêtre `BrowserWindow` avec `contextIsolation: true`, `nodeIntegration: false`, `sandbox: true` ; gardes de sécurité isolés et testés dans `security.ts` (`PathAllowlist`, `classifyNavigationUrl`, validation IPC) ; dictionnaire personnel dans `user-dict.ts` (`<userData>/user-dict.txt`) ; écriture atomique ; récupération confinée (`schemaVersion: 1`) ; correcteur Hunspell ; export PDF LibreOffice ; mise à jour 1-clic sécurisée (`updater.ts` : manifeste HTTPS `latest.json`, vérification SHA-256 et `codesign --verify --deep --strict` + `Identifier=com.pageforge.app` + `TeamIdentifier=27UVP5RX47` avant remplacement).
 - **Preload** (`apps/desktop/src/preload/preload.cts`) : pont minimal `contextBridge.exposeInMainWorld('pageforge', bridge)` compilé en CommonJS (`esbuild`) à partir du contrat partagé `apps/desktop/src/shared/ipc.cts`.
 - **Renderer** (`apps/desktop/src/renderer/`) : application React bundlée par Vite (`base: './'`, code-splitting vendor/OOXML + Web Worker `docx-worker.ts`) avec polices locales (`resources/fonts/Carlito-*.ttf`, `NotoSans-Regular.ttf`) et en-tête CSP strict (`default-src 'self'; script-src 'self'; worker-src 'self'`, sans `unsafe-eval` ni CDN externe).
 

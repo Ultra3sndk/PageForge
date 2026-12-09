@@ -15,9 +15,9 @@ pnpm dev
 
 `pnpm dev` compile le processus principal Electron et le preload, démarre le serveur de rendu Vite local puis ouvre la fenêtre PageForge (1200 × 860 px).
 
-### Depuis un paquet installé
+### Depuis un paquet installé (macOS signé et notarisé)
 
-Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite via `pnpm package:mac`, `pnpm package:win` ou `pnpm package:linux` (voir [EXPLOITATION](EXPLOITATION.md)).
+Sur macOS, ouvrir l’image disque signée et notarisée `PageForge-1.0.0-universal.dmg` (ou télécharger la dernière version depuis GitHub Releases `Ultra3sndk/PageForge`), glisser **PageForge.app** dans `/Applications` puis l’ouvrir directement (sans avertissement Gatekeeper). PageForge vérifie ensuite automatiquement les mises à jour en arrière-plan (pastille `v1.0.0` / `MAJ v…` dans l’en-tête et raccourci `Cmd+U`). Sur Windows 11 ou Linux, utiliser le paquet généré via `pnpm package:win` ou `pnpm package:linux` (voir [EXPLOITATION](EXPLOITATION.md)).
 
 ## Utilisation pas à pas
 
@@ -78,7 +78,7 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
 
 | Menu | Commande | Raccourci | Effet |
 | --- | --- | --- | --- |
-| **PageForge** | À propos / Quitter | `Cmd+Q` (macOS) | Informations d’application et fermeture |
+| **PageForge** | À propos / Vérifier les mises à jour… / Quitter | `Cmd+U` · `Cmd+Q` (macOS) | Informations d’application, mise à jour 1-clic et fermeture |
 | **Fichier** | Nouveau | `Cmd/Ctrl+N` | Crée un document vierge (demande confirmation si modifié) |
 | **Fichier** | Ouvrir… | `Cmd/Ctrl+O` | Ouvre `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html`/`.htm` |
 | **Fichier** | Enregistrer | `Cmd/Ctrl+S` | Écrit dans le fichier actif ou ouvre le sélecteur |
@@ -100,7 +100,7 @@ Raccourcis d’édition dans la page : `Cmd/Ctrl+B` (Gras), `Cmd/Ctrl+I` (Italiq
 ### Zones de l’interface
 
 - **Bandeau d’alerte** (conditionnel, en haut) : affiche les erreurs d’export PDF (avec lien direct vers le téléchargement de LibreOffice s’il est absent) ou d’opération fichier, avec bouton de fermeture `×`.
-- **En-tête Forge** : monogramme `PF`, nom du document avec pastille ambre `•` en cas de modifications non enregistrées, boutons rapides (**Nouveau**, **Modèles**, **Ouvrir**, **Récents**, **Enregistrer**, **PDF**, **Imprimer**), accès recherche, **Palette de commandes** (`Cmd/Ctrl+Shift+P`), guide des raccourcis (`Cmd/Ctrl+/`) et bascule de thème (**Système / Clair / Sombre**).
+- **En-tête Forge** : monogramme `PF`, nom du document avec pastille ambre `•` en cas de modifications non enregistrées, boutons rapides (**Nouveau**, **Modèles**, **Ouvrir**, **Récents**, **Enregistrer**, **PDF**, **Imprimer**), accès recherche, **Palette de commandes** (`Cmd/Ctrl+Shift+P`), guide des raccourcis (`Cmd/Ctrl+/`), **pastille de mise à jour 1-clic** (`v1.0.0` / `À jour` / `MAJ v…`, clic ou `Cmd/Ctrl+U`) et bascule de thème (**Système / Clair / Sombre**).
 - **Ruban à onglets Word** : 6 onglets (**Accueil** avec galerie de styles & **Styles…**, **Insertion**, **Mise en page** avec sélecteur de **Thème**, **Références**, **Révision**, **Affichage** avec **Règle graduée** & **Pages (N)**) + accès rapides permanents (**Plan**, **Pages (N)**, **Orthographe**, **Révisions**, **Outils**).
 - **Règle graduée (cm)** : barre interactive au-dessus de la feuille pour ajuster marges, retraits et taquets de tabulation (`<w:tabs>`).
 - **Volet Navigation (Plan)** (`Cmd/Ctrl+Shift+N`) : panneau escamotable à gauche listant la hiérarchie des titres (`T1`–`T3`) avec saut direct au paragraphe cliqué.

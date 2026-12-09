@@ -1,6 +1,6 @@
 # PageForge
 
-> Version `0.1.0` — mis à jour le 09/12/2026.
+> Version `1.0.0` (build `1`) — mis à jour le 09/12/2026.
 
 Traitement de texte desktop multi-OS (**Windows 11, macOS et Linux**) conçu comme alternative locale à Microsoft Word (hors macros VBA), avec import/export `.docx` fidèle, export PDF via LibreOffice et un **rapport de compatibilité** mesuré et honnête.
 
@@ -32,6 +32,8 @@ pnpm verify:libreoffice                              # aller-retour docx LibreOf
 PAGEFORGE_VERIFY_WORD=1 pnpm verify:word             # harnais Microsoft Word opt-in (macOS, fermeture ciblée)
 pnpm build                                           # build production (apps/desktop/dist/)
 pnpm package:mac                                     # empaquetage DMG (ou package:win / package:linux)
+./scripts/distribute.sh                              # macOS : signature Developer ID + notarisation Apple + DMG + latest.json
+./scripts/publish.sh                                 # publication Git + tag vX.Y.Z vers GitHub (Ultra3sndk/PageForge)
 ```
 
 ## Fonctionnalités
@@ -41,7 +43,7 @@ pnpm package:mac                                     # empaquetage DMG (ou packa
 - **Intégration OS & formats secondaires** : ouverture et enregistrement `.odt` (tableaux inclus), `.rtf` (Unicode/CP1252 et tableaux `\trowd` aller-retour), `.md` (tableaux GFM), `.html`/`.htm` (assaini anti-XSS) et `.txt`, liste de **fichiers récents** persistante (`<userData>/recent-files.json`, menu natif + en-tête), ouverture directe depuis le Finder (`open-file` macOS / associations `.docx`/`.odt`/`.rtf`) et glisser-déposer de documents sur la fenêtre.
 - **Export PDF via LibreOffice** : conversion directe du `.docx` produit par PageForge via `soffice --headless` (`writer_pdf_Export`) avec profil `UserInstallation` isolé, signets `/Outlines`, filigrane VML WordArt visible, PDF balisé, polices standard incorporées et verrou inter-processus résistant aux PID orphelins.
 - **Correcteur et outils avancés** : orthographe Hunspell FR/EN/DE dans le processus principal Electron avec vérification automatique au fil de la frappe (déclenchement différé), soulignement visuel, **menu contextuel clic droit** sur les mots fautifs, barre de suggestions cliquables et dictionnaire personnel persistant (`<userData>/user-dict.txt`), règles de grammaire et thésaurus de synonymes, **publipostage CSV complet** (`MERGEFIELD`, navigation `◀ 1 / N ▶` entre fiches et **export en lot `.docx` / `.pdf`** dans un dossier choisi via `PathAllowlist`), champs de formulaire, **palette visuelle d’équations** (structures `a/b`, `√`, `∑`, `∫`, 22 symboles grecs/maths + aperçu MathML temps réel, export OMML), graphiques SVG (`bar`/`line`/`area`/`pie`), références (TdM, actualisation des champs, légendes, renvois, index), sections/colonnes/orientation/bordures/filigrane et comparaison de documents (diff LCS).
-- **Fiabilité et sécurité** : écriture atomique sur disque (`fsync` + renommage), sauvegarde de récupération automatique toutes les 20 secondes sérialisée dans un Web Worker (`docx-worker.ts`) vers `<userData>/recovery` (`schemaVersion: 1`), liste blanche de chemins d’écriture (`PathAllowlist`) et validation stricte des fichiers récents, renderer Electron `45.6.0` sandboxé avec CSP stricte (`worker-src 'self'`) et fonctionnement 100 % hors ligne.
+- **Fiabilité, sécurité et mises à jour 1-clic** : écriture atomique sur disque (`fsync` + renommage), sauvegarde de récupération automatique toutes les 20 secondes sérialisée dans un Web Worker (`docx-worker.ts`) vers `<userData>/recovery` (`schemaVersion: 1`), liste blanche de chemins d’écriture (`PathAllowlist`) et validation stricte des fichiers récents, renderer Electron `45.6.0` sandboxé avec CSP stricte (`worker-src 'self'`), **mise à jour automatique 1-clic style SwissNews** (vérification toutes les 6 h sur `latest.json` + pastille colorée dans l’en-tête + raccourci `Cmd/Ctrl+U` ; sous macOS : téléchargement du DMG universel notarisé, vérification SHA-256 + `codesign --verify --deep --strict` + `Identifier=com.pageforge.app` + `TeamIdentifier=27UVP5RX47`, remplacement atomique et relance automatique). Aucune donnée documentaire ne quitte jamais le poste.
 
 ## Aperçu
 
@@ -121,8 +123,9 @@ Contrôles exécutés et vérifiés le **09/12/2026** (macOS `arm64`, Node `v22.
 - `pnpm lint` : `lint: ok (eslint + packaging + CSP checks)` ;
 - `pnpm typecheck` : 0 erreur sur les 6 paquets workspace et `tsconfig.tools.json` ;
 - `pnpm build` : build production `main`, `preload` et renderer Vite avec code-splitting (`react-vendor`, `prosemirror-vendor`, `ooxml-vendor`), Web Worker `docx-worker` et polices locales hors-ligne (0 avertissement) ;
-- `pnpm test` : **251 tests Vitest réussis** (31 tests externes opt-in ignorés sur 282 across 28 fichiers), incluant `packages/model/test/document.test.ts` (styles/thèmes, pagination multi-sections, champs `IF`/`STYLEREF`/formules tableau, recherche unitaire, stats étendues), `packages/docx-io/test/roundtrip.test.ts` (`<w:tabs>` et `<w:tblBorders>` aller-retour), `packages/editor-ui/test/pm-bridge.test.ts` (4/4 dont non-altération OOXML sur 5 fichiers corpus), `apps/desktop/test/main-security.test.ts` (5/5 dont confinement export lot), `apps/desktop/test/pdf.test.ts` (8/8) et `tools/differential/test/corpus-equality.test.ts` (75/75 actifs dont 25/25 parités PDF LibreOffice vs corpus original), suivi du smoke Electron `45.6.0` (`PAGEFORGE_SMOKE_OK`) ;
-- `pnpm e2e` : **16/16 scénarios interactifs Electron réussis** (Paliers 1, 2, 3 & finitions Word complètes : saisie ProseMirror, sélection multi-paragraphes, `prosemirror-tables` `Tab` + fusion + bordures, listes imbriquées `- ` + `Tab`, suivi temps réel `<ins>`/`<del>` + `Tout accepter`, commentaires ancrés en marge, règle graduée + taquets, éditeur de styles & thèmes, palette visuelle d’équations, aperçu WYSIWYG multi-pages, navigation publipostage, surlignage + exposant + pinceau + césure + édition graphique inline, recherche `Aa`/`◀/▶` + statistiques détaillées) ;
+- `pnpm test` : **255 tests Vitest réussis** (31 tests externes opt-in ignorés sur 286 répartis dans 29 fichiers), incluant `apps/desktop/test/updater.test.ts` (4/4 : comparaison semver/build, validation du manifeste `latest.json`, rejet HTTPS/SHA-256), `packages/model/test/document.test.ts`, `packages/docx-io/test/roundtrip.test.ts`, `packages/editor-ui/test/pm-bridge.test.ts` (4/4), `apps/desktop/test/main-security.test.ts` (5/5), `apps/desktop/test/pdf.test.ts` (8/8) et `tools/differential/test/corpus-equality.test.ts` (75/75 actifs dont 25/25 parités PDF LibreOffice vs corpus original), suivi du smoke Electron `45.6.0` (`PAGEFORGE_SMOKE_OK`) ;
+- `pnpm e2e` : **16/16 scénarios interactifs Electron réussis** sur le binaire signé et notarisé `PageForge.app` v1.0.0 ;
+- Distribution macOS (`./scripts/distribute.sh`) : `PageForge-1.0.0-universal.dmg` signé **Developer ID (`27UVP5RX47`) + Hardened Runtime**, **notarisé et agrafé par Apple** (`spctl -a -vvv` : `accepted`, `source=Notarized Developer ID`), empreinte SHA-256 dans `SHA256SUMS.txt` et manifeste `latest.json` générés ;
 - `pnpm verify:libreoffice` (1/1), `pnpm --filter @pageforge/desktop smoke:recovery` (`recovery smoke passed`) et `pnpm audit --prod` (0 vulnérabilité runtime) : réussis.
 
 La capture d’interface [`docs/apercu.png`](docs/apercu.png) est intégrée dans ce document ainsi que dans le [guide utilisateur](docs/UTILISATION.md) ; `check_docs.py --strict` renvoie `[OK]` (0 erreur).

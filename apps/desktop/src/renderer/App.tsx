@@ -8,6 +8,7 @@ import {
   type DroppedFilePayload,
   type EditorActions,
   type SpellApi,
+  type UpdateBadgeInfo,
 } from '@pageforge/editor-ui';
 import {
   EncryptedDocumentError,
@@ -73,6 +74,10 @@ export function App(): ReactElement {
   const [compat, setCompat] = useState<string | undefined>();
   const [bannerError, setBannerError] = useState<BannerError | undefined>();
   const [recentFiles, setRecentFiles] = useState<string[]>([]);
+  const [updateStatus, setUpdateStatus] = useState<PageForgeUpdateStatus>({
+    state: 'idle',
+    currentVersion: '1.0.0',
+  });
 
   const docRef = useRef(doc);
   const pathRef = useRef(path);
@@ -623,6 +628,66 @@ export function App(): ReactElement {
     [currentDoc],
   );
 
+  // Subscribe to SwissNews-style auto-updater status events from main process.
+  useEffect(() => {
+    void window.pageforge
+      .getUpdateStatus()
+      .then((status) => setUpdateStatus(status))
+      .catch(() => undefined);
+    return window.pageforge.onUpdateStatus((status) => setUpdateStatus(status));
+  }, []);
+
+  const updateBadge = useMemo<UpdateBadgeInfo>(() => {
+    const v = updateStatus.currentVersion;
+    if (updateStatus.state === 'available') {
+      return {
+        label: `MAJ v${updateStatus.latestVersion}`,
+        tone: 'available',
+        title: `Nouvelle version ${updateStatus.latestVersion} disponible — cliquer pour installer et relancer`,
+        onClick: () => {
+          void window.pageforge.installUpdate();
+        },
+      };
+    }
+    if (updateStatus.state === 'installing') {
+      return {
+        label: 'Installation…',
+        tone: 'busy',
+        title: `Téléchargement et installation de PageForge ${updateStatus.latestVersion}…`,
+        onClick: () => undefined,
+      };
+    }
+    if (updateStatus.state === 'checking') {
+      return {
+        label: `v${v} …`,
+        tone: 'neutral',
+        title: 'Vérification des mises à jour en cours…',
+        onClick: () => undefined,
+      };
+    }
+    if (updateStatus.state === 'up-to-date') {
+      return {
+        label: `v${v} ✓`,
+        tone: 'ok',
+        title: `PageForge ${v} est à jour — cliquer pour revérifier (⌘U)`,
+        onClick: () => {
+          void window.pageforge.checkUpdates();
+        },
+      };
+    }
+    return {
+      label: `v${v}`,
+      tone: 'neutral',
+      title:
+        updateStatus.state === 'failed'
+          ? `Vérification indisponible (${updateStatus.message}) — cliquer pour réessayer`
+          : `PageForge ${v} — cliquer pour vérifier les mises à jour (⌘U)`,
+      onClick: () => {
+        void window.pageforge.checkUpdates();
+      },
+    };
+  }, [updateStatus]);
+
   const fileName = path?.split(/[/\\]/).pop();
 
   return (
@@ -667,6 +732,7 @@ export function App(): ReactElement {
         }
         onDropFile={handleDropFile}
         onBatchMailMerge={handleBatchMailMerge}
+        updateBadge={updateBadge}
         spell={spellApi}
         onRegisterActions={registerActions}
       />

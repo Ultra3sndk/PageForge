@@ -28,8 +28,27 @@ export const IPC = {
   confirmRecovery: 'pageforge:confirm-recovery',
   setDocumentState: 'pageforge:set-document-state',
   closeWindow: 'pageforge:close-window',
+  getUpdateStatus: 'pageforge:get-update-status',
+  checkUpdates: 'pageforge:check-updates',
+  installUpdate: 'pageforge:install-update',
+  updateStatus: 'pageforge:update-status',
   menuCommand: 'pageforge:menu-command',
 } as const;
+
+export type UpdateStatus =
+  | { state: 'idle'; currentVersion: string }
+  | { state: 'checking'; currentVersion: string }
+  | { state: 'up-to-date'; currentVersion: string }
+  | {
+      state: 'available';
+      currentVersion: string;
+      latestVersion: string;
+      build?: number;
+      url?: string;
+      sha256?: string;
+    }
+  | { state: 'installing'; currentVersion: string; latestVersion: string }
+  | { state: 'failed'; currentVersion: string; message: string };
 
 export type TemplateId = 'blank' | 'letter' | 'report' | 'cv';
 

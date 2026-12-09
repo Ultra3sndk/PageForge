@@ -246,6 +246,10 @@ Une archive `.docx` lue ou écrite par `@pageforge/docx-io` (`fflate` + DOM `@xm
 | `pageforge:export-pdf` | Renderer → Main | `({ docxBytes }) → ExportPdfResult` (`ok: true, bytes` ou `ok: false, error: 'libreoffice-missing' \| 'timeout' \| 'failed', message, downloadUrl?`) |
 | `pageforge:spell-check` | Renderer → Main | `({ text, locale: 'fr' \| 'en' \| 'de' }) → SpellCheckResponse` (`spelling[]`, `grammar[]`) |
 | `pageforge:add-user-word` | Renderer → Main | `({ word, locale: 'fr' \| 'en' \| 'de' }) → { ok: true, word }` (persiste dans `<userData>/user-dict.txt`) |
+| `pageforge:update-get-state` | Renderer → Main | `() → UpdateState` (`status`, `currentVersion`, `currentBuild`, `available?`, `progress?`, `message?`) |
+| `pageforge:update-check` | Renderer → Main | `({ interactive? }) → UpdateState` (interroge `latest.json` en HTTPS, ouvre le dialogue natif si interactif) |
+| `pageforge:update-install` | Renderer → Main | `() → { ok: boolean, message? }` (télécharge le DMG, vérifie SHA-256 + `codesign` + `TeamIdentifier`, remplace et relance sous macOS) |
+| `pageforge:update-state` | Main → Renderer (`on`) | `UpdateState` (poussé en direct vers la pastille d’en-tête `.pf-update-pill`) |
 | `pageforge:ready` | Renderer → Main (`send`) | Signal de fin d’initialisation (`PAGEFORGE_READY`) |
 | `pageforge:menu-command` | Main → Renderer (`on`) | `MenuCommand` (`new`, `new-template`, `open`, `open-recent`, `open-external`, `save`, `save-as`, `export-pdf`, `print`, `undo`, `redo`, `find`, `replace`, `spell-check`, `toggle-navigation`, `toggle-reviews`, `toggle-tools`, `command-palette`, `shortcuts`, `zoom-in`, `zoom-out`, `zoom-reset`, `page-setup`, `close-requested`) |
 

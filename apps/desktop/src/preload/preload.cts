@@ -24,6 +24,7 @@ import {
   type SaveTextRequest,
   type SpellCheckRequest,
   type SpellCheckResponse,
+  type UpdateStatus,
 } from '../shared/ipc.cjs';
 
 export interface PageForgeBridge {
@@ -48,6 +49,10 @@ export interface PageForgeBridge {
   exportPdf: (request: ExportPdfRequest) => Promise<ExportPdfResult>;
   spellCheck: (request: SpellCheckRequest) => Promise<SpellCheckResponse>;
   addUserWord: (request: AddUserWordRequest) => Promise<AddUserWordResult>;
+  getUpdateStatus: () => Promise<UpdateStatus>;
+  checkUpdates: () => Promise<UpdateStatus>;
+  installUpdate: () => Promise<{ ok: boolean; message?: string }>;
+  onUpdateStatus: (listener: (status: UpdateStatus) => void) => () => void;
   ready: () => void;
   onMenuCommand: (listener: (command: MenuCommand) => void) => () => void;
 }
@@ -85,6 +90,11 @@ const bridge: PageForgeBridge = {
   exportPdf: (request) => ipcRenderer.invoke(IPC.exportPdf, request) as Promise<ExportPdfResult>,
   spellCheck: (request) => ipcRenderer.invoke(IPC.spellCheck, request) as Promise<SpellCheckResponse>,
   addUserWord: (request) => ipcRenderer.invoke(IPC.addUserWord, request) as Promise<AddUserWordResult>,
+  getUpdateStatus: () => ipcRenderer.invoke(IPC.getUpdateStatus) as Promise<UpdateStatus>,
+  checkUpdates: () => ipcRenderer.invoke(IPC.checkUpdates) as Promise<UpdateStatus>,
+  installUpdate: () =>
+    ipcRenderer.invoke(IPC.installUpdate) as Promise<{ ok: boolean; message?: string }>,
+  onUpdateStatus: (listener) => subscribe<UpdateStatus>(IPC.updateStatus, listener),
   ready: () => ipcRenderer.send(IPC.ready),
   onMenuCommand: (listener) => subscribe<MenuCommand>(IPC.menuCommand, listener),
 };

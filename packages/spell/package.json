@@ -1,6 +1,6 @@
 {
   "name": "@pageforge/spell",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
   "description": "Correcteur orthographique Hunspell-compatible (FR/EN/DE) et synonymes",
   "type": "module",

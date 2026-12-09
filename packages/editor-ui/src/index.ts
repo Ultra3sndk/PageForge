@@ -6,6 +6,7 @@ export type {
   ForgeThemeMode,
   SpellApi,
   SpellCheckResult,
+  UpdateBadgeInfo,
 } from './Editor.js';
 export { ChartView } from './ChartView.js';
 export type { ChartViewProps } from './ChartView.js';

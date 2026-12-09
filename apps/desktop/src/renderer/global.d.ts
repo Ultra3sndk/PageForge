@@ -29,6 +29,21 @@ declare global {
     | { command: 'page-setup' }
     | { command: 'close-requested' };
 
+  type PageForgeUpdateStatus =
+    | { state: 'idle'; currentVersion: string }
+    | { state: 'checking'; currentVersion: string }
+    | { state: 'up-to-date'; currentVersion: string }
+    | {
+        state: 'available';
+        currentVersion: string;
+        latestVersion: string;
+        build?: number;
+        url?: string;
+        sha256?: string;
+      }
+    | { state: 'installing'; currentVersion: string; latestVersion: string }
+    | { state: 'failed'; currentVersion: string; message: string };
+
   type PageForgeDiscardChoice = 'save' | 'discard' | 'cancel';
 
   type SpellLocale = 'fr' | 'en' | 'de';
@@ -95,6 +110,10 @@ declare global {
       }>;
     }>;
     addUserWord: (request: { word: string; locale: SpellLocale }) => Promise<{ ok: true; word: string }>;
+    getUpdateStatus: () => Promise<PageForgeUpdateStatus>;
+    checkUpdates: () => Promise<PageForgeUpdateStatus>;
+    installUpdate: () => Promise<{ ok: boolean; message?: string }>;
+    onUpdateStatus: (listener: (status: PageForgeUpdateStatus) => void) => () => void;
     ready: () => void;
     onMenuCommand: (listener: (command: PageForgeMenuCommand) => void) => () => void;
   }

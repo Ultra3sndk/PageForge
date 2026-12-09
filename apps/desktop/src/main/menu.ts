@@ -11,6 +11,7 @@ import { IPC, type MenuCommand } from '../shared/ipc.cjs';
 export interface MenuOptions {
   recentFiles?: readonly string[];
   onClearRecentFiles?: () => void;
+  onCheckUpdates?: () => void;
 }
 
 /** Installs the application menu and forwards commands to the focused window. */
@@ -43,6 +44,11 @@ export function installApplicationMenu(
       label: 'PageForge',
       submenu: [
         { role: 'about' },
+        {
+          label: 'Vérifier les mises à jour…',
+          accelerator: 'CmdOrCtrl+U',
+          click: () => options.onCheckUpdates?.(),
+        },
         { type: 'separator' },
         { role: 'quit' },
       ],

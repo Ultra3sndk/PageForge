@@ -30,6 +30,7 @@ import {
   type SaveFileRequest,
   type SaveTextRequest,
   type SpellCheckRequest,
+  type UpdateStatus,
 } from '../shared/ipc.cjs';
 import { readFileBytes, writeFileAtomic, writeTextFile } from './files.js';
 import { installApplicationMenu } from './menu.js';
@@ -52,6 +53,13 @@ import {
   sanitizeSpellCheckRequest,
 } from './security.js';
 import { addUserDictionaryWord, loadUserDictionary } from './user-dict.js';
+import {
+  CHECK_INTERVAL_MS,
+  checkForUpdates,
+  installMacDmgUpdate,
+  readInstalledBuildNumber,
+  resolveManifestUrl,
+} from './updater.js';
 
 const currentDirectory = path.dirname(fileURLToPath(import.meta.url));
 const preloadPath = path.join(currentDirectory, '..', 'preload', 'preload.cjs');
@@ -97,10 +105,121 @@ let quitRequested = false;
 let rendererReady = false;
 let recentFilesCache: string[] = [];
 let pendingExternalFilePath: string | null = null;
+let updateStatus: UpdateStatus = { state: 'idle', currentVersion: app.getVersion() };
+let updateCheckInFlight: Promise<UpdateStatus> | null = null;
+
+function broadcastUpdateStatus(next: UpdateStatus): void {
+  updateStatus = next;
+  if (mainWindow !== null && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC.updateStatus, next);
+  }
+}
+
+async function runUpdateCheck(interactive = false): Promise<UpdateStatus> {
+  if (updateCheckInFlight !== null) return updateCheckInFlight;
+  const currentVersion = app.getVersion();
+  const currentBuild = readInstalledBuildNumber();
+  const manifestUrl = resolveManifestUrl(app.getPath('userData'));
+  broadcastUpdateStatus({ state: 'checking', currentVersion });
+
+  updateCheckInFlight = (async () => {
+    const result = await checkForUpdates({ currentVersion, currentBuild, manifestUrl });
+    broadcastUpdateStatus(result);
+    if (interactive) {
+      const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+      if (win !== null && !win.isDestroyed()) {
+        if (result.state === 'available') {
+          await promptAndInstallUpdate(win, result);
+        } else if (result.state === 'up-to-date') {
+          await dialog.showMessageBox(win, {
+            type: 'info',
+            buttons: ['OK'],
+            message: `PageForge ${currentVersion} est à jour.`,
+            detail: 'Vous utilisez déjà la dernière version publiée.',
+          });
+        } else if (result.state === 'failed') {
+          await dialog.showMessageBox(win, {
+            type: 'warning',
+            buttons: ['OK'],
+            message: 'Impossible de vérifier les mises à jour.',
+            detail: result.message,
+          });
+        }
+      }
+    }
+    return result;
+  })();
+
+  try {
+    return await updateCheckInFlight;
+  } finally {
+    updateCheckInFlight = null;
+  }
+}
+
+async function promptAndInstallUpdate(
+  win: BrowserWindow,
+  available: Extract<UpdateStatus, { state: 'available' }>,
+): Promise<{ ok: boolean; message?: string }> {
+  const buttons =
+    process.platform === 'darwin'
+      ? ['Installer et relancer', 'Télécharger le DMG', 'Plus tard']
+      : ['Télécharger la mise à jour', 'Plus tard'];
+  const choice = await dialog.showMessageBox(win, {
+    type: 'info',
+    buttons,
+    defaultId: 0,
+    cancelId: buttons.length - 1,
+    message: `PageForge ${available.latestVersion} est disponible`,
+    detail: `Version installée : ${available.currentVersion}. Voulez-vous installer la mise à jour automatiquement ?`,
+  });
+
+  if (process.platform === 'darwin' && choice.response === 0) {
+    if (available.url === undefined) {
+      return { ok: false, message: 'URL de téléchargement absente du manifeste.' };
+    }
+    broadcastUpdateStatus({
+      state: 'installing',
+      currentVersion: available.currentVersion,
+      latestVersion: available.latestVersion,
+    });
+    try {
+      await installMacDmgUpdate({ url: available.url, sha256: available.sha256 });
+      allowClose = true;
+      app.quit();
+      return { ok: true };
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      broadcastUpdateStatus(available);
+      const fallback = await dialog.showMessageBox(win, {
+        type: 'error',
+        buttons: ['Télécharger le DMG', 'Fermer'],
+        defaultId: 0,
+        cancelId: 1,
+        message: 'Installation automatique impossible',
+        detail: message,
+      });
+      if (fallback.response === 0 && available.url !== undefined) {
+        await shell.openExternal(available.url);
+      }
+      return { ok: false, message };
+    }
+  }
+
+  const downloadIdx = process.platform === 'darwin' ? 1 : 0;
+  if (choice.response === downloadIdx && available.url !== undefined) {
+    await shell.openExternal(available.url);
+    return { ok: true };
+  }
+  return { ok: false };
+}
 
 function refreshApplicationMenu(): void {
   installApplicationMenu(() => mainWindow, {
     recentFiles: recentFilesCache,
+    onCheckUpdates: () => {
+      void runUpdateCheck(true);
+    },
     onClearRecentFiles: () => {
       void (async () => {
         await clearRecentFiles(app.getPath('userData'));
@@ -492,6 +611,23 @@ function registerIpc(): void {
     return addUserDictionaryWord(app.getPath('userData'), request?.word, locale);
   });
 
+  ipcMain.handle(IPC.getUpdateStatus, () => updateStatus);
+
+  ipcMain.handle(IPC.checkUpdates, async () => runUpdateCheck(false));
+
+  ipcMain.handle(IPC.installUpdate, async () => {
+    const win = mainWindow ?? BrowserWindow.getFocusedWindow();
+    if (win === null || win.isDestroyed()) return { ok: false, message: 'Aucune fenêtre active.' };
+    if (updateStatus.state !== 'available') {
+      const refreshed = await runUpdateCheck(false);
+      if (refreshed.state !== 'available') {
+        return { ok: false, message: 'Aucune mise à jour disponible.' };
+      }
+      return promptAndInstallUpdate(win, refreshed);
+    }
+    return promptAndInstallUpdate(win, updateStatus);
+  });
+
   ipcMain.on(IPC.ready, (event) => {
     rendererReady = true;
     smokeLog('PAGEFORGE_READY');
@@ -539,6 +675,22 @@ app.whenReady().then(async () => {
   registerIpc();
   refreshApplicationMenu();
   mainWindow = createWindow();
+
+  const updaterDisabled =
+    smokeTest ||
+    process.env.PAGEFORGE_DISABLE_UPDATER === '1' ||
+    process.env.NODE_ENV === 'test' ||
+    process.argv.some((a) => a.startsWith('--remote-debugging-port'));
+  if (!updaterDisabled) {
+    const startupTimer = setTimeout(() => {
+      void runUpdateCheck(false);
+    }, 2_500);
+    startupTimer.unref();
+    const interval = setInterval(() => {
+      void runUpdateCheck(false);
+    }, CHECK_INTERVAL_MS);
+    interval.unref();
+  }
 
   if (smokeTest) {
     setTimeout(() => {

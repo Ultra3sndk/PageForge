@@ -179,6 +179,13 @@ export interface DroppedFilePayload {
   bytes: Uint8Array;
 }
 
+export interface UpdateBadgeInfo {
+  label: string;
+  tone: 'neutral' | 'ok' | 'available' | 'busy';
+  title: string;
+  onClick: () => void;
+}
+
 export interface EditorProps {
   document: DocumentModel;
   onChange: (doc: DocumentModel) => void;
@@ -207,6 +214,8 @@ export interface EditorProps {
   onDropFile?: (payload: DroppedFilePayload) => void;
   /** Export all mail-merge records in batch (.docx or .pdf) via desktop shell. */
   onBatchMailMerge?: (format: 'docx' | 'pdf') => void;
+  /** Optional SwissNews-style colored update badge in the Forge header. */
+  updateBadge?: UpdateBadgeInfo;
   /** Optional spell API (IPC from Electron main). Thesaurus stays local. */
   spell?: SpellApi;
   /** Registers imperative hooks for the host shell (e.g. before Cmd+S and menu items). */
@@ -348,6 +357,7 @@ export function Editor(props: EditorProps): ReactElement {
     onCreateFromTemplate,
     onDropFile,
     onBatchMailMerge,
+    updateBadge,
     spell,
     onRegisterActions,
   } = props;
@@ -1737,6 +1747,16 @@ export function Editor(props: EditorProps): ReactElement {
             ) : null}
           </div>
           <div className="pf-action-group">
+            {updateBadge !== undefined ? (
+              <button
+                type="button"
+                className={`pf-update-pill pf-update-${updateBadge.tone}`}
+                onClick={updateBadge.onClick}
+                title={updateBadge.title}
+              >
+                {updateBadge.label}
+              </button>
+            ) : null}
             <button
               type="button"
               className={`pf-header-btn pf-icon-only${findOpen ? ' active' : ''}`}

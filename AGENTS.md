@@ -4,7 +4,7 @@
 
 ## Rôle et fonctionnement
 
-PageForge (`pageforge@0.1.0`) est un traitement de texte desktop multi-OS (macOS, Windows 11, Linux) basé sur Electron et React, conçu pour ouvrir, éditer et réenregistrer des fichiers `.docx` avec une fidélité OOXML mesurée (sans macros VBA), exporter en PDF via LibreOffice headless (`writer_pdf_Export`), corriger l’orthographe en FR/EN/DE via Hunspell dans le processus principal et importer/exporter `.odt`, `.rtf`, `.md`, `.html` et `.txt`.
+PageForge (`pageforge@1.0.0`, build `1`) est un traitement de texte desktop multi-OS (macOS, Windows 11, Linux) basé sur Electron et React, conçu pour ouvrir, éditer et réenregistrer des fichiers `.docx` avec une fidélité OOXML mesurée (sans macros VBA), exporter en PDF via LibreOffice headless (`writer_pdf_Export`), corriger l’orthographe en FR/EN/DE via Hunspell dans le processus principal, importer/exporter `.odt`, `.rtf`, `.md`, `.html` et `.txt`, et se mettre à jour en un clic (style SwissNews) depuis GitHub Releases.
 
 Toute la vérité documentaire réside dans `DocumentModel` (`@pageforge/model`). Le renderer manipule le modèle via `@pageforge/editor-ui`, lit/écrit `.docx` via `@pageforge/docx-io` (vrai DOM XML `@xmldom/xmldom` + `fflate`), délègue le disque, la récupération crash, Hunspell et la conversion PDF au processus `main` via le pont preload sandboxé `window.pageforge`.
 
@@ -41,10 +41,12 @@ pnpm exec vitest run tools/differential/test/corpus-equality.test.ts
 # Harnais Word (macOS, opt-in uniquement)
 PAGEFORGE_VERIFY_WORD=1 pnpm verify:word
 
-# Développement, build et empaquetage
+# Développement, build, empaquetage et distribution signée/notarisée macOS
 pnpm dev
 pnpm build
-pnpm package:mac     # ou package:win / package:linux
+pnpm package:mac     # ou package:win / package:linux (non signé par défaut)
+./scripts/distribute.sh   # macOS : signature Developer ID + notarisation Apple + DMG + latest.json
+./scripts/publish.sh      # push branche + tag vX.Y.Z vers remote github (Ultra3sndk/PageForge)
 
 # Contrôle documentaire du workspace
 python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pageforge --strict
@@ -52,7 +54,9 @@ python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pagef
 
 ## Structure
 
-- `apps/desktop/src/main/` : `main.ts` (fenêtre, IPC, `open-file`), `security.ts` (`PathAllowlist`, `classifyNavigationUrl`, validation IPC), `recent-files.ts` (`<userData>/recent-files.json`), `user-dict.ts` (`<userData>/user-dict.txt`), `files.ts` (`writeFileAtomic`), `recovery.ts` (journal crash confiné, `schemaVersion: 1`), `libreoffice-pdf.ts` (`docxBytesToPdf`, verrou `SOFFICE_LOCK_PATH`), `menu.ts`.
+- `apps/desktop/src/main/` : `main.ts` (fenêtre, IPC, `open-file`, boucle auto-update 6 h), `updater.ts` (mise à jour 1-clic style SwissNews : `latest.json`, SHA-256, `hdiutil`, vérification `codesign` + `Identifier=com.pageforge.app` + `TeamIdentifier=27UVP5RX47`, swap atomique macOS), `security.ts` (`PathAllowlist`, `classifyNavigationUrl`, validation IPC), `recent-files.ts` (`<userData>/recent-files.json`), `user-dict.ts` (`<userData>/user-dict.txt`), `files.ts` (`writeFileAtomic`), `recovery.ts` (journal crash confiné, `schemaVersion: 1`), `libreoffice-pdf.ts` (`docxBytesToPdf`, verrou `SOFFICE_LOCK_PATH`), `menu.ts`.
+- `apps/desktop/build/` : `icon.icns` / `icon.png` (icône plume saphir & or) et `entitlements.mac.plist` (Hardened Runtime).
+- `scripts/` : `lint.mjs`, `distribute.sh` (signature `@electron/osx-sign` par empreinte SHA-1 + notarisation Apple `notarytool` + DMG + `latest.json`), `publish.sh` (publication GitHub).
 - `apps/desktop/src/preload/preload.cts` et `apps/desktop/src/shared/ipc.cts` : pont sandboxé `window.pageforge` et types IPC partagés (compilé CJS).
 - `apps/desktop/src/renderer/` : `App.tsx`, `docx-worker.ts` (sérialisation `.docx` hors thread UI pour l’autosave), `main.tsx`, `index.html` (CSP stricte avec `worker-src 'self'`), `app.css` (polices locales Carlito + Noto Sans).
 - `apps/desktop/scripts/` : `dev.mjs`, `build.mjs`, `smoke.mjs`, `e2e.mjs` (E2E Electron CDP natif), `recovery-smoke.mjs`, `package.mjs`, `application.mjs`.
@@ -73,7 +77,7 @@ python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pagef
   - `apps/desktop/src/renderer/`, `packages/editor-ui/src/` et les fichiers browser de `packages/spell/src/` : aucun import `node:*`, `electron`, `@pageforge/spell` ni `@pageforge/spell/node` (utiliser `@pageforge/spell/browser` + IPC `spellCheck`).
 - Aucun texte utilisateur localisé dans `CompatibilityReport` (`packages/docx-io/src/report.ts`) : uniquement des clés `ReportFeature`.
 - Documentation rédigée en français ; fichiers obligatoires en majuscules dans `docs/` ; aucun secret dans le dépôt.
-- Commits locaux uniquement vers `/Volumes/X/repos/pageforge.git`, jamais vers GitHub.
+- Commits locaux vers `/Volumes/X/repos/pageforge.git` (`origin`), et publication distante GitHub vers `git@github.com:Ultra3sndk/PageForge.git` (`github`) uniquement sur demande explicite ou via `./scripts/publish.sh`. Ne jamais committer `build/notary.env` ni aucune clé `.p8`.
 
 ## Pièges et invariants
 
@@ -104,13 +108,13 @@ python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pagef
 
 ## État au 09/12/2026
 
-- **Version** : `0.1.0` — **Paliers 1, 2, 3 & finitions Word complètes livrés** (Electron `45.6.0`, moteur **ProseMirror** + pont sans perte vers `DocumentModel`, formatage multi-paragraphes avec surlignage/exposant/indice/pinceau/interligne/césure, copier-coller riche assaini, listes imbriquées multi-niveaux, `prosemirror-tables` + bordures `<w:tblBorders>`, suivi temps réel `<ins>`/`<del>`, commentaires ancrés en marge `CommentMargin`, règle graduée interactive + taquets `<w:tabs>`, éditeur de styles & thèmes documentaires, palette visuelle d’équations, aperçu WYSIWYG multi-pages `paginateDocument`, champs `IF`/`STYLEREF`/formules tableau, publipostage navigation + export en lot `.docx`/`.pdf` confiné, recherche `Aa`/`◀/▶` + remplacement unitaire, dialogue `DocumentStatsDialog`, glisser-déposer d’images, édition inline de graphiques SVG, ruban 6 onglets, volet Plan, modèles, fichiers récents + `open-file`, capture native `docs/apercu.png` ; 28 fichiers Vitest / 282 tests + E2E Electron 16 scénarios).
+- **Version** : `1.0.0` (build `1`) — **Release 1.0.0 signée/notarisée Apple + Auto-updater 1-clic style SwissNews + Paliers 1, 2, 3 & finitions Word complètes livrés** (Electron `45.6.0`, moteur **ProseMirror** + pont sans perte vers `DocumentModel`, icône macOS saphir/or, auto-updater `updater.ts` + pastille en-tête + `Cmd+U` + `latest.json`, `scripts/{distribute,publish}.sh`, capture native `docs/apercu.png` ; 29 fichiers Vitest / 286 tests + E2E Electron 16 scénarios).
 - **Contrôles vérifiés le 09/12/2026** :
   - `pnpm lint` : vert (`eslint + packaging + CSP checks`).
   - `pnpm typecheck` : vert (6 projets workspace + `tsconfig.tools.json`).
   - `pnpm build` : vert (`main.js`, `preload.cjs`, bundle Vite avec code-splitting `react-vendor`/`prosemirror-vendor`/`ooxml-vendor` + `docx-worker.js` + polices TTF locales hors-ligne, 0 avertissement).
-  - `pnpm test` : Vitest **251 réussis / 31 ignorés opt-in** (dont `packages/editor-ui/test/pm-bridge.test.ts` 4/4, `apps/desktop/test/main-security.test.ts` 5/5, `apps/desktop/test/pdf.test.ts` 8/8, et `tools/differential/test/corpus-equality.test.ts` 75/75 actifs avec 25/25 parités PDF LibreOffice vs corpus original) + smoke Electron (`PAGEFORGE_SMOKE_OK`).
-  - `pnpm e2e` : **16/16 scénarios interactifs Electron réussis** (validés en dev et sur le binaire empaqueté `PageForge.app`).
-  - `pnpm verify:libreoffice` (1/1) et `pnpm --filter @pageforge/desktop smoke:recovery` (`recovery smoke passed`) : verts.
-  - `pnpm audit --prod` : 0 vulnérabilité en production/runtime.
+  - `pnpm test:unit` : Vitest **255 réussis / 31 ignorés opt-in** sur 286 (29 fichiers, incluant `apps/desktop/test/updater.test.ts` 4/4, `packages/editor-ui/test/pm-bridge.test.ts` 4/4, `apps/desktop/test/main-security.test.ts` 5/5, `apps/desktop/test/pdf.test.ts` 8/8, et `tools/differential/test/corpus-equality.test.ts` 75/75 actifs avec 25/25 parités PDF LibreOffice vs corpus original).
+  - `pnpm smoke` et `pnpm e2e` sur le binaire signé/notarisé `PageForge.app` v1.0.0 : `PAGEFORGE_SMOKE_OK` et **16/16 scénarios interactifs Electron réussis**.
+  - Distribution signée & notarisée (`./scripts/distribute.sh`) : `PageForge.app` et `PageForge-1.0.0-universal.dmg` acceptés par Gatekeeper (`spctl -a -vvv` : `source=Notarized Developer ID`, `TeamIdentifier=27UVP5RX47`, `CFBundleShortVersionString=1.0.0`, `CFBundleVersion=1`), `latest.json` et `SHA256SUMS.txt` générés.
+  - `pnpm verify:libreoffice` (1/1), `pnpm --filter @pageforge/desktop smoke:recovery` (`recovery smoke passed`) et `pnpm audit --prod` (0 vulnérabilité) : verts.
 - **Documentation** : les 7 documents obligatoires du standard v1.1 (`README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/EXPLOITATION.md`, `docs/UTILISATION.md`, `docs/FORMAT-DONNEES.md`, `docs/TESTS.md`), les guides complémentaires et la capture d’interface `docs/apercu.png` sont à jour ; `check_docs.py --strict` renvoie `[OK]` (0 erreur).

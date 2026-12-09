@@ -6,10 +6,12 @@
 
 const codeSignIdentity = process.env.PAGEFORGE_CSC_NAME ?? null;
 const updatePublishUrl = process.env.PAGEFORGE_UPDATE_URL ?? null;
+const buildNumber = process.env.PAGEFORGE_BUILD_NUMBER ?? '1';
 
 export default {
   appId: 'com.pageforge.app',
   productName: 'PageForge',
+  buildVersion: buildNumber,
   copyright: `Copyright © ${new Date().getFullYear()} PageForge`,
   directories: {
     output: 'release',
@@ -60,6 +62,8 @@ export default {
     icon: 'build/icon.icns',
     identity: codeSignIdentity,
     hardenedRuntime: codeSignIdentity !== null,
+    entitlements: codeSignIdentity !== null ? 'build/entitlements.mac.plist' : undefined,
+    entitlementsInherit: codeSignIdentity !== null ? 'build/entitlements.mac.plist' : undefined,
     gatekeeperAssess: false,
     notarize: false,
     target: [{ target: 'dmg', arch: ['universal'] }],
