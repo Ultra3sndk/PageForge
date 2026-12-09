@@ -9,10 +9,16 @@ export type {
 } from './Editor.js';
 export { ChartView } from './ChartView.js';
 export type { ChartViewProps } from './ChartView.js';
+export { CommentMargin, extractCommentExcerpt } from './CommentMargin.js';
+export type { CommentMarginProps } from './CommentMargin.js';
 export { NavigationPane } from './NavigationPane.js';
 export type { NavigationPaneProps } from './NavigationPane.js';
 export { Ribbon, RIBBON_TABS } from './Ribbon.js';
-export type { RibbonProps, RibbonTab } from './Ribbon.js';
+export type { ActiveFormatState, RibbonProps, RibbonTab } from './Ribbon.js';
+export { documentToPm, pmToDocument } from './pm/bridge.js';
+export type { BridgeContext } from './pm/bridge.js';
+export { sanitizePastedHtml } from './pm/plugins.js';
+export { pageforgeSchema, sanitizeLinkHref } from './pm/schema.js';
 export { CommandPalette, ShortcutsDialog } from './CommandPalette.js';
 export type {
   CommandPaletteProps,

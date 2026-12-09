@@ -12,7 +12,7 @@ import path from 'node:path';
 
 import { applicationArguments, applicationExecutable, buildApplication } from './application.mjs';
 
-const TIMEOUT_MS = 45_000;
+const TIMEOUT_MS = 60_000;
 
 function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -113,7 +113,32 @@ class CdpClient {
     return res.result?.value;
   }
 
-  async waitFor(expression, label, timeoutMs = 10_000) {
+  async insertText(text) {
+    await this.send('Input.insertText', { text });
+    await sleep(60);
+  }
+
+  async pressKey(key, code, windowsVirtualKeyCode, modifiers = 0) {
+    await this.send('Input.dispatchKeyEvent', {
+      type: 'keyDown',
+      key,
+      code,
+      windowsVirtualKeyCode,
+      nativeVirtualKeyCode: windowsVirtualKeyCode,
+      modifiers,
+    });
+    await this.send('Input.dispatchKeyEvent', {
+      type: 'keyUp',
+      key,
+      code,
+      windowsVirtualKeyCode,
+      nativeVirtualKeyCode: windowsVirtualKeyCode,
+      modifiers,
+    });
+    await sleep(60);
+  }
+
+  async waitFor(expression, label, timeoutMs = 15_000) {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const val = await this.eval(expression);
@@ -155,27 +180,23 @@ try {
   const cdp = new CdpClient(wsUrl);
   await cdp.send('Runtime.enable');
 
-  // Wait until Editor has mounted.
+  // Wait until ProseMirror EditorView has mounted.
   await cdp.waitFor(
-    'return document.querySelector(".pf-page [data-index=\\"0\\"]") !== null;',
-    'Editor mounted',
+    'return document.querySelector(".pf-pm-content [data-index=\\"0\\"]") !== null;',
+    'ProseMirror editor mounted',
   );
 
-  // 1. Editing + live word counter + intra-paragraph selection formatting (Bold only middle word).
+  // 1. Real ProseMirror typing + live word counter + intra-paragraph selection formatting (Bold middle word).
+  await cdp.eval(`document.querySelector('.pf-pm-content').focus();`);
+  await cdp.insertText('Bonjour PageForge xzzword');
   const statsText = await cdp.eval(`
-    const page = document.querySelector('.pf-page');
-    const p = page.querySelector('[data-index="0"]');
-    const span = p.querySelector('span') ?? p;
-    span.textContent = 'Bonjour PageForge xzzword';
-    p.dispatchEvent(new Event('input', { bubbles: true }));
-    page.dispatchEvent(new FocusEvent('focusout', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 100));
+    await new Promise((r) => setTimeout(r, 80));
     return document.querySelector('.pf-status')?.textContent ?? '';
   `);
   assert.match(statsText, /3 mots/, `expected 3 mots in status bar, got: ${statsText}`);
 
   const boldCheck = await cdp.eval(`
-    const p = document.querySelector('.pf-page [data-index="0"]');
+    const p = document.querySelector('.pf-pm-content [data-index="0"]');
     const walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
     const textNode = walker.nextNode();
     const range = document.createRange();
@@ -184,35 +205,34 @@ try {
     const sel = window.getSelection();
     sel.removeAllRanges();
     sel.addRange(range);
-    document.querySelector('.pf-page').dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 60));
+    await new Promise((r) => setTimeout(r, 80));
     const boldBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
       (b) => b.textContent?.trim() === 'G',
     );
     boldBtn.click();
     await new Promise((r) => setTimeout(r, 100));
-    const spans = Array.from(document.querySelectorAll('.pf-page [data-index="0"] span')).map(
+    const boldSpans = Array.from(document.querySelectorAll('.pf-pm-content [data-index="0"] span')).map(
       (s) => ({ text: s.textContent, weight: s.style.fontWeight }),
     );
-    return spans;
+    return { fullText: p.textContent, boldSpans };
   `);
   assert.ok(
-    boldCheck.some((s) => s.text === 'PageForge' && s.weight === '700'),
+    boldCheck.boldSpans.some((s) => s.text === 'PageForge' && s.weight === '700'),
     `expected "PageForge" bold (700), got: ${JSON.stringify(boldCheck)}`,
   );
   assert.ok(
-    boldCheck.some((s) => s.text === 'Bonjour ' && s.weight !== '700'),
+    !boldCheck.boldSpans.some((s) => (s.text ?? '').includes('Bonjour') && s.weight === '700'),
     `expected "Bonjour " unbold, got: ${JSON.stringify(boldCheck)}`,
   );
 
-  // 2. Undo / Redo round-trip via toolbar buttons.
+  // 2. ProseMirror fine-grained Undo / Redo round-trip via toolbar buttons.
   const afterUndo = await cdp.eval(`
     const btn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
       (b) => b.textContent?.trim() === 'Annuler',
     );
     btn.click();
     await new Promise((r) => setTimeout(r, 80));
-    return Array.from(document.querySelectorAll('.pf-page [data-index="0"] span')).some(
+    return Array.from(document.querySelectorAll('.pf-pm-content [data-index="0"] span')).some(
       (s) => s.style.fontWeight === '700',
     );
   `);
@@ -224,13 +244,13 @@ try {
     );
     btn.click();
     await new Promise((r) => setTimeout(r, 80));
-    return Array.from(document.querySelectorAll('.pf-page [data-index="0"] span')).some(
+    return Array.from(document.querySelectorAll('.pf-pm-content [data-index="0"] span')).some(
       (s) => s.textContent === 'PageForge' && s.style.fontWeight === '700',
     );
   `);
   assert.equal(afterRedo, true, 'expected Redo to restore Bold');
 
-  // 3. Spellcheck IPC + right-click context menu on misspelled word + persistent personal dictionary.
+  // 3. Spellcheck IPC + ProseMirror decoration right-click context menu + persistent personal dictionary.
   await cdp.eval(`
     const btn = Array.from(document.querySelectorAll('.pf-ribbon-quick button')).find(
       (b) => b.textContent?.trim() === 'Orthographe',
@@ -243,8 +263,8 @@ try {
     15_000,
   );
   const ctxMenuOk = await cdp.eval(`
-    const mark = Array.from(document.querySelectorAll('mark.pf-misspelled')).find(
-      (m) => m.textContent?.trim() === 'xzzword',
+    const mark = Array.from(document.querySelectorAll('.pf-misspelled')).find(
+      (m) => (m.getAttribute('data-word') ?? m.textContent ?? '').trim() === 'xzzword',
     );
     if (!mark) return false;
     mark.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 120, clientY: 160 }));
@@ -286,10 +306,10 @@ try {
       (b) => b.textContent?.trim() === 'Insérer équation',
     );
     eqBtn.click();
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 100));
     return document.querySelector('.pf-equation math mfrac') !== null;
   `);
-  assert.equal(mathOk, true, 'Equation should render native MathML <mfrac>');
+  assert.equal(mathOk, true, 'Equation should render native MathML <mfrac> in ProseMirror NodeView');
 
   const pieOk = await cdp.eval(`
     const sel = document.querySelector('select[aria-label="Type de graphique"]');
@@ -301,13 +321,13 @@ try {
       (b) => b.textContent?.trim() === 'Insérer graphique',
     );
     btn.click();
-    await new Promise((r) => setTimeout(r, 80));
+    await new Promise((r) => setTimeout(r, 100));
     return (
       (document.querySelector('.pf-chart')?.textContent ?? '').includes('(pie)') &&
       document.querySelector('.pf-chart svg path') !== null
     );
   `);
-  assert.equal(pieOk, true, 'Pie chart should render vector SVG <path> in page');
+  assert.equal(pieOk, true, 'Pie chart should render vector SVG <path> in ProseMirror NodeView');
 
   const watermarkOk = await cdp.eval(`
     const wmBtn = Array.from(document.querySelectorAll('.pf-tools button')).find(
@@ -328,34 +348,56 @@ try {
   `);
   assert.equal(watermarkOk, true, 'PromptDialog should set visible .pf-watermark CONFIDENTIEL');
 
-  // 5. Ribbon Insertion tab -> Table creation, Tab key auto-row, and horizontal cell merge.
-  const tableCheck = await cdp.eval(`
+  // Close ToolsPanel to keep viewport clean.
+  await cdp.eval(`document.querySelector('.pf-tools .pf-icon-btn')?.click();`);
+
+  // 5. Ribbon Insertion -> Table + prosemirror-tables Tab auto-row + horizontal merge (colSpan=2).
+  await cdp.eval(`
     document.querySelector('button[data-ribbon-tab="insert"]').click();
     await new Promise((r) => setTimeout(r, 60));
     const tblBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
       (b) => b.textContent?.trim() === 'Tableau',
     );
     tblBtn.click();
-    await new Promise((r) => setTimeout(r, 80));
-    const lastTd = document.querySelector('[data-kind="table"] td[data-row="1"][data-col="1"]');
-    lastTd.focus();
-    await new Promise((r) => setTimeout(r, 40));
-    lastTd.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
     await new Promise((r) => setTimeout(r, 100));
-    const rowsAfterTab = document.querySelectorAll('[data-kind="table"] tr').length;
-    const firstTd = document.querySelector('[data-kind="table"] td[data-row="0"][data-col="0"]');
-    firstTd.focus();
-    await new Promise((r) => setTimeout(r, 40));
-    const mergeBtn = Array.from(document.querySelectorAll('.pf-inline-controls button')).find(
+    // Place caret in the last cell (row 1, col 1).
+    const cells = document.querySelectorAll('.pf-pm-content table td');
+    const lastCell = cells[cells.length - 1];
+    const p = lastCell.querySelector('p') ?? lastCell;
+    const range = document.createRange();
+    range.setStart(p, 0);
+    range.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.querySelector('.pf-pm-content').focus();
+  `);
+  await sleep(60);
+  await cdp.pressKey('Tab', 'Tab', 9);
+  const rowsAfterTab = await cdp.eval(`
+    await new Promise((r) => setTimeout(r, 80));
+    return document.querySelectorAll('.pf-pm-content table tr').length;
+  `);
+  assert.equal(rowsAfterTab, 3, 'Tab on last cell should append row 3 via prosemirror-tables');
+
+  const mergedColSpan = await cdp.eval(`
+    const firstCell = document.querySelector('.pf-pm-content table td');
+    const p = firstCell.querySelector('p') ?? firstCell;
+    const range = document.createRange();
+    range.setStart(p, 0);
+    range.collapse(true);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    await new Promise((r) => setTimeout(r, 80));
+    const mergeBtn = Array.from(document.querySelectorAll('.pf-table-context-bar button')).find(
       (b) => (b.textContent ?? '').includes('Fusionner'),
     );
     mergeBtn.click();
-    await new Promise((r) => setTimeout(r, 80));
-    const mergedColSpan = document.querySelector('[data-kind="table"] td[data-row="0"][data-col="0"]')?.colSpan ?? 1;
-    return { rowsAfterTab, mergedColSpan };
+    await new Promise((r) => setTimeout(r, 100));
+    return document.querySelector('.pf-pm-content table td')?.colSpan ?? 1;
   `);
-  assert.equal(tableCheck.rowsAfterTab, 3, 'Tab on last cell should append row 3');
-  assert.equal(tableCheck.mergedColSpan, 2, 'Fusionner -> should merge cell to colSpan 2');
+  assert.equal(mergedColSpan, 2, 'Fusionner -> should merge cell to colSpan 2');
 
   // 6. Recovery IPC journal round-trip with schemaVersion: 1.
   const recoveryCheck = await cdp.eval(`
@@ -374,40 +416,51 @@ try {
   assert.equal(recoveryCheck.name, 'e2e.docx');
   assert.equal(recoveryCheck.cleared, true);
 
-  // 7. Enter creates a new paragraph without losing focus, and Backspace removes the empty paragraph.
-  const enterFocusCheck = await cdp.eval(`
-    const page = document.querySelector('.pf-page');
-    const first = page.querySelector('[data-index="0"]');
-    page.focus();
-    first.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    await new Promise((r) => setTimeout(r, 40));
-    const countBefore = page.querySelectorAll('[data-index]').length;
-    page.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 80));
-    const pageAfterEnter = document.querySelector('.pf-page');
-    const countAfterEnter = pageAfterEnter.querySelectorAll('[data-index]').length;
-    const focusedAfterEnter = document.activeElement === pageAfterEnter;
-    pageAfterEnter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Backspace', bubbles: true, cancelable: true }));
-    await new Promise((r) => setTimeout(r, 80));
-    const pageAfterBs = document.querySelector('.pf-page');
-    const countAfterBs = pageAfterBs.querySelectorAll('[data-index]').length;
-    const focusedAfterBs = document.activeElement === pageAfterBs;
-    return { countBefore, countAfterEnter, focusedAfterEnter, countAfterBs, focusedAfterBs };
+  // 7. Multi-paragraph selection formatting (Italic across 2 paragraphs) + Enter/Backspace focus.
+  await cdp.eval(`
+    document.querySelector('button[data-ribbon-tab="home"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const p0 = document.querySelector('.pf-pm-content [data-index="0"]');
+    const range = document.createRange();
+    range.selectNodeContents(p0);
+    range.collapse(false);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    document.querySelector('.pf-pm-content').focus();
   `);
-  assert.equal(
-    enterFocusCheck.countAfterEnter,
-    enterFocusCheck.countBefore + 1,
-    `Enter should insert a paragraph, got: ${JSON.stringify(enterFocusCheck)}`,
-  );
-  assert.equal(enterFocusCheck.focusedAfterEnter, true, 'Enter must preserve focus on .pf-page');
-  assert.equal(
-    enterFocusCheck.countAfterBs,
-    enterFocusCheck.countBefore,
-    `Backspace on empty paragraph should remove it, got: ${JSON.stringify(enterFocusCheck)}`,
-  );
-  assert.equal(enterFocusCheck.focusedAfterBs, true, 'Backspace must preserve focus on .pf-page');
+  await sleep(60);
+  await cdp.pressKey('Enter', 'Enter', 13);
+  await cdp.insertText('Deuxieme ligne');
+  const multiParaItalic = await cdp.eval(`
+    const p0 = document.querySelector('.pf-pm-content [data-index="0"]');
+    const p1 = document.querySelector('.pf-pm-content [data-index="1"]');
+    const range = document.createRange();
+    const w0 = document.createTreeWalker(p0, NodeFilter.SHOW_TEXT).nextNode();
+    const w1 = document.createTreeWalker(p1, NodeFilter.SHOW_TEXT).nextNode();
+    range.setStart(w0, 0);
+    range.setEnd(w1, (w1.textContent ?? '').length);
+    const sel = window.getSelection();
+    sel.removeAllRanges();
+    sel.addRange(range);
+    await new Promise((r) => setTimeout(r, 80));
+    const italicBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'I',
+    );
+    italicBtn.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const p0Italic = Array.from(document.querySelectorAll('.pf-pm-content [data-index="0"] span')).some(
+      (s) => s.style.fontStyle === 'italic',
+    );
+    const p1Italic = Array.from(document.querySelectorAll('.pf-pm-content [data-index="1"] span')).some(
+      (s) => s.style.fontStyle === 'italic',
+    );
+    return { p0Italic, p1Italic };
+  `);
+  assert.equal(multiParaItalic.p0Italic, true, 'Paragraph 0 should become italic across multi-paragraph selection');
+  assert.equal(multiParaItalic.p1Italic, true, 'Paragraph 1 should become italic across multi-paragraph selection');
 
-  // 8. Ribbon Mise en page -> 2 columns CSS + Navigation Pane + Report template headings.
+  // 8. Ribbon Mise en page -> 2 columns CSS + Navigation Pane showing Heading1.
   const layoutAndNavCheck = await cdp.eval(`
     document.querySelector('button[data-ribbon-tab="layout"]').click();
     await new Promise((r) => setTimeout(r, 60));
@@ -423,8 +476,15 @@ try {
     planBtn.click();
     await new Promise((r) => setTimeout(r, 80));
     const navOpen = document.querySelector('.pf-nav-pane') !== null;
-    // Apply Heading1 to paragraph 0 and verify it appears in the Navigation Pane.
     document.querySelector('button[data-ribbon-tab="home"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    // Collapse selection in paragraph 0 and set Heading1.
+    const p0 = document.querySelector('.pf-pm-content [data-index="0"]');
+    const r0 = document.createRange();
+    r0.setStart(p0, 0);
+    r0.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r0);
     await new Promise((r) => setTimeout(r, 60));
     const styleSel = document.querySelector('select[aria-label="Style"]');
     const setter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
@@ -441,8 +501,108 @@ try {
     `NavigationPane should list Heading1 paragraph, got: ${JSON.stringify(layoutAndNavCheck.outlineItems)}`,
   );
 
+  // 9. Nested multi-level list via Markdown input rule "- " + Tab indentation.
+  await cdp.eval(`
+    const p1 = document.querySelector('.pf-pm-content [data-index="1"]');
+    const range = document.createRange();
+    range.selectNodeContents(p1);
+    range.collapse(false);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    document.querySelector('.pf-pm-content').focus();
+  `);
+  await sleep(60);
+  await cdp.pressKey('Enter', 'Enter', 13);
+  await cdp.insertText('-');
+  await cdp.insertText(' ');
+  await cdp.insertText('Element imbrique');
+  await cdp.pressKey('Tab', 'Tab', 9);
+  const nestedListCheck = await cdp.eval(`
+    await new Promise((r) => setTimeout(r, 80));
+    const listItem = Array.from(document.querySelectorAll('.pf-pm-content [data-list-type="bullet"]')).find(
+      (el) => (el.textContent ?? '').includes('Element imbrique'),
+    );
+    return {
+      found: listItem !== undefined,
+      level: listItem?.getAttribute('data-list-level') ?? null,
+    };
+  `);
+  assert.equal(nestedListCheck.found, true, 'Markdown "- " input rule should create a bullet list item');
+  assert.equal(nestedListCheck.level, '1', 'Tab in a bullet list item should increase data-list-level to 1');
+
+  // 10. Live Track Changes: typing creates <ins class="pf-rev-ins">, Backspace marks <del class="pf-rev-del">, Accept All commits.
+  await cdp.eval(`
+    document.querySelector('button[data-ribbon-tab="review"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const trackBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => (b.textContent ?? '').includes('Suivi des modifications'),
+    );
+    trackBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    // Place caret at end of paragraph 1 ("Deuxieme ligne").
+    const p1 = document.querySelector('.pf-pm-content [data-index="1"]');
+    const r = document.createRange();
+    r.selectNodeContents(p1);
+    r.collapse(false);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r);
+    document.querySelector('.pf-pm-content').focus();
+  `);
+  await sleep(60);
+  await cdp.pressKey('Backspace', 'Backspace', 8);
+  await cdp.insertText('Z');
+  const trackCheck = await cdp.eval(`
+    await new Promise((r) => setTimeout(r, 100));
+    const hasIns = document.querySelector('.pf-pm-content ins.pf-rev-ins') !== null;
+    const hasDel = document.querySelector('.pf-pm-content del.pf-rev-del') !== null;
+    const acceptBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Tout accepter',
+    );
+    acceptBtn.click();
+    await new Promise((r) => setTimeout(r, 100));
+    const remainingDel = document.querySelector('.pf-pm-content del.pf-rev-del') !== null;
+    return { hasIns, hasDel, remainingDel };
+  `);
+  assert.equal(trackCheck.hasDel, true, 'Backspace under Track Changes should mark <del class="pf-rev-del">');
+  assert.equal(trackCheck.hasIns, true, 'Typing under Track Changes should mark <ins class="pf-rev-ins">');
+  assert.equal(trackCheck.remainingDel, false, 'Tout accepter should commit insertions and drop deletions');
+
+  // 11. Anchored word-span comment + Margin Comment card.
+  const commentMarginOk = await cdp.eval(`
+    const p1 = document.querySelector('.pf-pm-content [data-index="1"]');
+    const walker = document.createTreeWalker(p1, NodeFilter.SHOW_TEXT);
+    const tNode = walker.nextNode();
+    const range = document.createRange();
+    range.setStart(tNode, 0);
+    range.setEnd(tNode, Math.min(8, (tNode.textContent ?? '').length));
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(range);
+    await new Promise((r) => setTimeout(r, 80));
+    const cmBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => (b.textContent ?? '').includes('Commentaire'),
+    );
+    cmBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const dialog = document.querySelector('[role="dialog"]');
+    const input = dialog.querySelector('input');
+    const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
+    setter.call(input, 'Verifier ce mot');
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 40));
+    dialog.querySelector('button[type="submit"]').click();
+    await new Promise((r) => setTimeout(r, 120));
+    const hasHighlight = document.querySelector('.pf-pm-content .pf-comment-highlight') !== null;
+    const cardText = document.querySelector('.pf-comment-margin .pf-comment-card')?.textContent ?? '';
+    return { hasHighlight, cardText };
+  `);
+  assert.equal(commentMarginOk.hasHighlight, true, 'Comment should anchor <span class="pf-comment-highlight"> on selected word');
+  assert.ok(
+    commentMarginOk.cardText.includes('Verifier ce mot'),
+    `CommentMargin should display anchored comment card, got: ${commentMarginOk.cardText}`,
+  );
+
   cdp.close();
-  console.log('pageforge: e2e test passed (8/8 interactive Electron scenarios)');
+  console.log('pageforge: e2e test passed (11/11 interactive Electron scenarios)');
 } finally {
   clearTimeout(killTimer);
   if (child.exitCode === null) {

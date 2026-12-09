@@ -14,9 +14,19 @@
   },
   "dependencies": {
     "@pageforge/model": "workspace:*",
-    "@pageforge/spell": "workspace:*"
+    "@pageforge/spell": "workspace:*",
+    "prosemirror-commands": "^1.7.2",
+    "prosemirror-history": "^1.5.3",
+    "prosemirror-inputrules": "^1.7.0",
+    "prosemirror-keymap": "^1.2.3",
+    "prosemirror-model": "^1.25.13",
+    "prosemirror-state": "^1.4.4",
+    "prosemirror-tables": "^1.8.5",
+    "prosemirror-transform": "^1.12.8",
+    "prosemirror-view": "^1.44.2"
   },
   "devDependencies": {
+    "@pageforge/docx-io": "workspace:*",
     "@types/react": "^19.3.3",
     "@types/react-dom": "^19.3.0",
     "typescript": "^6.0.3"

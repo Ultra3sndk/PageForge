@@ -3,7 +3,7 @@
  * Références, Révision, Affichage) + quick-access toggles.
  */
 
-import type { Align, Paragraph, Section, StyleId } from '@pageforge/model';
+import type { Align, Section, StyleId } from '@pageforge/model';
 import type { SpellLocale } from '@pageforge/spell/browser';
 import type { ReactElement } from 'react';
 
@@ -49,6 +49,19 @@ export const RIBBON_TABS: ReadonlyArray<{ id: RibbonTab; label: string }> = [
 const FONTS = ['Calibri', 'Cambria', 'Georgia', 'Times New Roman', 'Arial', 'Courier New'];
 const SIZES = [9, 10, 11, 12, 14, 16, 18, 20, 24, 28, 36];
 
+export interface ActiveFormatState {
+  styleId: string;
+  align: Align | undefined;
+  listType: 'bullet' | 'number' | undefined;
+  bold: boolean;
+  italic: boolean;
+  underline: boolean;
+  strike: boolean;
+  font: string;
+  sizePt: number;
+  color: string;
+}
+
 export interface RibbonProps {
   activeTab: RibbonTab;
   onTabChange: (tab: RibbonTab) => void;
@@ -59,9 +72,8 @@ export interface RibbonProps {
   canRedo: boolean;
   onUndo: () => void;
   onRedo: () => void;
-  selectedParagraph: Paragraph | undefined;
+  activeFormat: ActiveFormatState;
   styleOptions: ReadonlyArray<{ id: string; label: string }>;
-  currentColor: string;
   onApplyStyle: (styleId: StyleId) => void;
   onApplyRunPatch: (patch: {
     font?: string;
@@ -135,9 +147,8 @@ export function Ribbon(props: RibbonProps): ReactElement {
     canRedo: canRedoNow,
     onUndo,
     onRedo,
-    selectedParagraph,
+    activeFormat,
     styleOptions,
-    currentColor,
     onApplyStyle,
     onApplyRunPatch,
     onApplyAlign,
@@ -277,7 +288,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
             <div className="pf-group">
               <select
                 aria-label="Style"
-                value={selectedParagraph?.styleId ?? 'Normal'}
+                value={activeFormat.styleId}
                 onChange={(e) => onApplyStyle(e.target.value)}
                 title={`Style (${mod}${altKey}0–3)`}
               >
@@ -289,7 +300,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
               </select>
               <select
                 aria-label="Police"
-                value={selectedParagraph?.runs[0]?.font ?? 'Calibri'}
+                value={activeFormat.font}
                 onChange={(e) => onApplyRunPatch({ font: e.target.value })}
               >
                 {FONTS.map((f) => (
@@ -300,7 +311,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
               </select>
               <select
                 aria-label="Taille"
-                value={String(selectedParagraph?.runs[0]?.sizePt ?? 11)}
+                value={String(activeFormat.sizePt)}
                 onChange={(e) => onApplyRunPatch({ sizePt: Number(e.target.value) })}
               >
                 {SIZES.map((s) => (
@@ -313,7 +324,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 type="color"
                 aria-label="Couleur"
                 title="Couleur du texte"
-                value={`#${currentColor}`}
+                value={`#${activeFormat.color}`}
                 onChange={(e) => onApplyRunPatch({ color: e.target.value.slice(1).toUpperCase() })}
               />
             </div>
@@ -321,40 +332,38 @@ export function Ribbon(props: RibbonProps): ReactElement {
             <div className="pf-group">
               <button
                 type="button"
-                className={`pf-fmt-btn pf-fmt-bold${selectedParagraph?.runs[0]?.bold === true ? ' active' : ''}`}
+                className={`pf-fmt-btn pf-fmt-bold${activeFormat.bold ? ' active' : ''}`}
                 title={`Gras (${mod}B)`}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onApplyRunPatch({ bold: !(selectedParagraph?.runs[0]?.bold === true) })}
+                onClick={() => onApplyRunPatch({ bold: !activeFormat.bold })}
               >
                 G
               </button>
               <button
                 type="button"
-                className={`pf-fmt-btn pf-fmt-italic${selectedParagraph?.runs[0]?.italic === true ? ' active' : ''}`}
+                className={`pf-fmt-btn pf-fmt-italic${activeFormat.italic ? ' active' : ''}`}
                 title={`Italique (${mod}I)`}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onApplyRunPatch({ italic: !(selectedParagraph?.runs[0]?.italic === true) })}
+                onClick={() => onApplyRunPatch({ italic: !activeFormat.italic })}
               >
                 I
               </button>
               <button
                 type="button"
-                className={`pf-fmt-btn pf-fmt-underline${selectedParagraph?.runs[0]?.underline === true ? ' active' : ''}`}
+                className={`pf-fmt-btn pf-fmt-underline${activeFormat.underline ? ' active' : ''}`}
                 title={`Souligné (${mod}U)`}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() =>
-                  onApplyRunPatch({ underline: !(selectedParagraph?.runs[0]?.underline === true) })
-                }
+                onClick={() => onApplyRunPatch({ underline: !activeFormat.underline })}
               >
                 S
               </button>
               <button
                 type="button"
-                className={`pf-fmt-btn pf-fmt-strike${selectedParagraph?.runs[0]?.strike === true ? ' active' : ''}`}
+                className={`pf-fmt-btn pf-fmt-strike${activeFormat.strike ? ' active' : ''}`}
                 aria-label="Barré"
                 title={`Barré (${mod}${shiftKey}X)`}
                 onMouseDown={(e) => e.preventDefault()}
-                onClick={() => onApplyRunPatch({ strike: !(selectedParagraph?.runs[0]?.strike === true) })}
+                onClick={() => onApplyRunPatch({ strike: !activeFormat.strike })}
               >
                 ab
               </button>
@@ -363,7 +372,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
             <div className="pf-group">
               <button
                 type="button"
-                className={selectedParagraph?.align === 'left' ? 'active' : ''}
+                className={activeFormat.align === 'left' ? 'active' : ''}
                 title={`Aligner à gauche (${mod}${shiftKey}L)`}
                 onClick={() => onApplyAlign('left')}
               >
@@ -372,7 +381,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
               </button>
               <button
                 type="button"
-                className={selectedParagraph?.align === 'center' ? 'active' : ''}
+                className={activeFormat.align === 'center' ? 'active' : ''}
                 title={`Centrer (${mod}${shiftKey}E)`}
                 onClick={() => onApplyAlign('center')}
               >
@@ -381,7 +390,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
               </button>
               <button
                 type="button"
-                className={selectedParagraph?.align === 'right' ? 'active' : ''}
+                className={activeFormat.align === 'right' ? 'active' : ''}
                 title={`Aligner à droite (${mod}${shiftKey}R)`}
                 onClick={() => onApplyAlign('right')}
               >
@@ -390,7 +399,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
               </button>
               <button
                 type="button"
-                className={selectedParagraph?.align === 'justify' ? 'active' : ''}
+                className={activeFormat.align === 'justify' ? 'active' : ''}
                 title={`Justifier (${mod}${shiftKey}J)`}
                 onClick={() => onApplyAlign('justify')}
               >
@@ -402,7 +411,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
             <div className="pf-group">
               <button
                 type="button"
-                className={selectedParagraph?.list?.type === 'bullet' ? 'active' : ''}
+                className={activeFormat.listType === 'bullet' ? 'active' : ''}
                 title={`Liste à puces (${mod}${shiftKey}8)`}
                 onClick={() => onToggleList('bullet')}
               >
@@ -411,7 +420,7 @@ export function Ribbon(props: RibbonProps): ReactElement {
               </button>
               <button
                 type="button"
-                className={selectedParagraph?.list?.type === 'number' ? 'active' : ''}
+                className={activeFormat.listType === 'number' ? 'active' : ''}
                 title={`Liste numérotée (${mod}${shiftKey}7)`}
                 onClick={() => onToggleList('number')}
               >

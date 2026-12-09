@@ -26,6 +26,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ChartView,
   CommandPalette,
+  CommentMargin,
   Editor,
   NavigationPane,
   PromptDialog,
@@ -34,6 +35,16 @@ import {
   ShortcutsDialog,
   ToolsPanel,
 } from '../src/index.js';
+
+function collectTsFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) out.push(...collectTsFiles(full));
+    else if (/\.(ts|tsx)$/.test(entry.name)) out.push(full);
+  }
+  return out;
+}
 
 const SRC_DIR = path.join(fileURLToPath(new URL('..', import.meta.url)), 'src');
 
@@ -159,6 +170,24 @@ describe('@pageforge/editor-ui', () => {
     expect(editorHtml).toContain('Source interne 2026');
     expect(editorHtml).toContain('Récents');
     expect(editorHtml).toContain('Modèles');
+
+    const withComment = addComment(doc, {
+      author: 'Ada',
+      text: 'Vérifier les chiffres',
+      startBlock: 0,
+      endBlock: 0,
+    }).document;
+    const marginHtml = renderToStaticMarkup(
+      createElement(CommentMargin, {
+        document: withComment,
+        activeCommentId: withComment.comments[0]?.id ?? null,
+        onSelectComment: () => undefined,
+        onChange: () => undefined,
+      }),
+    );
+    expect(marginHtml).toContain('pf-comment-margin');
+    expect(marginHtml).toContain('Vérifier les chiffres');
+    expect(marginHtml).toContain('Ada');
   });
 
   it('renders ReviewsPanel, ToolsPanel, and PromptDialog cleanly', () => {
@@ -237,10 +266,10 @@ describe('@pageforge/editor-ui', () => {
   });
 
   it('never calls window.prompt or imports Node-only @pageforge/spell in editor-ui/src', () => {
-    const files = readdirSync(SRC_DIR).filter((f) => /\.(ts|tsx)$/.test(f));
+    const files = collectTsFiles(SRC_DIR);
     expect(files.length).toBeGreaterThan(0);
     for (const file of files) {
-      const source = readFileSync(path.join(SRC_DIR, file), 'utf8');
+      const source = readFileSync(file, 'utf8');
       const withoutComments = source
         .replace(/\/\*[\s\S]*?\*\//g, '')
         .replace(/(^|\s)\/\/.*$/gm, '');

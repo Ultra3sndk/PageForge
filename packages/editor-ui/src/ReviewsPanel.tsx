@@ -23,11 +23,20 @@ export interface ReviewsPanelProps {
   onChange: (doc: DocumentModel) => void;
   selectedBlock: number;
   onRequestPrompt: (request: PromptRequest) => void;
+  /** Optional anchored comment handler (anchors to current ProseMirror word selection). */
+  onAddAnchoredComment?: (text: string) => void;
   onClose?: () => void;
 }
 
 export function ReviewsPanel(props: ReviewsPanelProps): ReactElement {
-  const { document: doc, onChange, selectedBlock, onRequestPrompt, onClose } = props;
+  const {
+    document: doc,
+    onChange,
+    selectedBlock,
+    onRequestPrompt,
+    onAddAnchoredComment,
+    onClose,
+  } = props;
 
   const addFn = () => {
     onRequestPrompt({
@@ -47,7 +56,11 @@ export function ReviewsPanel(props: ReviewsPanelProps): ReactElement {
     onRequestPrompt({
       title: 'Commentaire',
       placeholder: 'Votre commentaire…',
-      onSubmit: (text) =>
+      onSubmit: (text) => {
+        if (onAddAnchoredComment !== undefined) {
+          onAddAnchoredComment(text);
+          return;
+        }
         onChange(
           addComment(doc, {
             author: doc.meta.author ?? 'Auteur',
@@ -55,7 +68,8 @@ export function ReviewsPanel(props: ReviewsPanelProps): ReactElement {
             startBlock: selectedBlock,
             endBlock: selectedBlock,
           }).document,
-        ),
+        );
+      },
     });
   };
 

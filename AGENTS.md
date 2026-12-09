@@ -11,7 +11,7 @@ Toute la vérité documentaire réside dans `DocumentModel` (`@pageforge/model`)
 ## Stack
 
 - **Langage & outillage** : TypeScript `6.0.3` (ESM), monorepo `pnpm` (`packageManager: pnpm@11.7.0`, Node `>= 22.19`).
-- **Desktop & UI** : Electron `45.6.0`, React `19.3.1`, Vite `8.4.1`, `esbuild` `0.28.2`, `electron-builder` `26.18.0`.
+- **Desktop & UI** : Electron `45.6.0`, React `19.3.1`, ProseMirror (`prosemirror-state`/`model`/`view`/`tables`/`history`/`inputrules`), Vite `8.4.1`, `esbuild` `0.28.2`, `electron-builder` `26.18.0`.
 - **OOXML & formats** : `@xmldom/xmldom` `0.9.12`, `fflate` `0.8.3`.
 - **Correcteur** : `nspell` `2.1.5` + `dictionary-fr`, `dictionary-en`, `dictionary-de` + dictionnaire personnel `<userData>/user-dict.txt` (processus `main` uniquement).
 - **Export PDF** : LibreOffice headless (`soffice --headless --convert-to pdf:writer_pdf_Export:...`) appelé par `apps/desktop/src/main/libreoffice-pdf.ts`.
@@ -60,7 +60,7 @@ python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pagef
 - `packages/docx-io/src/` : `read.ts`, `write.ts`, `drawing.ts`, `xml.ts` (DOM `@xmldom/xmldom`), `zip.ts`, `report.ts` (`CompatibilityReport`), `schema.ts` (`SECTPR_CHILD_ORDER`, `validateDocxSchema`), `base64.ts`.
 - `packages/formats/src/` : `txt.ts`, `md.ts`, `html.ts`, `rtf.ts`, `odt.ts`.
 - `packages/spell/src/` : `/node` (`node.ts`, `dictionaries.ts`, `checker.ts`) et `/browser` (`browser.ts`, `grammar.ts`, `thesaurus.ts`, `checker-types.ts`).
-- `packages/editor-ui/src/` : `Editor.tsx`, `Ribbon.tsx`, `NavigationPane.tsx`, `ChartView.tsx`, `ReviewsPanel.tsx`, `ToolsPanel.tsx`, `PromptDialog.tsx`, `CommandPalette.tsx`, `styles.css`.
+- `packages/editor-ui/src/` : `Editor.tsx`, `Ribbon.tsx`, `NavigationPane.tsx`, `CommentMargin.tsx`, `ChartView.tsx`, `ReviewsPanel.tsx`, `ToolsPanel.tsx`, `PromptDialog.tsx`, `CommandPalette.tsx`, `pm/{schema,bridge,plugins,ProseMirrorEditor}.ts(x)`, `styles.css`.
 - `tools/` : `differential/` (`ooxml_stats.py`, égalité corpus), `docx-verify/`, `libreoffice/`, `word/`.
 - `fixtures/corpus/` : 25 `.docx` de non-régression.
 - `resources/fonts/` et `resources/icon/` : polices OFL et icônes.
@@ -104,13 +104,13 @@ python3 /Volumes/X/work/_standards/check_docs.py --project /Volumes/X/work/pagef
 
 ## État au 09/12/2026
 
-- **Version** : `0.1.0` — **Palier 1 livré** (Electron `45.6.0`, ruban 6 onglets, volet Navigation/Plan, graphiques SVG, fusion/scission/trame cellules + `Tab`, poignées souris dessins, auto-orthographe + menu contextuel, modèles, fichiers récents + `open-file` + glisser-déposer ; 27 fichiers Vitest / 272 tests + E2E Electron 8 scénarios).
+- **Version** : `0.1.0` — **Paliers 1 & 2 livrés** (Electron `45.6.0`, moteur **ProseMirror** + pont sans perte vers `DocumentModel`, formatage multi-paragraphes, copier-coller riche assaini, listes imbriquées multi-niveaux, `prosemirror-tables`, suivi temps réel `<ins>`/`<del>`, commentaires ancrés en marge `CommentMargin`, ruban 6 onglets, volet Plan, graphiques SVG, modèles, fichiers récents + `open-file` ; 28 fichiers Vitest / 276 tests + E2E Electron 11 scénarios).
 - **Contrôles vérifiés le 09/12/2026** :
   - `pnpm lint` : vert (`eslint + packaging + CSP checks`).
   - `pnpm typecheck` : vert (6 projets workspace + `tsconfig.tools.json`).
-  - `pnpm build` : vert (`main.js`, `preload.cjs`, bundle Vite avec code-splitting + `docx-worker.js` + polices TTF locales hors-ligne, 0 avertissement).
-  - `pnpm test` : Vitest **241 réussis / 31 ignorés opt-in** (dont `apps/desktop/test/main-security.test.ts` 5/5, `apps/desktop/test/pdf.test.ts` 8/8 incluant le filigrane VML, et `tools/differential/test/corpus-equality.test.ts` 75/75 actifs avec 25/25 parités PDF LibreOffice vs corpus original) + smoke Electron (`PAGEFORGE_SMOKE_OK`).
-  - `pnpm e2e` : **8/8 scénarios interactifs Electron réussis** (édition, compteur mots, gras sur sélection, annuler/rétablir, correcteur + clic droit menu contextuel + dictionnaire personnel, équation MathML, camembert SVG, filigrane via `PromptDialog`, ruban Insertion + tableau `Tab` + fusion `colSpan`, récupération `schemaVersion: 1`, Entrée/Retour arrière, colonnes CSS + volet Navigation/Plan).
+  - `pnpm build` : vert (`main.js`, `preload.cjs`, bundle Vite avec code-splitting `react-vendor`/`prosemirror-vendor`/`ooxml-vendor` + `docx-worker.js` + polices TTF locales hors-ligne, 0 avertissement).
+  - `pnpm test` : Vitest **245 réussis / 31 ignorés opt-in** (dont `packages/editor-ui/test/pm-bridge.test.ts` 4/4, `apps/desktop/test/main-security.test.ts` 5/5, `apps/desktop/test/pdf.test.ts` 8/8, et `tools/differential/test/corpus-equality.test.ts` 75/75 actifs avec 25/25 parités PDF LibreOffice vs corpus original) + smoke Electron (`PAGEFORGE_SMOKE_OK`).
+  - `pnpm e2e` : **11/11 scénarios interactifs Electron réussis** (saisie ProseMirror, formatage intra- et multi-paragraphes, annuler/rétablir, correcteur + clic droit + dico perso, équation MathML, camembert SVG, filigrane, `prosemirror-tables` `Tab` + fusion, récupération `schemaVersion: 1`, colonnes + Plan, listes imbriquées `- ` + `Tab`, suivi temps réel `<ins>`/`<del>` + `Tout accepter`, commentaire ancré + carte en marge).
   - `pnpm verify:libreoffice` (1/1) et `pnpm --filter @pageforge/desktop smoke:recovery` (`recovery smoke passed`) : verts.
   - `pnpm audit --prod` : 0 vulnérabilité en production/runtime.
 - **Documentation** : les 7 documents obligatoires du standard v1.1 (`README.md`, `AGENTS.md`, `docs/ARCHITECTURE.md`, `docs/EXPLOITATION.md`, `docs/UTILISATION.md`, `docs/FORMAT-DONNEES.md`, `docs/TESTS.md`), les guides complémentaires et la capture d’interface `docs/apercu.png` sont à jour ; `check_docs.py --strict` renvoie `[OK]` (0 erreur).

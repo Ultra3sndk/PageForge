@@ -1,19 +1,18 @@
 /**
- * Document editor driven by DocumentModel.
+ * Document editor driven by DocumentModel and backed by ProseMirror.
  *
- * The model is the source of truth. Structural commands and text edits preserve
- * runs, inline formatting, drawings, notes, comments, bookmarks, and fields.
+ * `DocumentModel` remains the sole source of truth. ProseMirror powers rich
+ * multi-paragraph editing, fine-grained history, sanitized rich paste,
+ * multi-level nested lists, `prosemirror-tables`, real-time Track Changes,
+ * and word-span anchored comments via a lossless bidirectional bridge.
  */
 
 import {
   acceptAllRevisions,
-  addComment,
   addEndnote,
   addFootnote,
   addIndexMark,
   addSection,
-  addTableColumn,
-  addTableRow,
   canRedo,
   canUndo,
   createDocumentFromTemplate,
@@ -22,12 +21,9 @@ import {
   DOCUMENT_TEMPLATES,
   documentPlainText,
   documentStats,
-  emptyParagraph,
   emuToPx,
   ensureHeaderFooter,
   findInDocument,
-  formatParagraphRange,
-  formatParagraphRuns,
   insertBlock,
   insertCaption,
   insertChart,
@@ -38,47 +34,33 @@ import {
   insertShape,
   insertTextBox,
   insertToc,
-  linearToOmml,
-  mergeTableCellsRight,
-  ommlToMathMl,
   pushHistory,
   redo,
   rejectAllRevisions,
-  removeTableColumn,
-  removeTableRow,
   replaceAllInDocument,
   resizeDrawing,
   setColumns,
   setDrawingWrap,
   setHeaderFooterModes,
   setOrientation,
-  setParagraphAlign,
-  setParagraphStyle,
   setSectionPageSetup,
-  setTableCellShading,
   setUniformPageBorder,
   setWatermark,
-  splitTableCell,
   undo,
   updateAllFields,
   updateHeaderFooterText,
-  updateParagraphTextPreservingRuns,
-  updateTableCellText,
   type Align,
   type Block,
+  type Comment,
   type DocumentModel,
   type DocumentTemplateId,
   type HistoryState,
-  type MediaItem,
   type Paragraph,
-  type Run,
   type StyleId,
   type WrapMode,
 } from '@pageforge/model';
 import { lookupSynonyms, type SpellLocale } from '@pageforge/spell/browser';
 import {
-  createElement,
-  memo,
   useCallback,
   useEffect,
   useId,
@@ -88,20 +70,16 @@ import {
   type ChangeEvent,
   type CSSProperties,
   type DragEvent as ReactDragEvent,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type MouseEvent as ReactMouseEvent,
-  type PointerEvent as ReactPointerEvent,
   type ReactElement,
-  type ReactNode,
 } from 'react';
 
-import { ChartView } from './ChartView.js';
 import {
   CommandPalette,
   ShortcutsDialog,
   type PaletteCommand,
   type ShortcutGroup,
 } from './CommandPalette.js';
+import { CommentMargin } from './CommentMargin.js';
 import {
   IconClose,
   IconCommand,
@@ -119,6 +97,11 @@ import {
   IconTemplate,
 } from './icons.js';
 import { NavigationPane } from './NavigationPane.js';
+import {
+  ProseMirrorEditor,
+  type PmSelectionState,
+  type ProseMirrorHandle,
+} from './pm/ProseMirrorEditor.js';
 import { PromptDialog, type PromptRequest } from './PromptDialog.js';
 import { ReviewsPanel } from './ReviewsPanel.js';
 import { Ribbon, type RibbonTab } from './Ribbon.js';
@@ -161,7 +144,7 @@ export interface SpellApi {
 }
 
 export interface EditorActions {
-  /** Flushes any uncommitted DOM edits into the DocumentModel and returns it. */
+  /** Flushes any uncommitted editor state into the DocumentModel and returns it. */
   flush: () => DocumentModel;
   undo: () => void;
   redo: () => void;
@@ -211,12 +194,12 @@ export interface EditorProps {
   onRegisterActions?: (actions: EditorActions | null) => void;
 }
 
-function normalizeHexColor(raw: string | undefined, fallback = '1a1f24'): string {
+function normalizeHexColor(raw: string | undefined, fallback = '1A1F24'): string {
   if (raw === undefined) return fallback;
   const cleaned = raw.replace(/^#/, '');
-  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) return cleaned;
+  if (/^[0-9a-fA-F]{6}$/.test(cleaned)) return cleaned.toUpperCase();
   if (/^[0-9a-fA-F]{3}$/.test(cleaned)) {
-    return `${cleaned[0]}${cleaned[0]}${cleaned[1]}${cleaned[1]}${cleaned[2]}${cleaned[2]}`;
+    return `${cleaned[0]}${cleaned[0]}${cleaned[1]}${cleaned[1]}${cleaned[2]}${cleaned[2]}`.toUpperCase();
   }
   return fallback;
 }
@@ -225,16 +208,19 @@ function baseNameOf(filePath: string): string {
   return filePath.split(/[/\\]/).pop() ?? filePath;
 }
 
-interface ParagraphSelectionRange {
-  blockIndex: number;
-  start: number;
-  end: number;
-}
-
-interface ActiveTableCell {
-  blockIndex: number;
-  rowIndex: number;
-  cellIndex: number;
+function nextCommentId(existing: readonly Comment[]): string {
+  const used = new Set(existing.map((c) => c.id));
+  let maxNum = 0;
+  for (const c of existing) {
+    const digits = c.id.replace(/\D/g, '');
+    if (digits.length > 0) {
+      const n = Number.parseInt(digits, 10);
+      if (Number.isFinite(n) && n > maxNum) maxNum = n;
+    }
+  }
+  let candidate = maxNum + 1;
+  while (used.has(`c${String(candidate)}`)) candidate += 1;
+  return `c${String(candidate)}`;
 }
 
 interface SpellContextMenuState {
@@ -244,105 +230,24 @@ interface SpellContextMenuState {
   suggestions: string[];
 }
 
-function captureParagraphSelection(
-  pageEl: HTMLElement | null,
-): { blockIndex: number; range: ParagraphSelectionRange | null } | null {
-  if (pageEl === null || typeof window === 'undefined') return null;
-  const sel = window.getSelection();
-  if (sel === null || sel.rangeCount === 0) return null;
-  const anchorNode = sel.anchorNode;
-  const el =
-    anchorNode instanceof Element
-      ? anchorNode
-      : anchorNode?.parentElement !== undefined
-        ? anchorNode.parentElement
-        : null;
-  const blockEl = el?.closest?.('[data-index]');
-  if (!(blockEl instanceof HTMLElement) || !pageEl.contains(blockEl)) return null;
-  const blockIndex = Number.parseInt(blockEl.dataset.index ?? '-1', 10);
-  if (!Number.isFinite(blockIndex) || blockIndex < 0) return null;
-  if (blockEl.dataset.kind !== 'paragraph' || sel.isCollapsed) {
-    return { blockIndex, range: null };
-  }
-  const domRange = sel.getRangeAt(0);
-  if (!blockEl.contains(domRange.startContainer) || !blockEl.contains(domRange.endContainer)) {
-    return { blockIndex, range: null };
-  }
-  const measureOffset = (targetNode: Node, targetOffset: number): number => {
-    let total = 0;
-    const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
-    let node = walker.nextNode();
-    while (node !== null) {
-      const parentEl = node.parentElement;
-      if (parentEl?.closest('[contenteditable="false"]') !== null) {
-        node = walker.nextNode();
-        continue;
-      }
-      if (node === targetNode) {
-        return total + Math.min(targetOffset, (node.textContent ?? '').length);
-      }
-      total += (node.textContent ?? '').length;
-      node = walker.nextNode();
-    }
-    return total;
-  };
-  const start = measureOffset(domRange.startContainer, domRange.startOffset);
-  const end = measureOffset(domRange.endContainer, domRange.endOffset);
-  if (end <= start) return { blockIndex, range: null };
-  return { blockIndex, range: { blockIndex, start, end } };
-}
-
-function placeCaretInBlock(
-  pageEl: HTMLElement | null,
-  blockIndex: number,
-  edge: 'start' | 'end',
-): void {
-  if (pageEl === null || typeof window === 'undefined') return;
-  const blockEl = pageEl.querySelector<HTMLElement>(`[data-index="${String(blockIndex)}"]`);
-  if (blockEl === null) return;
-  pageEl.focus();
-  const sel = window.getSelection();
-  if (sel === null) return;
-  const range = document.createRange();
-  if (edge === 'start') {
-    const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
-    const firstText = walker.nextNode();
-    if (firstText !== null) {
-      range.setStart(firstText, 0);
-    } else {
-      range.setStart(blockEl, 0);
-    }
-    range.collapse(true);
-  } else {
-    const walker = document.createTreeWalker(blockEl, NodeFilter.SHOW_TEXT);
-    let lastText: Node | null = null;
-    let node = walker.nextNode();
-    while (node !== null) {
-      if (node.parentElement?.closest('[contenteditable="false"]') === null) {
-        lastText = node;
-      }
-      node = walker.nextNode();
-    }
-    if (lastText !== null) {
-      range.setStart(lastText, (lastText.textContent ?? '').length);
-    } else {
-      range.setStart(blockEl, blockEl.childNodes.length);
-    }
-    range.collapse(true);
-  }
-  sel.removeAllRanges();
-  sel.addRange(range);
-}
-
-function focusTableCell(pageEl: HTMLElement | null, target: ActiveTableCell): void {
-  if (pageEl === null) return;
-  const td = pageEl.querySelector<HTMLElement>(
-    `[data-index="${String(target.blockIndex)}"] td[data-row="${String(target.rowIndex)}"][data-col="${String(target.cellIndex)}"]`,
-  );
-  if (td !== null) {
-    td.focus();
-  }
-}
+const DEFAULT_SELECTION_STATE: PmSelectionState = {
+  selectedBlockIndex: 0,
+  styleId: 'Normal',
+  align: undefined,
+  listType: undefined,
+  listLevel: 0,
+  bold: false,
+  italic: false,
+  underline: false,
+  strike: false,
+  font: 'Calibri',
+  sizePt: 11,
+  color: '1A1F24',
+  inTable: false,
+  activeCellShading: undefined,
+  canUndo: false,
+  canRedo: false,
+};
 
 export function Editor(props: EditorProps): ReactElement {
   const {
@@ -371,9 +276,10 @@ export function Editor(props: EditorProps): ReactElement {
   } = props;
 
   const [history, setHistory] = useState<HistoryState>(() => createHistory(doc));
-  const [selected, setSelected] = useState(0);
+  const [docResetKey, setDocResetKey] = useState(0);
+  const [pmSel, setPmSel] = useState<PmSelectionState>(DEFAULT_SELECTION_STATE);
   const [activeTab, setActiveTab] = useState<RibbonTab>('home');
-  const [activeCell, setActiveCell] = useState<ActiveTableCell | null>(null);
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [findOpen, setFindOpen] = useState(false);
   const [findQuery, setFindQuery] = useState('');
   const [replaceQuery, setReplaceQuery] = useState('');
@@ -382,7 +288,6 @@ export function Editor(props: EditorProps): ReactElement {
   const [spellIssues, setSpellIssues] = useState<SpellCheckResult['spelling']>([]);
   const [autoSpell, setAutoSpell] = useState(true);
   const [contextMenu, setContextMenu] = useState<SpellContextMenuState | null>(null);
-  const [liveDomStats, setLiveDomStats] = useState<{ words: number; characters: number } | null>(null);
   const [showNav, setShowNav] = useState(false);
   const [showReviews, setShowReviews] = useState(false);
   const [showTools, setShowTools] = useState(false);
@@ -394,17 +299,12 @@ export function Editor(props: EditorProps): ReactElement {
   const [themeMode, setThemeMode] = useState<ForgeThemeMode>(() => readStoredTheme());
   const [compareBaseline, setCompareBaseline] = useState<DocumentModel | null>(null);
   const [spellLocale, setSpellLocale] = useState<SpellLocale>('fr');
-  const [syncKey, setSyncKey] = useState(0);
   const [promptReq, setPromptReq] = useState<PromptRequest | null>(null);
 
-  const pageRef = useRef<HTMLDivElement>(null);
+  const pmRef = useRef<ProseMirrorHandle>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
   const findInputRef = useRef<HTMLInputElement>(null);
   const replaceInputRef = useRef<HTMLInputElement>(null);
-  const selectionRangeRef = useRef<ParagraphSelectionRange | null>(null);
-  const pendingCaretRef = useRef<{ blockIndex: number; edge: 'start' | 'end' } | null>(null);
-  const pendingCellFocusRef = useRef<ActiveTableCell | null>(null);
-  const selectedRef = useRef(selected);
   const dragDepthRef = useRef(0);
   const findId = useId();
   const lastExternal = useRef(doc);
@@ -413,23 +313,11 @@ export function Editor(props: EditorProps): ReactElement {
   const isMac = useMemo(() => isMacPlatform(), []);
   const mod = isMac ? '⌘' : 'Ctrl+';
 
-  useEffect(() => {
-    selectedRef.current = selected;
-  }, [selected]);
+  const selected = pmSel.selectedBlockIndex;
 
-  // Restore focus and caret/table cell after a contentEditable DOM resync.
   useEffect(() => {
-    const pendingCell = pendingCellFocusRef.current;
-    if (pendingCell !== null) {
-      pendingCellFocusRef.current = null;
-      focusTableCell(pageRef.current, pendingCell);
-      return;
-    }
-    const pending = pendingCaretRef.current;
-    if (pending === null) return;
-    pendingCaretRef.current = null;
-    placeCaretInBlock(pageRef.current, pending.blockIndex, pending.edge);
-  }, [syncKey]);
+    historyRef.current = history;
+  }, [history]);
 
   useEffect(() => {
     if (typeof document === 'undefined') return;
@@ -486,56 +374,52 @@ export function Editor(props: EditorProps): ReactElement {
     }
   }, []);
 
-  useEffect(() => {
-    historyRef.current = history;
-  }, [history]);
-
+  // External document replacement (Open / New / Template / Recovery).
   useEffect(() => {
     if (doc !== lastExternal.current) {
       lastExternal.current = doc;
       const fresh = createHistory(doc);
       historyRef.current = fresh;
-      selectionRangeRef.current = null;
       setHistory(fresh);
-      setSelected(0);
-      setActiveCell(null);
+      setDocResetKey((k) => k + 1);
+      setActiveCommentId(null);
       setCompareBaseline(null);
       setSpellHint('');
       setSpellIssues([]);
       setContextMenu(null);
-      setLiveDomStats(null);
       setMatchCount(0);
-      setSyncKey((k) => k + 1);
     }
   }, [doc]);
 
-  const preservePageFocusIfActive = useCallback(() => {
-    if (
-      pendingCaretRef.current === null &&
-      pendingCellFocusRef.current === null &&
-      typeof document !== 'undefined' &&
-      pageRef.current !== null &&
-      pageRef.current.contains(document.activeElement)
-    ) {
-      pendingCaretRef.current = { blockIndex: selectedRef.current, edge: 'end' };
-    }
-  }, []);
-
+  /** Commits an external/structural model mutation (panels, layout, insertions). */
   const commit = useCallback(
-    (next: DocumentModel, resyncDom = false) => {
-      if (resyncDom) preservePageFocusIfActive();
+    (next: DocumentModel) => {
       const updated = pushHistory(historyRef.current, next);
       historyRef.current = updated;
       lastExternal.current = updated.present;
       setHistory(updated);
-      setLiveDomStats(null);
-      if (resyncDom) setSyncKey((k) => k + 1);
       onChange(updated.present);
     },
-    [onChange, preservePageFocusIfActive],
+    [onChange],
+  );
+
+  /** Handles live edits emitted by ProseMirror without pushing duplicate history snapshots. */
+  const handlePmModelChange = useCallback(
+    (next: DocumentModel) => {
+      const updated: HistoryState = { ...historyRef.current, present: next };
+      historyRef.current = updated;
+      lastExternal.current = next;
+      setHistory(updated);
+      onChange(next);
+    },
+    [onChange],
   );
 
   const present = history.present;
+
+  const flushModel = useCallback((): DocumentModel => {
+    return pmRef.current?.flush() ?? historyRef.current.present;
+  }, []);
 
   // Debounced background as-you-type spellcheck.
   useEffect(() => {
@@ -558,151 +442,92 @@ export function Editor(props: EditorProps): ReactElement {
     return () => window.clearTimeout(timer);
   }, [autoSpell, present, spell, spellLocale]);
 
-  /**
-   * Synchronizes only paragraphs whose visible text actually changed in the
-   * contentEditable DOM, preserving formatting and non-text runs in every
-   * paragraph.
-   */
-  const flushDomEdits = useCallback((): DocumentModel => {
-    const root = pageRef.current;
-    const current = historyRef.current.present;
-    if (root === null) return current;
-    let changed = false;
-    const nextBody = [...current.body];
-    root
-      .querySelectorAll<HTMLElement>('[data-index][data-kind="paragraph"]')
-      .forEach((el) => {
-        const idx = Number.parseInt(el.dataset.index ?? '-1', 10);
-        const block = nextBody[idx];
-        if (block === undefined || block.type !== 'paragraph') return;
-        const domText = (el.innerText ?? el.textContent ?? '').replace(/\n$/, '');
-        const modelText = block.runs.map((r) => r.text).join('');
-        if (domText !== modelText) {
-          nextBody[idx] = updateParagraphTextPreservingRuns(block, domText);
-          changed = true;
-        }
-      });
-    if (!changed) return current;
-    const nextDoc: DocumentModel = { ...current, body: nextBody };
-    commit(nextDoc);
-    return nextDoc;
-  }, [commit]);
-
   const doUndo = useCallback(() => {
+    if (pmRef.current?.undo() === true) return;
     const current = historyRef.current;
     if (!canUndo(current)) return;
-    preservePageFocusIfActive();
     const next = undo(current);
     historyRef.current = next;
     lastExternal.current = next.present;
     setHistory(next);
-    setSyncKey((k) => k + 1);
     onChange(next.present);
-  }, [onChange, preservePageFocusIfActive]);
+  }, [onChange]);
 
   const doRedo = useCallback(() => {
+    if (pmRef.current?.redo() === true) return;
     const current = historyRef.current;
     if (!canRedo(current)) return;
-    preservePageFocusIfActive();
     const next = redo(current);
     historyRef.current = next;
     lastExternal.current = next.present;
     setHistory(next);
-    setSyncKey((k) => k + 1);
     onChange(next.present);
-  }, [onChange, preservePageFocusIfActive]);
+  }, [onChange]);
 
-  const applyStyle = useCallback(
-    (styleId: StyleId) => {
-      commit(setParagraphStyle(flushDomEdits(), selected, styleId), true);
-    },
-    [commit, flushDomEdits, selected],
-  );
+  const applyStyle = useCallback((styleId: StyleId) => {
+    pmRef.current?.applyStyle(styleId);
+  }, []);
 
-  const applyAlign = useCallback(
-    (align: Align) => {
-      commit(setParagraphAlign(flushDomEdits(), selected, align));
-    },
-    [commit, flushDomEdits, selected],
-  );
+  const applyAlign = useCallback((align: Align) => {
+    pmRef.current?.applyAlign(align);
+  }, []);
 
   const applyRunPatch = useCallback(
-    (patch: Omit<Run, 'text'>) => {
-      const cur = flushDomEdits();
-      const captured = captureParagraphSelection(pageRef.current);
-      const activeRange = captured?.range ?? selectionRangeRef.current;
-      if (
-        activeRange !== null &&
-        activeRange.blockIndex === selected &&
-        activeRange.end > activeRange.start
-      ) {
-        selectionRangeRef.current = null;
-        commit(
-          formatParagraphRange(cur, selected, activeRange.start, activeRange.end, patch),
-          true,
-        );
-        return;
+    (patch: {
+      font?: string;
+      sizePt?: number;
+      color?: string;
+      bold?: boolean;
+      italic?: boolean;
+      underline?: boolean;
+      strike?: boolean;
+    }) => {
+      if (patch.bold !== undefined) pmRef.current?.toggleMark('bold');
+      if (patch.italic !== undefined) pmRef.current?.toggleMark('italic');
+      if (patch.underline !== undefined) pmRef.current?.toggleMark('underline');
+      if (patch.strike !== undefined) pmRef.current?.toggleMark('strike');
+      if (patch.font !== undefined || patch.sizePt !== undefined || patch.color !== undefined) {
+        pmRef.current?.applyTextStyle({
+          font: patch.font,
+          sizePt: patch.sizePt,
+          color: patch.color,
+        });
       }
-      commit(formatParagraphRuns(cur, selected, patch), true);
     },
-    [commit, flushDomEdits, selected],
+    [],
   );
 
-  const toggleList = useCallback(
-    (type: 'bullet' | 'number') => {
-      const cur = flushDomEdits();
-      const block = cur.body[selected];
-      if (block === undefined || block.type !== 'paragraph') return;
-      const nextList = block.list?.type === type ? undefined : ({ type, level: 0 } as const);
-      const nextBody = [...cur.body];
-      nextBody[selected] = { ...block, list: nextList, pPrRawXml: undefined };
-      commit({ ...cur, body: nextBody });
-    },
-    [commit, flushDomEdits, selected],
-  );
+  const toggleList = useCallback((type: 'bullet' | 'number') => {
+    pmRef.current?.toggleList(type);
+  }, []);
 
   const increaseIndent = useCallback(() => {
-    const cur = flushDomEdits();
-    const block = cur.body[selected];
-    if (block?.type !== 'paragraph') return;
-    const indent = { ...(block.indent ?? {}), left: (block.indent?.left ?? 0) + 720 };
-    const nextBody = [...cur.body];
-    nextBody[selected] = { ...block, indent, pPrRawXml: undefined };
-    commit({ ...cur, body: nextBody });
-  }, [commit, flushDomEdits, selected]);
+    pmRef.current?.increaseIndent();
+  }, []);
 
   const applyDoubleLineSpacing = useCallback(() => {
-    const cur = flushDomEdits();
-    const block = cur.body[selected];
-    if (block?.type !== 'paragraph') return;
-    const nextBody = [...cur.body];
-    nextBody[selected] = {
-      ...block,
-      spacing: { ...(block.spacing ?? {}), line: 480, lineRule: 'auto' },
-      pPrRawXml: undefined,
-    };
-    commit({ ...cur, body: nextBody });
-  }, [commit, flushDomEdits, selected]);
+    pmRef.current?.applyDoubleLineSpacing();
+  }, []);
 
   const onFind = useCallback(() => {
-    const cur = flushDomEdits();
+    const cur = flushModel();
     const matches = findInDocument(cur, findQuery, { caseSensitive: false });
     setMatchCount(matches.length);
     const first = matches[0];
-    if (first !== undefined) setSelected(first.blockIndex);
-  }, [findQuery, flushDomEdits]);
+    if (first !== undefined) pmRef.current?.selectBlock(first.blockIndex);
+  }, [findQuery, flushModel]);
 
   const onReplaceAll = useCallback(() => {
-    const cur = flushDomEdits();
+    const cur = flushModel();
     const result = replaceAllInDocument(cur, findQuery, replaceQuery, {
       caseSensitive: false,
     });
-    if (result.count > 0) commit(result.document, true);
+    if (result.count > 0) commit(result.document);
     setMatchCount(result.count);
-  }, [commit, findQuery, flushDomEdits, replaceQuery]);
+  }, [commit, findQuery, flushModel, replaceQuery]);
 
   const insertTable = useCallback(() => {
-    const cur = flushDomEdits();
+    const cur = flushModel();
     const table: Block = {
       type: 'table',
       rows: [
@@ -720,87 +545,99 @@ export function Editor(props: EditorProps): ReactElement {
         },
       ],
     };
-    commit(insertBlock(cur, selected + 1, table), true);
-  }, [commit, flushDomEdits, selected]);
+    commit(insertBlock(cur, selected + 1, table));
+  }, [commit, flushModel, selected]);
 
   const insertPageBreak = useCallback(() => {
-    commit(insertBlock(flushDomEdits(), selected + 1, { type: 'pageBreak' }), true);
-  }, [commit, flushDomEdits, selected]);
+    commit(insertBlock(flushModel(), selected + 1, { type: 'pageBreak' }));
+  }, [commit, flushModel, selected]);
 
   const insertTocBlock = useCallback(() => {
-    commit(updateAllFields(insertToc(flushDomEdits(), selected + 1, 3)), true);
-  }, [commit, flushDomEdits, selected]);
+    commit(updateAllFields(insertToc(flushModel(), selected + 1, 3)));
+  }, [commit, flushModel, selected]);
 
   const insertLink = useCallback(() => {
     setPromptReq({
       title: 'URL du lien',
       defaultValue: 'https://',
       placeholder: 'https://exemple.fr',
-      onSubmit: (href) => applyRunPatch({ link: href }),
+      onSubmit: (href) => pmRef.current?.applyLink(href),
     });
-  }, [applyRunPatch]);
+  }, []);
 
   const insertFootnotePrompt = useCallback(() => {
     setPromptReq({
       title: 'Note de bas de page',
       placeholder: 'Texte de la note…',
-      onSubmit: (text) => commit(addFootnote(flushDomEdits(), text, selected).document, true),
+      onSubmit: (text) => commit(addFootnote(flushModel(), text, selected).document),
     });
-  }, [commit, flushDomEdits, selected]);
+  }, [commit, flushModel, selected]);
 
   const insertEndnotePrompt = useCallback(() => {
     setPromptReq({
       title: 'Note de fin',
       placeholder: 'Texte de la note de fin…',
-      onSubmit: (text) => commit(addEndnote(flushDomEdits(), text, selected).document, true),
+      onSubmit: (text) => commit(addEndnote(flushModel(), text, selected).document),
     });
-  }, [commit, flushDomEdits, selected]);
+  }, [commit, flushModel, selected]);
+
+  /** Anchors a new comment directly to the active ProseMirror word selection (or current paragraph). */
+  const addAnchoredComment = useCallback(
+    (text: string) => {
+      const cur = flushModel();
+      const id = nextCommentId(cur.comments);
+      const anchored = pmRef.current?.anchorComment(id) ?? {
+        startBlock: selected,
+        endBlock: selected,
+        excerpt: '',
+      };
+      const flushed = flushModel();
+      const comment: Comment = {
+        id,
+        author: flushed.meta.author ?? 'Auteur',
+        dateIso: new Date().toISOString(),
+        blocks: [{ type: 'paragraph', runs: [{ text }] }],
+        startBlock: anchored.startBlock,
+        endBlock: anchored.endBlock,
+      };
+      commit({ ...flushed, comments: [...flushed.comments, comment] });
+      setActiveCommentId(id);
+    },
+    [commit, flushModel, selected],
+  );
 
   const insertCommentPrompt = useCallback(() => {
     setPromptReq({
       title: 'Nouveau commentaire',
       placeholder: 'Votre commentaire…',
-      onSubmit: (text) => {
-        const cur = flushDomEdits();
-        commit(
-          addComment(cur, {
-            author: cur.meta.author ?? 'Auteur',
-            text,
-            startBlock: selected,
-            endBlock: selected,
-          }).document,
-          true,
-        );
-        setShowReviews(true);
-      },
+      onSubmit: (text) => addAnchoredComment(text),
     });
-  }, [commit, flushDomEdits, selected]);
+  }, [addAnchoredComment]);
 
   const quickEquationPrompt = useCallback(() => {
     setPromptReq({
       title: 'Équation mathématique (OMML)',
       defaultValue: 'E = mc^2',
       placeholder: 'Ex: a/b, sqrt(x), E = mc^2',
-      onSubmit: (linear) => commit(insertEquation(flushDomEdits(), selected + 1, linear), true),
+      onSubmit: (linear) => commit(insertEquation(flushModel(), selected + 1, linear)),
     });
-  }, [commit, flushDomEdits, selected]);
+  }, [commit, flushModel, selected]);
 
   const quickInsertChart = useCallback(() => {
     commit(
-      insertChart(flushDomEdits(), selected + 1, {
+      insertChart(flushModel(), selected + 1, {
         title: 'Synthèse',
         chartType: 'bar',
         categories: ['T1', 'T2', 'T3', 'T4'],
         series: [{ name: 'Valeurs', values: [14, 22, 18, 29] }],
       }),
-      true,
     );
-  }, [commit, flushDomEdits, selected]);
+  }, [commit, flushModel, selected]);
 
   const setColumnsCount = useCallback(
     (count: number, separator = false) => {
       commit(
-        setColumns(flushDomEdits(), 0, {
+        setColumns(flushModel(), 0, {
           count,
           spaceTwips: 720,
           equalWidth: true,
@@ -808,29 +645,29 @@ export function Editor(props: EditorProps): ReactElement {
         }),
       );
     },
-    [commit, flushDomEdits],
+    [commit, flushModel],
   );
 
   const setMarginsPreset = useCallback(
     (preset: 'normal' | 'narrow' | 'wide') => {
       const value = preset === 'narrow' ? 720 : preset === 'wide' ? 1800 : 1440;
       commit(
-        setSectionPageSetup(flushDomEdits(), 0, {
+        setSectionPageSetup(flushModel(), 0, {
           margins: { top: value, right: value, bottom: value, left: value },
         }),
       );
     },
-    [commit, flushDomEdits],
+    [commit, flushModel],
   );
 
   const setWatermarkPrompt = useCallback(() => {
     setPromptReq({
       title: 'Texte du filigrane',
       defaultValue: present.sections[0]?.pageSetup.watermark?.text ?? 'CONFIDENTIEL',
-      placeholder: 'Laisser vide ou saisir le texte…',
+      placeholder: 'Saisir le texte du filigrane…',
       onSubmit: (text) =>
         commit(
-          setWatermark(flushDomEdits(), 0, {
+          setWatermark(flushModel(), 0, {
             kind: 'text',
             text,
             opacity: 0.3,
@@ -839,10 +676,10 @@ export function Editor(props: EditorProps): ReactElement {
           }),
         ),
     });
-  }, [commit, flushDomEdits, present.sections]);
+  }, [commit, flushModel, present.sections]);
 
   const togglePageBorder = useCallback(() => {
-    const cur = flushDomEdits();
+    const cur = flushModel();
     const existing = cur.sections[0]?.pageSetup.pageBorders;
     if (existing !== undefined) {
       commit(setSectionPageSetup(cur, 0, { pageBorders: undefined }));
@@ -856,16 +693,16 @@ export function Editor(props: EditorProps): ReactElement {
         space: 24,
       }),
     );
-  }, [commit, flushDomEdits]);
+  }, [commit, flushModel]);
 
   const toggleHeaderFooterMode = useCallback(
     (mode: 'titlePage' | 'differentOddEven') => {
-      const cur = ensureHeaderFooter(flushDomEdits(), 0);
+      const cur = ensureHeaderFooter(flushModel(), 0);
       const sec = cur.sections[0];
       if (sec === undefined) return;
       commit(setHeaderFooterModes(cur, 0, { [mode]: !(sec[mode] === true) }));
     },
-    [commit, flushDomEdits],
+    [commit, flushModel],
   );
 
   const toggleOrientation = useCallback(() => {
@@ -873,21 +710,21 @@ export function Editor(props: EditorProps): ReactElement {
       onToggleOrientation();
       return;
     }
-    const cur = flushDomEdits();
+    const cur = flushModel();
     const current = cur.sections[0]?.pageSetup.orientation ?? 'portrait';
     commit(setOrientation(cur, 0, current === 'portrait' ? 'landscape' : 'portrait'));
-  }, [commit, flushDomEdits, onToggleOrientation]);
+  }, [commit, flushModel, onToggleOrientation]);
 
   const insertCaptionPrompt = useCallback(() => {
     setPromptReq({
       title: 'Texte de la légende (Figure)',
       defaultValue: 'Illustration',
-      onSubmit: (text) => commit(insertCaption(flushDomEdits(), selected + 1, 'Figure', text), true),
+      onSubmit: (text) => commit(insertCaption(flushModel(), selected + 1, 'Figure', text)),
     });
-  }, [commit, flushDomEdits, selected]);
+  }, [commit, flushModel, selected]);
 
   const insertCrossRefPrompt = useCallback(() => {
-    const cur = flushDomEdits();
+    const cur = flushModel();
     const firstBm = cur.body.find((b) => b.type === 'paragraph' && b.bookmark !== undefined);
     const defaultTarget =
       firstBm?.type === 'paragraph' && firstBm.bookmark !== undefined ? firstBm.bookmark : '_Toc1';
@@ -897,24 +734,23 @@ export function Editor(props: EditorProps): ReactElement {
       onSubmit: (target) =>
         commit(
           updateAllFields(
-            insertCrossRef(flushDomEdits(), selected + 1, {
+            insertCrossRef(flushModel(), selected + 1, {
               target,
               kind: 'bookmark',
               display: 'text',
             }),
           ),
-          true,
         ),
     });
-  }, [commit, flushDomEdits, selected]);
+  }, [commit, flushModel, selected]);
 
   const addIndexTermPrompt = useCallback(() => {
     setPromptReq({
       title: 'Terme à indexer',
       placeholder: 'Mot-clé…',
-      onSubmit: (term) => commit(addIndexMark(flushDomEdits(), { term, blockIndex: selected })),
+      onSubmit: (term) => commit(addIndexMark(flushModel(), { term, blockIndex: selected })),
     });
-  }, [commit, flushDomEdits, selected]);
+  }, [commit, flushModel, selected]);
 
   const onImageFilePicked = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -926,7 +762,7 @@ export function Editor(props: EditorProps): ReactElement {
       const comma = result.indexOf(',');
       if (comma < 0) return;
       const dataBase64 = result.slice(comma + 1);
-      const cur = flushDomEdits();
+      const cur = flushModel();
       commit(
         insertImage(cur, {
           at: selected + 1,
@@ -934,7 +770,6 @@ export function Editor(props: EditorProps): ReactElement {
           contentType: file.type || 'image/png',
           alt: file.name,
         }),
-        true,
       );
     };
     reader.readAsDataURL(file);
@@ -944,7 +779,7 @@ export function Editor(props: EditorProps): ReactElement {
     (overrideDoc?: DocumentModel) => {
       const reqId = spellSeqRef.current + 1;
       spellSeqRef.current = reqId;
-      const cur = overrideDoc ?? flushDomEdits();
+      const cur = overrideDoc ?? flushModel();
       void (async () => {
         try {
           const parts: string[] = [];
@@ -978,20 +813,20 @@ export function Editor(props: EditorProps): ReactElement {
         }
       })();
     },
-    [flushDomEdits, selected, spell, spellLocale],
+    [flushModel, selected, spell, spellLocale],
   );
 
   const applySpellSuggestion = useCallback(
     (wrongWord: string, suggestion: string) => {
-      const cur = flushDomEdits();
+      const cur = flushModel();
       const replaced = replaceAllInDocument(cur, wrongWord, suggestion, { caseSensitive: true });
       if (replaced.count > 0) {
-        commit(replaced.document, true);
+        commit(replaced.document);
         setSpellIssues((prev) => prev.filter((item) => item.word !== wrongWord));
       }
       setContextMenu(null);
     },
-    [commit, flushDomEdits],
+    [commit, flushModel],
   );
 
   const addWordToUserDict = useCallback(
@@ -1003,115 +838,39 @@ export function Editor(props: EditorProps): ReactElement {
           setSpellIssues((prev) =>
             prev.filter((item) => item.word.toLowerCase() !== word.toLowerCase()),
           );
-          checkSpelling(historyRef.current.present);
+          checkSpelling(flushModel());
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           setSpellHint(`Erreur dictionnaire : ${msg}`);
         }
       })();
     },
-    [checkSpelling, spell, spellLocale],
+    [checkSpelling, flushModel, spell, spellLocale],
   );
 
-  const onUpdateTableCell = useCallback(
-    (blockIndex: number, rowIndex: number, cellIndex: number, text: string) => {
-      const cur = historyRef.current.present;
-      const next = updateTableCellText(cur, blockIndex, rowIndex, cellIndex, text);
-      if (next !== cur) commit(next);
+  const handleSpellContextMenu = useCallback(
+    (word: string, x: number, y: number) => {
+      const issue = spellIssues.find((s) => s.word.toLowerCase() === word.toLowerCase());
+      setContextMenu({
+        x,
+        y,
+        word,
+        suggestions: issue?.suggestions.slice(0, 5) ?? [],
+      });
     },
-    [commit],
-  );
-
-  const onTableAction = useCallback(
-    (
-      blockIndex: number,
-      action: 'addRow' | 'delRow' | 'addCol' | 'delCol' | 'mergeRight' | 'splitCell',
-    ) => {
-      const cur = flushDomEdits();
-      const tbl = cur.body[blockIndex];
-      if (tbl?.type !== 'table') return;
-      const cellTarget =
-        activeCell !== null && activeCell.blockIndex === blockIndex
-          ? activeCell
-          : { blockIndex, rowIndex: 0, cellIndex: 0 };
-      const next =
-        action === 'addRow'
-          ? addTableRow(cur, blockIndex)
-          : action === 'delRow'
-            ? removeTableRow(cur, blockIndex, tbl.rows.length - 1)
-            : action === 'addCol'
-              ? addTableColumn(cur, blockIndex)
-              : action === 'delCol'
-                ? removeTableColumn(cur, blockIndex, (tbl.rows[0]?.cells.length ?? 1) - 1)
-                : action === 'mergeRight'
-                  ? mergeTableCellsRight(cur, blockIndex, cellTarget.rowIndex, cellTarget.cellIndex)
-                  : splitTableCell(cur, blockIndex, cellTarget.rowIndex, cellTarget.cellIndex);
-      if (next !== cur) commit(next, true);
-    },
-    [activeCell, commit, flushDomEdits],
-  );
-
-  const onCellShading = useCallback(
-    (blockIndex: number, rowIndex: number, cellIndex: number, hex: string | undefined) => {
-      const cur = flushDomEdits();
-      const next = setTableCellShading(cur, blockIndex, rowIndex, cellIndex, hex);
-      if (next !== cur) commit(next, true);
-    },
-    [commit, flushDomEdits],
-  );
-
-  const onTableTab = useCallback(
-    (blockIndex: number, rowIndex: number, cellIndex: number, backwards: boolean) => {
-      const cur = historyRef.current.present;
-      const tbl = cur.body[blockIndex];
-      if (tbl?.type !== 'table') return;
-      const row = tbl.rows[rowIndex];
-      if (row === undefined) return;
-      if (backwards) {
-        if (cellIndex > 0) {
-          const target = { blockIndex, rowIndex, cellIndex: cellIndex - 1 };
-          setActiveCell(target);
-          focusTableCell(pageRef.current, target);
-        } else if (rowIndex > 0) {
-          const prevRow = tbl.rows[rowIndex - 1]!;
-          const target = {
-            blockIndex,
-            rowIndex: rowIndex - 1,
-            cellIndex: Math.max(0, prevRow.cells.length - 1),
-          };
-          setActiveCell(target);
-          focusTableCell(pageRef.current, target);
-        }
-        return;
-      }
-      if (cellIndex + 1 < row.cells.length) {
-        const target = { blockIndex, rowIndex, cellIndex: cellIndex + 1 };
-        setActiveCell(target);
-        focusTableCell(pageRef.current, target);
-      } else if (rowIndex + 1 < tbl.rows.length) {
-        const target = { blockIndex, rowIndex: rowIndex + 1, cellIndex: 0 };
-        setActiveCell(target);
-        focusTableCell(pageRef.current, target);
-      } else {
-        const target = { blockIndex, rowIndex: tbl.rows.length, cellIndex: 0 };
-        pendingCellFocusRef.current = target;
-        setActiveCell(target);
-        commit(addTableRow(cur, blockIndex), true);
-      }
-    },
-    [commit],
+    [spellIssues],
   );
 
   const onDrawingWrapChange = useCallback(
     (blockIndex: number, wrap: WrapMode) => {
-      commit(setDrawingWrap(flushDomEdits(), blockIndex, wrap), true);
+      commit(setDrawingWrap(flushModel(), blockIndex, wrap));
     },
-    [commit, flushDomEdits],
+    [commit, flushModel],
   );
 
   const onDrawingResize = useCallback(
     (blockIndex: number, scaleDelta: number) => {
-      const cur = flushDomEdits();
+      const cur = flushModel();
       const block = cur.body[blockIndex];
       if (block === undefined) return;
       let w: number;
@@ -1125,40 +884,36 @@ export function Editor(props: EditorProps): ReactElement {
       } else {
         return;
       }
-      commit(
-        resizeDrawing(cur, blockIndex, Math.round(w * scaleDelta), Math.round(h * scaleDelta)),
-        true,
-      );
+      commit(resizeDrawing(cur, blockIndex, Math.round(w * scaleDelta), Math.round(h * scaleDelta)));
     },
-    [commit, flushDomEdits],
+    [commit, flushModel],
   );
 
   const onDrawingSetSize = useCallback(
     (blockIndex: number, widthPx: number, heightPx: number) => {
-      const cur = flushDomEdits();
       commit(
-        resizeDrawing(cur, blockIndex, Math.max(24, Math.round(widthPx)), Math.max(24, Math.round(heightPx))),
-        true,
+        resizeDrawing(
+          flushModel(),
+          blockIndex,
+          Math.max(24, Math.round(widthPx)),
+          Math.max(24, Math.round(heightPx)),
+        ),
       );
     },
-    [commit, flushDomEdits],
+    [commit, flushModel],
   );
 
   const onUpdateHeaderFooter = useCallback(
     (slot: 'header' | 'footer', text: string) => {
-      const cur = historyRef.current.present;
+      const cur = flushModel();
       const next = updateHeaderFooterText(cur, 0, slot, text);
       if (next !== cur) commit(next);
     },
-    [commit],
+    [commit, flushModel],
   );
 
   const onSelectHeading = useCallback((blockIndex: number) => {
-    setSelected(blockIndex);
-    const el = pageRef.current?.querySelector<HTMLElement>(
-      `[data-index="${String(blockIndex)}"]`,
-    );
-    el?.scrollIntoView?.({ block: 'center', behavior: 'smooth' });
+    pmRef.current?.selectBlock(blockIndex);
   }, []);
 
   const handleTemplateSelect = useCallback(
@@ -1168,32 +923,11 @@ export function Editor(props: EditorProps): ReactElement {
         onCreateFromTemplate(templateId);
         return;
       }
-      commit(createDocumentFromTemplate(templateId), true);
-      setSelected(0);
+      const next = createDocumentFromTemplate(templateId);
+      setDocResetKey((k) => k + 1);
+      commit(next);
     },
     [commit, onCreateFromTemplate],
-  );
-
-  const handlePageContextMenu = useCallback(
-    (e: ReactMouseEvent<HTMLDivElement>) => {
-      const target = e.target instanceof Element ? e.target : null;
-      const markEl = target?.closest('mark.pf-misspelled');
-      if (markEl === null || markEl === undefined) {
-        setContextMenu(null);
-        return;
-      }
-      const word = (markEl.textContent ?? '').trim();
-      if (word === '') return;
-      e.preventDefault();
-      const issue = spellIssues.find((s) => s.word.toLowerCase() === word.toLowerCase());
-      setContextMenu({
-        x: e.clientX,
-        y: e.clientY,
-        word,
-        suggestions: issue?.suggestions.slice(0, 5) ?? [],
-      });
-    },
-    [spellIssues],
   );
 
   const handleShellDragEnter = useCallback(
@@ -1243,7 +977,7 @@ export function Editor(props: EditorProps): ReactElement {
   useEffect(() => {
     if (onRegisterActions === undefined) return;
     onRegisterActions({
-      flush: flushDomEdits,
+      flush: flushModel,
       undo: doUndo,
       redo: doRedo,
       openFind: openFindBar,
@@ -1255,10 +989,7 @@ export function Editor(props: EditorProps): ReactElement {
       openShortcuts: () => setShortcutsOpen(true),
     });
     return () => onRegisterActions(null);
-  }, [onRegisterActions, flushDomEdits, doUndo, doRedo, openFindBar, checkSpelling]);
-
-  const selectedBlock = present.body[selected];
-  const selectedParagraph = selectedBlock?.type === 'paragraph' ? selectedBlock : undefined;
+  }, [onRegisterActions, flushModel, doUndo, doRedo, openFindBar, checkSpelling]);
 
   // Global keyboard shortcuts (works inside Electron and standalone webview).
   useEffect(() => {
@@ -1319,149 +1050,6 @@ export function Editor(props: EditorProps): ReactElement {
     return () => window.removeEventListener('keydown', onWindowKeyDown);
   }, [checkSpelling, findOpen, openFindBar, paletteOpen, promptReq, shortcutsOpen]);
 
-  const handlePageKeyDown = (e: ReactKeyboardEvent<HTMLDivElement>) => {
-    const targetEl = e.target instanceof HTMLElement ? e.target : null;
-    const inSubEditor =
-      targetEl?.closest('td, .pf-header-edit, .pf-footer-edit') !== null;
-
-    if (e.metaKey || e.ctrlKey) {
-      const key = e.key.toLowerCase();
-      if (key === 'z') {
-        e.preventDefault();
-        if (e.shiftKey) doRedo();
-        else doUndo();
-        return;
-      }
-      if (key === 'y' && !e.shiftKey) {
-        e.preventDefault();
-        doRedo();
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 'b' && !inSubEditor) {
-        e.preventDefault();
-        applyRunPatch({ bold: !(selectedParagraph?.runs[0]?.bold === true) });
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 'i' && !inSubEditor) {
-        e.preventDefault();
-        applyRunPatch({ italic: !(selectedParagraph?.runs[0]?.italic === true) });
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 'u' && !inSubEditor) {
-        e.preventDefault();
-        applyRunPatch({ underline: !(selectedParagraph?.runs[0]?.underline === true) });
-        return;
-      }
-      if (e.shiftKey && !e.altKey && key === 'x' && !inSubEditor) {
-        e.preventDefault();
-        applyRunPatch({ strike: !(selectedParagraph?.runs[0]?.strike === true) });
-        return;
-      }
-      if (!e.shiftKey && !e.altKey && key === 'k' && !inSubEditor) {
-        e.preventDefault();
-        insertLink();
-        return;
-      }
-      if (e.altKey && !e.shiftKey && !inSubEditor) {
-        if (e.code === 'Digit0' || key === '0') {
-          e.preventDefault();
-          applyStyle('Normal');
-          return;
-        }
-        if (e.code === 'Digit1' || key === '1') {
-          e.preventDefault();
-          applyStyle('Heading1');
-          return;
-        }
-        if (e.code === 'Digit2' || key === '2') {
-          e.preventDefault();
-          applyStyle('Heading2');
-          return;
-        }
-        if (e.code === 'Digit3' || key === '3') {
-          e.preventDefault();
-          applyStyle('Heading3');
-          return;
-        }
-      }
-      if (e.shiftKey && !e.altKey && !inSubEditor) {
-        if (key === 'l') {
-          e.preventDefault();
-          applyAlign('left');
-          return;
-        }
-        if (key === 'e') {
-          e.preventDefault();
-          applyAlign('center');
-          return;
-        }
-        if (key === 'r') {
-          e.preventDefault();
-          applyAlign('right');
-          return;
-        }
-        if (key === 'j') {
-          e.preventDefault();
-          applyAlign('justify');
-          return;
-        }
-        if (e.code === 'Digit7' || key === '7') {
-          e.preventDefault();
-          toggleList('number');
-          return;
-        }
-        if (e.code === 'Digit8' || key === '8') {
-          e.preventDefault();
-          toggleList('bullet');
-          return;
-        }
-        if (key === 't') {
-          e.preventDefault();
-          insertTable();
-          return;
-        }
-      }
-      if (e.key === 'Enter' && !e.shiftKey && !inSubEditor) {
-        e.preventDefault();
-        insertPageBreak();
-        return;
-      }
-      if (key === 'f') {
-        e.preventDefault();
-        openFindBar(false);
-        return;
-      }
-      if (key === 'h') {
-        e.preventDefault();
-        openFindBar(true);
-        return;
-      }
-    }
-    if (e.key === 'Enter' && !e.shiftKey && !inSubEditor) {
-      e.preventDefault();
-      const cur = flushDomEdits();
-      const nextIndex = selected + 1;
-      const nextDoc = insertBlock(cur, nextIndex, emptyParagraph());
-      pendingCaretRef.current = { blockIndex: nextIndex, edge: 'start' };
-      commit(nextDoc, true);
-      setSelected(nextIndex);
-      return;
-    }
-    if (e.key === 'Backspace' && !inSubEditor && selected > 0) {
-      const cur = flushDomEdits();
-      const block = cur.body[selected];
-      const text = block?.type === 'paragraph' ? block.runs.map((r) => r.text).join('') : null;
-      if (text === '' && cur.body.length > 1) {
-        e.preventDefault();
-        const prevIndex = selected - 1;
-        const nextBody = cur.body.filter((_b, idx) => idx !== selected);
-        pendingCaretRef.current = { blockIndex: prevIndex, edge: 'end' };
-        commit({ ...cur, body: nextBody }, true);
-        setSelected(prevIndex);
-      }
-    }
-  };
-
   const styleOptions = useMemo(() => {
     const items: Array<{ id: string; label: string }> = [
       { id: 'Normal', label: 'Normal' },
@@ -1477,11 +1065,11 @@ export function Editor(props: EditorProps): ReactElement {
         items.push({ id: s.id, label: s.name });
       }
     }
-    if (selectedParagraph?.styleId !== undefined && !seen.has(selectedParagraph.styleId)) {
-      items.push({ id: selectedParagraph.styleId, label: selectedParagraph.styleId });
+    if (!seen.has(pmSel.styleId)) {
+      items.push({ id: pmSel.styleId, label: pmSel.styleId });
     }
     return items;
-  }, [present.styles, selectedParagraph?.styleId]);
+  }, [present.styles, pmSel.styleId]);
 
   const mediaById = useMemo(
     () => new Map(present.media.map((m) => [m.id, m])),
@@ -1489,22 +1077,6 @@ export function Editor(props: EditorProps): ReactElement {
   );
 
   const stats = useMemo(() => documentStats(present), [present]);
-  const displayStats = liveDomStats ?? stats;
-
-  const updateLiveStatsFromDom = useCallback(() => {
-    const root = pageRef.current;
-    if (root === null) return;
-    const chunks: string[] = [];
-    root
-      .querySelectorAll<HTMLElement>('[data-index][data-kind="paragraph"], [data-kind="table"] td')
-      .forEach((el) => {
-        chunks.push((el.innerText ?? el.textContent ?? '').replace(/\n$/, ''));
-      });
-    const text = chunks.join('\n');
-    const words = text.match(/[\p{L}\p{N}]+(?:['’-][\p{L}\p{N}]+)*/gu)?.length ?? 0;
-    setLiveDomStats({ words, characters: text.length });
-    onDirty?.();
-  }, [onDirty]);
 
   const misspelledSet = useMemo(
     () => new Set(spellIssues.map((s) => s.word.toLowerCase())),
@@ -1521,7 +1093,7 @@ export function Editor(props: EditorProps): ReactElement {
   const pageBorderTop = pageSetup?.pageBorders?.top;
   const pageBorderCss =
     pageBorderTop !== undefined && pageBorderTop.style !== 'none'
-      ? `1px ${pageBorderTop.style === 'dashed' ? 'dashed' : pageBorderTop.style === 'dotted' ? 'dotted' : pageBorderTop.style === 'double' ? 'double' : 'solid'} #${normalizeHexColor(pageBorderTop.color, '1a1f24')}`
+      ? `1px ${pageBorderTop.style === 'dashed' ? 'dashed' : pageBorderTop.style === 'dotted' ? 'dotted' : pageBorderTop.style === 'double' ? 'double' : 'solid'} #${normalizeHexColor(pageBorderTop.color, '1A1F24')}`
       : undefined;
 
   const padStyle: CSSProperties = {
@@ -1546,7 +1118,6 @@ export function Editor(props: EditorProps): ReactElement {
         }
       : undefined;
 
-  const currentColor = normalizeHexColor(selectedParagraph?.runs[0]?.color);
   const altKey = isMac ? '⌥' : 'Alt+';
   const shiftKey = isMac ? '⇧' : 'Maj+';
 
@@ -1570,7 +1141,7 @@ export function Editor(props: EditorProps): ReactElement {
           { label: 'Barré', keys: `${mod}${shiftKey}X` },
           { label: 'Styles Normal / Titre 1–3', keys: `${mod}${altKey}0–3` },
           { label: 'Aligner G / C / D / J', keys: `${mod}${shiftKey}L / E / R / J` },
-          { label: 'Listes (puces / numéros)', keys: `${mod}${shiftKey}8 / 7` },
+          { label: 'Listes & imbrication', keys: `${mod}${shiftKey}8 / 7 · Tab` },
           { label: 'Insérer un lien', keys: `${mod}K` },
         ],
       },
@@ -1578,11 +1149,10 @@ export function Editor(props: EditorProps): ReactElement {
         title: 'Insertion & Édition',
         items: [
           { label: 'Annuler / Rétablir', keys: `${mod}Z / ${mod}${shiftKey}Z` },
-          { label: 'Rechercher', keys: `${mod}F` },
-          { label: 'Rechercher et remplacer', keys: `${mod}H` },
+          { label: 'Rechercher / Remplacer', keys: `${mod}F / ${mod}H` },
           { label: 'Insérer un tableau', keys: `${mod}${shiftKey}T` },
           { label: 'Cellule suivante / précédente', keys: 'Tab / ⇧Tab' },
-          { label: 'Insérer un saut de page', keys: `${mod}↵` },
+          { label: 'Règles auto (# , - , 1. )', keys: 'Markdown' },
           { label: 'Vérifier l’orthographe', keys: 'F7' },
         ],
       },
@@ -1653,34 +1223,10 @@ export function Editor(props: EditorProps): ReactElement {
         shortcut: `${mod}H`,
         run: () => openFindBar(true),
       },
-      {
-        id: 'bold',
-        category: 'Format',
-        label: 'Basculer le gras',
-        shortcut: `${mod}B`,
-        run: () => applyRunPatch({ bold: !(selectedParagraph?.runs[0]?.bold === true) }),
-      },
-      {
-        id: 'italic',
-        category: 'Format',
-        label: 'Basculer l’italique',
-        shortcut: `${mod}I`,
-        run: () => applyRunPatch({ italic: !(selectedParagraph?.runs[0]?.italic === true) }),
-      },
-      {
-        id: 'underline',
-        category: 'Format',
-        label: 'Basculer le souligné',
-        shortcut: `${mod}U`,
-        run: () => applyRunPatch({ underline: !(selectedParagraph?.runs[0]?.underline === true) }),
-      },
-      {
-        id: 'strike',
-        category: 'Format',
-        label: 'Basculer le texte barré',
-        shortcut: `${mod}${shiftKey}X`,
-        run: () => applyRunPatch({ strike: !(selectedParagraph?.runs[0]?.strike === true) }),
-      },
+      { id: 'bold', category: 'Format', label: 'Basculer le gras', shortcut: `${mod}B`, run: () => applyRunPatch({ bold: !pmSel.bold }) },
+      { id: 'italic', category: 'Format', label: 'Basculer l’italique', shortcut: `${mod}I`, run: () => applyRunPatch({ italic: !pmSel.italic }) },
+      { id: 'underline', category: 'Format', label: 'Basculer le souligné', shortcut: `${mod}U`, run: () => applyRunPatch({ underline: !pmSel.underline }) },
+      { id: 'strike', category: 'Format', label: 'Basculer le texte barré', shortcut: `${mod}${shiftKey}X`, run: () => applyRunPatch({ strike: !pmSel.strike }) },
       { id: 'style-normal', category: 'Style', label: 'Appliquer le style Normal', shortcut: `${mod}${altKey}0`, run: () => applyStyle('Normal') },
       { id: 'style-h1', category: 'Style', label: 'Appliquer Titre 1', shortcut: `${mod}${altKey}1`, run: () => applyStyle('Heading1') },
       { id: 'style-h2', category: 'Style', label: 'Appliquer Titre 2', shortcut: `${mod}${altKey}2`, run: () => applyStyle('Heading2') },
@@ -1696,27 +1242,22 @@ export function Editor(props: EditorProps): ReactElement {
       { id: 'pagebreak', category: 'Insertion', label: 'Insérer un saut de page', shortcut: `${mod}↵`, run: insertPageBreak },
       { id: 'toc', category: 'Insertion', label: 'Insérer une table des matières', run: insertTocBlock },
       { id: 'image', category: 'Insertion', label: 'Insérer une image…', run: () => imageInputRef.current?.click() },
-      {
-        id: 'shape',
-        category: 'Insertion',
-        label: 'Insérer une forme',
-        run: () => commit(insertShape(flushDomEdits(), { at: selected + 1 }), true),
-      },
-      {
-        id: 'textbox',
-        category: 'Insertion',
-        label: 'Insérer une zone de texte',
-        run: () => commit(insertTextBox(flushDomEdits(), { at: selected + 1, text: 'Zone' }), true),
-      },
-      {
-        id: 'header',
-        category: 'Insertion',
-        label: 'Créer en-tête et pied de page',
-        run: () => commit(ensureHeaderFooter(flushDomEdits())),
-      },
+      { id: 'shape', category: 'Insertion', label: 'Insérer une forme', run: () => commit(insertShape(flushModel(), { at: selected + 1 })) },
+      { id: 'textbox', category: 'Insertion', label: 'Insérer une zone de texte', run: () => commit(insertTextBox(flushModel(), { at: selected + 1, text: 'Zone' })) },
+      { id: 'header', category: 'Insertion', label: 'Créer en-tête et pied de page', run: () => commit(ensureHeaderFooter(flushModel())) },
       { id: 'footnote', category: 'Références', label: 'Insérer une note de bas de page', run: insertFootnotePrompt },
       { id: 'equation', category: 'Insertion', label: 'Insérer une équation', run: quickEquationPrompt },
       { id: 'chart', category: 'Insertion', label: 'Insérer un graphique', run: quickInsertChart },
+      { id: 'comment', category: 'Révision', label: 'Ajouter un commentaire sur la sélection', run: insertCommentPrompt },
+      {
+        id: 'track-changes',
+        category: 'Révision',
+        label: 'Activer / désactiver le suivi des modifications',
+        run: () => {
+          const cur = flushModel();
+          commit({ ...cur, trackChanges: !(cur.trackChanges === true) });
+        },
+      },
       { id: 'spell', category: 'Révision', label: 'Vérifier l’orthographe et la grammaire', shortcut: 'F7', run: () => checkSpelling() },
       { id: 'nav', category: 'Affichage', label: 'Basculer le volet Navigation (Plan)', shortcut: `${mod}${shiftKey}N`, run: () => setShowNav((v) => !v) },
       { id: 'reviews', category: 'Affichage', label: 'Basculer le volet Révisions', shortcut: `${mod}${altKey}M`, run: () => setShowReviews((v) => !v) },
@@ -1735,27 +1276,9 @@ export function Editor(props: EditorProps): ReactElement {
     );
     if (onZoomChange !== undefined) {
       items.push(
-        {
-          id: 'zoom-in',
-          category: 'Affichage',
-          label: 'Zoom avant',
-          shortcut: `${mod}+`,
-          run: () => onZoomChange(Math.min(2, Number((zoom + 0.1).toFixed(2)))),
-        },
-        {
-          id: 'zoom-out',
-          category: 'Affichage',
-          label: 'Zoom arrière',
-          shortcut: `${mod}-`,
-          run: () => onZoomChange(Math.max(0.5, Number((zoom - 0.1).toFixed(2)))),
-        },
-        {
-          id: 'zoom-reset',
-          category: 'Affichage',
-          label: 'Réinitialiser le zoom à 100 %',
-          shortcut: `${mod}0`,
-          run: () => onZoomChange(1),
-        },
+        { id: 'zoom-in', category: 'Affichage', label: 'Zoom avant', shortcut: `${mod}+`, run: () => onZoomChange(Math.min(2, Number((zoom + 0.1).toFixed(2)))) },
+        { id: 'zoom-out', category: 'Affichage', label: 'Zoom arrière', shortcut: `${mod}-`, run: () => onZoomChange(Math.max(0.5, Number((zoom - 0.1).toFixed(2)))) },
+        { id: 'zoom-reset', category: 'Affichage', label: 'Réinitialiser le zoom à 100 %', shortcut: `${mod}0`, run: () => onZoomChange(1) },
       );
     }
     return items;
@@ -1769,8 +1292,9 @@ export function Editor(props: EditorProps): ReactElement {
     cycleTheme,
     doRedo,
     doUndo,
-    flushDomEdits,
+    flushModel,
     handleTemplateSelect,
+    insertCommentPrompt,
     insertFootnotePrompt,
     insertLink,
     insertPageBreak,
@@ -1785,10 +1309,13 @@ export function Editor(props: EditorProps): ReactElement {
     onSaveAs,
     onZoomChange,
     openFindBar,
+    pmSel.bold,
+    pmSel.italic,
+    pmSel.strike,
+    pmSel.underline,
     quickEquationPrompt,
     quickInsertChart,
     selected,
-    selectedParagraph?.runs,
     setColumnsCount,
     shiftKey,
     toggleList,
@@ -1800,7 +1327,7 @@ export function Editor(props: EditorProps): ReactElement {
     themeMode === 'dark' ? 'Thème : Sombre' : themeMode === 'light' ? 'Thème : Clair' : 'Thème : Système';
 
   const activeStyleLabel =
-    styleOptions.find((opt) => opt.id === (selectedParagraph?.styleId ?? 'Normal'))?.label ?? 'Normal';
+    styleOptions.find((opt) => opt.id === pmSel.styleId)?.label ?? 'Normal';
 
   return (
     <div
@@ -2027,13 +1554,23 @@ export function Editor(props: EditorProps): ReactElement {
         mod={mod}
         altKey={altKey}
         shiftKey={shiftKey}
-        canUndo={canUndo(history)}
-        canRedo={canRedo(history)}
+        canUndo={pmSel.canUndo || canUndo(history)}
+        canRedo={pmSel.canRedo || canRedo(history)}
         onUndo={doUndo}
         onRedo={doRedo}
-        selectedParagraph={selectedParagraph}
+        activeFormat={{
+          styleId: pmSel.styleId,
+          align: pmSel.align,
+          listType: pmSel.listType,
+          bold: pmSel.bold,
+          italic: pmSel.italic,
+          underline: pmSel.underline,
+          strike: pmSel.strike,
+          font: pmSel.font,
+          sizePt: pmSel.sizePt,
+          color: pmSel.color,
+        }}
         styleOptions={styleOptions}
-        currentColor={currentColor}
         onApplyStyle={applyStyle}
         onApplyRunPatch={applyRunPatch}
         onApplyAlign={applyAlign}
@@ -2045,11 +1582,11 @@ export function Editor(props: EditorProps): ReactElement {
         onInsertPageBreak={insertPageBreak}
         onInsertToc={insertTocBlock}
         onPickImage={() => imageInputRef.current?.click()}
-        onInsertShape={() => commit(insertShape(flushDomEdits(), { at: selected + 1 }), true)}
+        onInsertShape={() => commit(insertShape(flushModel(), { at: selected + 1 }))}
         onInsertTextBox={() =>
-          commit(insertTextBox(flushDomEdits(), { at: selected + 1, text: 'Zone' }), true)
+          commit(insertTextBox(flushModel(), { at: selected + 1, text: 'Zone' }))
         }
-        onEnsureHeaderFooter={() => commit(ensureHeaderFooter(flushDomEdits()))}
+        onEnsureHeaderFooter={() => commit(ensureHeaderFooter(flushModel()))}
         onInsertFootnote={insertFootnotePrompt}
         onInsertEndnote={insertEndnotePrompt}
         onQuickEquation={quickEquationPrompt}
@@ -2060,13 +1597,13 @@ export function Editor(props: EditorProps): ReactElement {
         onSetMarginsPreset={setMarginsPreset}
         onSetWatermarkPrompt={setWatermarkPrompt}
         onTogglePageBorder={togglePageBorder}
-        onAddSectionBreak={() => commit(addSection(flushDomEdits()), true)}
+        onAddSectionBreak={() => commit(addSection(flushModel()))}
         onToggleHeaderFooterMode={toggleHeaderFooterMode}
-        onUpdateAllFields={() => commit(updateAllFields(flushDomEdits()), true)}
+        onUpdateAllFields={() => commit(updateAllFields(flushModel()))}
         onInsertCaption={insertCaptionPrompt}
         onInsertCrossRef={insertCrossRefPrompt}
         onAddIndexTerm={addIndexTermPrompt}
-        onInsertIndex={() => commit(updateAllFields(insertIndex(flushDomEdits(), selected + 1)), true)}
+        onInsertIndex={() => commit(updateAllFields(insertIndex(flushModel(), selected + 1)))}
         spellLocale={spellLocale}
         onSpellLocaleChange={setSpellLocale}
         autoSpell={autoSpell}
@@ -2074,12 +1611,12 @@ export function Editor(props: EditorProps): ReactElement {
         onCheckSpelling={() => checkSpelling()}
         trackChanges={present.trackChanges === true}
         onToggleTrackChanges={() => {
-          const cur = flushDomEdits();
+          const cur = flushModel();
           commit({ ...cur, trackChanges: !(cur.trackChanges === true) });
         }}
         onAddComment={insertCommentPrompt}
-        onAcceptAllRevisions={() => commit(acceptAllRevisions(flushDomEdits()), true)}
-        onRejectAllRevisions={() => commit(rejectAllRevisions(flushDomEdits()), true)}
+        onAcceptAllRevisions={() => commit(acceptAllRevisions(flushModel()))}
+        onRejectAllRevisions={() => commit(rejectAllRevisions(flushModel()))}
         showNav={showNav}
         onToggleNav={() => setShowNav((v) => !v)}
         showReviews={showReviews}
@@ -2198,164 +1735,209 @@ export function Editor(props: EditorProps): ReactElement {
         ) : null}
 
         <div className="pf-canvas">
-          <div
-            key={syncKey}
-            className="pf-page"
-            ref={pageRef}
-            style={padStyle}
-            contentEditable
-            suppressContentEditableWarning
-            spellCheck
-            role="textbox"
-            aria-multiline="true"
-            aria-label="Document"
-            onKeyDown={handlePageKeyDown}
-            onInput={updateLiveStatsFromDom}
-            onContextMenu={handlePageContextMenu}
-            onMouseUp={() => {
-              const captured = captureParagraphSelection(pageRef.current);
-              if (captured !== null) {
-                setSelected(captured.blockIndex);
-                selectionRangeRef.current = captured.range;
-              }
-            }}
-            onKeyUp={() => {
-              const captured = captureParagraphSelection(pageRef.current);
-              if (captured !== null) {
-                setSelected(captured.blockIndex);
-                selectionRangeRef.current = captured.range;
-              }
-            }}
-            onBlur={() => {
-              flushDomEdits();
-            }}
-          >
-            {watermark !== undefined ? (
-              <div
-                className="pf-watermark"
-                aria-hidden="true"
-                contentEditable={false}
-                style={{
-                  color: `#${normalizeHexColor(watermark.color, 'C0C0C0')}`,
-                  opacity: watermark.opacity ?? 0.3,
-                  transform: `translate(-50%, -50%) rotate(${String(watermark.rotationDeg ?? -45)}deg)`,
-                  fontFamily: watermark.font,
-                }}
-              >
-                {watermark.text}
-              </div>
-            ) : null}
-
-            {section0?.header !== undefined ? (
-              <header className="pf-header" contentEditable={false}>
-                {section0.titlePage === true || section0.differentOddEven === true ? (
-                  <div className="pf-hf-badges">
-                    {section0.titlePage === true ? (
-                      <span className="pf-hf-badge">1re page différente</span>
-                    ) : null}
-                    {section0.differentOddEven === true ? (
-                      <span className="pf-hf-badge">Paires / Impaires</span>
-                    ) : null}
-                  </div>
-                ) : null}
+          <div className="pf-canvas-stage">
+            <div className="pf-page" style={padStyle}>
+              {watermark !== undefined ? (
                 <div
-                  className="pf-header-edit"
-                  contentEditable
-                  suppressContentEditableWarning
-                  aria-label="En-tête"
-                  onBlur={(e) =>
-                    onUpdateHeaderFooter('header', e.currentTarget.innerText.replace(/\n$/, ''))
-                  }
+                  className="pf-watermark"
+                  aria-hidden="true"
+                  style={{
+                    color: `#${normalizeHexColor(watermark.color, 'C0C0C0')}`,
+                    opacity: watermark.opacity ?? 0.3,
+                    transform: `translate(-50%, -50%) rotate(${String(watermark.rotationDeg ?? -45)}deg)`,
+                    fontFamily: watermark.font,
+                  }}
                 >
-                  {section0.header.blocks
-                    .filter((b): b is Paragraph => b.type === 'paragraph')
-                    .map((p) => p.runs.map((r) => r.field?.result ?? r.text).join(''))
-                    .join('\n')}
+                  {watermark.text}
                 </div>
-              </header>
-            ) : null}
+              ) : null}
 
-            <div className="pf-page-body" style={bodyColumnsStyle}>
-              {present.body.map((block, index) => (
-                <BlockItemView
-                  key={`b-${String(index)}`}
-                  block={block}
-                  index={index}
-                  selected={selected === index}
-                  activeCell={activeCell?.blockIndex === index ? activeCell : null}
-                  onSelect={setSelected}
-                  onFocusCell={setActiveCell}
-                  mediaById={mediaById}
-                  misspelledSet={misspelledSet}
-                  onUpdateTableCell={onUpdateTableCell}
-                  onTableAction={onTableAction}
-                  onCellShading={onCellShading}
-                  onTableTab={onTableTab}
-                  onDrawingWrapChange={onDrawingWrapChange}
-                  onDrawingResize={onDrawingResize}
-                  onDrawingSetSize={onDrawingSetSize}
-                />
-              ))}
+              {section0?.header !== undefined ? (
+                <header className="pf-header">
+                  {section0.titlePage === true || section0.differentOddEven === true ? (
+                    <div className="pf-hf-badges">
+                      {section0.titlePage === true ? (
+                        <span className="pf-hf-badge">1re page différente</span>
+                      ) : null}
+                      {section0.differentOddEven === true ? (
+                        <span className="pf-hf-badge">Paires / Impaires</span>
+                      ) : null}
+                    </div>
+                  ) : null}
+                  <div
+                    className="pf-header-edit"
+                    contentEditable
+                    suppressContentEditableWarning
+                    aria-label="En-tête"
+                    onBlur={(e) =>
+                      onUpdateHeaderFooter('header', e.currentTarget.innerText.replace(/\n$/, ''))
+                    }
+                  >
+                    {section0.header.blocks
+                      .filter((b): b is Paragraph => b.type === 'paragraph')
+                      .map((p) => p.runs.map((r) => r.field?.result ?? r.text).join(''))
+                      .join('\n')}
+                  </div>
+                </header>
+              ) : null}
+
+              {pmSel.inTable ? (
+                <div
+                  className="pf-inline-controls pf-table-context-bar"
+                  role="toolbar"
+                  aria-label="Actions tableau"
+                >
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.tableAction('addRow')}
+                  >
+                    + Ligne
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.tableAction('delRow')}
+                  >
+                    − Ligne
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.tableAction('addCol')}
+                  >
+                    + Col
+                  </button>
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.tableAction('delCol')}
+                  >
+                    − Col
+                  </button>
+                  <button
+                    type="button"
+                    title="Fusionner la sélection de cellules (ou avec la voisine de droite)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.tableAction('mergeRight')}
+                  >
+                    Fusionner →
+                  </button>
+                  <button
+                    type="button"
+                    title="Scinder une cellule fusionnée"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.tableAction('splitCell')}
+                  >
+                    Scinder
+                  </button>
+                  <input
+                    type="color"
+                    className="pf-cell-color"
+                    aria-label="Trame de cellule"
+                    title="Couleur de fond de la cellule active"
+                    value={`#${normalizeHexColor(pmSel.activeCellShading, 'E8F1EE')}`}
+                    onChange={(e) =>
+                      pmRef.current?.setCellShading(e.target.value.slice(1).toUpperCase())
+                    }
+                  />
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.setCellShading(undefined)}
+                  >
+                    Sans trame
+                  </button>
+                </div>
+              ) : null}
+
+              <ProseMirrorEditor
+                ref={pmRef}
+                document={present}
+                docResetKey={docResetKey}
+                mediaById={mediaById}
+                misspelledSet={misspelledSet}
+                trackChanges={present.trackChanges === true}
+                bodyStyle={bodyColumnsStyle}
+                onModelChange={handlePmModelChange}
+                onSelectionChange={setPmSel}
+                onDirty={onDirty}
+                onRequestLink={insertLink}
+                onInsertTableShortcut={insertTable}
+                onInsertPageBreakShortcut={insertPageBreak}
+                onDrawingWrapChange={onDrawingWrapChange}
+                onDrawingResize={onDrawingResize}
+                onDrawingSetSize={onDrawingSetSize}
+                onSpellContextMenu={handleSpellContextMenu}
+                onSelectCommentAnchor={(cid) => setActiveCommentId(cid)}
+              />
+
+              {present.footnotes.length > 0 ? (
+                <section className="pf-footnotes-area" aria-label="Notes de bas de page">
+                  <ol className="pf-footnotes-list">
+                    {present.footnotes.map((note, idx) => (
+                      <li key={note.id} data-note-id={note.id}>
+                        <span className="pf-footnote-num">{`${String(idx + 1)}.`}</span>{' '}
+                        <span>
+                          {note.blocks
+                            .filter((b): b is Paragraph => b.type === 'paragraph')
+                            .map((p) => p.runs.map((r) => r.text).join(''))
+                            .join(' ')}
+                        </span>
+                      </li>
+                    ))}
+                  </ol>
+                </section>
+              ) : null}
+
+              <footer className="pf-footer">
+                {section0?.footer !== undefined ? (
+                  <div
+                    className="pf-footer-edit pf-pagenum"
+                    contentEditable
+                    suppressContentEditableWarning
+                    aria-label="Pied de page"
+                    onBlur={(e) =>
+                      onUpdateHeaderFooter('footer', e.currentTarget.innerText.replace(/\n$/, ''))
+                    }
+                  >
+                    {section0.footer.blocks
+                      .filter((b): b is Paragraph => b.type === 'paragraph')
+                      .map((p) => p.runs.map((r) => r.field?.result ?? r.text).join(''))
+                      .join(' ') || 'Page 1'}
+                  </div>
+                ) : (
+                  <div className="pf-pagenum">Page 1</div>
+                )}
+              </footer>
             </div>
 
-            {present.footnotes.length > 0 ? (
-              <section
-                className="pf-footnotes-area"
-                contentEditable={false}
-                aria-label="Notes de bas de page"
-              >
-                <ol className="pf-footnotes-list">
-                  {present.footnotes.map((note, idx) => (
-                    <li key={note.id} data-note-id={note.id}>
-                      <span className="pf-footnote-num">{`${String(idx + 1)}.`}</span>{' '}
-                      <span>
-                        {note.blocks
-                          .filter((b): b is Paragraph => b.type === 'paragraph')
-                          .map((p) => p.runs.map((r) => r.text).join(''))
-                          .join(' ')}
-                      </span>
-                    </li>
-                  ))}
-                </ol>
-              </section>
-            ) : null}
-
-            <footer className="pf-footer" contentEditable={false}>
-              {section0?.footer !== undefined ? (
-                <div
-                  className="pf-footer-edit pf-pagenum"
-                  contentEditable
-                  suppressContentEditableWarning
-                  aria-label="Pied de page"
-                  onBlur={(e) =>
-                    onUpdateHeaderFooter('footer', e.currentTarget.innerText.replace(/\n$/, ''))
-                  }
-                >
-                  {section0.footer.blocks
-                    .filter((b): b is Paragraph => b.type === 'paragraph')
-                    .map((p) => p.runs.map((r) => r.field?.result ?? r.text).join(''))
-                    .join(' ') || 'Page 1'}
-                </div>
-              ) : (
-                <div className="pf-pagenum">Page 1</div>
-              )}
-            </footer>
+            <CommentMargin
+              document={present}
+              activeCommentId={activeCommentId}
+              onSelectComment={(cid, blockIndex) => {
+                setActiveCommentId(cid);
+                pmRef.current?.selectBlock(blockIndex);
+              }}
+              onChange={(next) => commit(next)}
+            />
           </div>
         </div>
 
         {showReviews ? (
           <ReviewsPanel
             document={present}
-            onChange={(next) => commit(next, true)}
+            onChange={(next) => commit(next)}
             selectedBlock={selected}
             onRequestPrompt={setPromptReq}
+            onAddAnchoredComment={addAnchoredComment}
             onClose={() => setShowReviews(false)}
           />
         ) : null}
         {showTools ? (
           <ToolsPanel
             document={present}
-            onChange={(next) => commit(next, true)}
+            onChange={(next) => commit(next)}
             selectedBlock={selected}
             compareBaseline={compareBaseline}
             onSetBaseline={setCompareBaseline}
@@ -2369,9 +1951,12 @@ export function Editor(props: EditorProps): ReactElement {
         <span className="pf-status-left">
           <span className="pf-status-pill">{activeStyleLabel}</span>
           <span>
-            {`${String(displayStats.words)} mot${displayStats.words > 1 ? 's' : ''} · ${String(displayStats.characters)} car.`}
+            {`${String(stats.words)} mot${stats.words > 1 ? 's' : ''} · ${String(stats.characters)} car.`}
           </span>
           {colCount > 1 ? <span className="pf-status-meta">{`${String(colCount)} colonnes`}</span> : null}
+          {pmSel.listType !== undefined ? (
+            <span className="pf-status-meta">{`Liste niv. ${String(pmSel.listLevel + 1)}`}</span>
+          ) : null}
           {present.trackChanges === true ? (
             <span className="pf-status-pill">Suivi actif</span>
           ) : null}
@@ -2496,686 +2081,6 @@ function selectedParagraphWord(doc: DocumentModel, index: number): string {
   const text = block.runs.map((r) => r.text).join('');
   return text.trim().split(/\s+/)[0] ?? '';
 }
-
-function renderMediaImage(
-  media: MediaItem | undefined,
-  alt: string,
-  widthPx?: number,
-  heightPx?: number,
-): ReactElement | null {
-  if (media === undefined || media.dataBase64.length === 0) return null;
-  return (
-    <img
-      src={`data:${media.contentType};base64,${media.dataBase64}`}
-      alt={alt}
-      style={{
-        maxWidth: '100%',
-        width: widthPx !== undefined ? `${String(widthPx)}px` : undefined,
-        height: heightPx !== undefined ? `${String(heightPx)}px` : undefined,
-      }}
-    />
-  );
-}
-
-function ResizeHandle(props: {
-  widthPx: number;
-  heightPx: number;
-  onResizeEnd: (widthPx: number, heightPx: number) => void;
-}): ReactElement {
-  const { widthPx, heightPx, onResizeEnd } = props;
-  const onPointerDown = (e: ReactPointerEvent<HTMLSpanElement>) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const startX = e.clientX;
-    const startY = e.clientY;
-    const onMove = (ev: PointerEvent) => {
-      ev.preventDefault();
-    };
-    const onUp = (ev: PointerEvent) => {
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
-      const dx = ev.clientX - startX;
-      const dy = ev.clientY - startY;
-      if (Math.abs(dx) >= 2 || Math.abs(dy) >= 2) {
-        onResizeEnd(Math.max(24, widthPx + dx), Math.max(24, heightPx + dy));
-      }
-    };
-    window.addEventListener('pointermove', onMove);
-    window.addEventListener('pointerup', onUp);
-  };
-
-  return (
-    <span
-      className="pf-resize-handle"
-      role="slider"
-      aria-label="Redimensionner à la souris"
-      aria-valuenow={Math.round(widthPx)}
-      title="Glisser pour redimensionner"
-      onPointerDown={onPointerDown}
-    />
-  );
-}
-
-interface BlockItemProps {
-  block: Block;
-  index: number;
-  selected: boolean;
-  activeCell: ActiveTableCell | null;
-  onSelect: (i: number) => void;
-  onFocusCell: (cell: ActiveTableCell) => void;
-  mediaById: Map<string, MediaItem>;
-  misspelledSet: ReadonlySet<string>;
-  onUpdateTableCell: (blockIndex: number, rowIndex: number, cellIndex: number, text: string) => void;
-  onTableAction: (
-    blockIndex: number,
-    action: 'addRow' | 'delRow' | 'addCol' | 'delCol' | 'mergeRight' | 'splitCell',
-  ) => void;
-  onCellShading: (blockIndex: number, rowIndex: number, cellIndex: number, hex: string | undefined) => void;
-  onTableTab: (blockIndex: number, rowIndex: number, cellIndex: number, backwards: boolean) => void;
-  onDrawingWrapChange: (blockIndex: number, wrap: WrapMode) => void;
-  onDrawingResize: (blockIndex: number, scaleDelta: number) => void;
-  onDrawingSetSize: (blockIndex: number, widthPx: number, heightPx: number) => void;
-}
-
-const WRAP_OPTIONS: ReadonlyArray<{ value: WrapMode; label: string }> = [
-  { value: 'inline', label: 'Aligné' },
-  { value: 'square', label: 'Carré' },
-  { value: 'tight', label: 'Rapproché' },
-  { value: 'topAndBottom', label: 'Haut/Bas' },
-];
-
-const BlockItemView = memo(function BlockItemView(props: BlockItemProps): ReactElement {
-  const {
-    block,
-    index,
-    selected,
-    activeCell,
-    onSelect,
-    onFocusCell,
-    mediaById,
-    misspelledSet,
-    onUpdateTableCell,
-    onTableAction,
-    onCellShading,
-    onTableTab,
-    onDrawingWrapChange,
-    onDrawingResize,
-    onDrawingSetSize,
-  } = props;
-
-  if (block.type === 'paragraph') {
-    return (
-      <ParagraphView
-        block={block}
-        index={index}
-        selected={selected}
-        onSelect={onSelect}
-        mediaById={mediaById}
-        misspelledSet={misspelledSet}
-      />
-    );
-  }
-  if (block.type === 'table') {
-    const targetRow = activeCell?.rowIndex ?? 0;
-    const targetCol = activeCell?.cellIndex ?? 0;
-    const currentCell = block.rows[targetRow]?.cells[targetCol];
-    const currentCellShading = normalizeHexColor(currentCell?.shading, 'E8F1EE');
-    return (
-      <div
-        data-index={index}
-        data-kind="table"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        {selected ? (
-          <div className="pf-inline-controls" role="toolbar" aria-label="Actions tableau">
-            <button type="button" onClick={() => onTableAction(index, 'addRow')}>
-              + Ligne
-            </button>
-            <button type="button" onClick={() => onTableAction(index, 'delRow')}>
-              − Ligne
-            </button>
-            <button type="button" onClick={() => onTableAction(index, 'addCol')}>
-              + Col
-            </button>
-            <button type="button" onClick={() => onTableAction(index, 'delCol')}>
-              − Col
-            </button>
-            <button
-              type="button"
-              title="Fusionner la cellule active avec sa voisine de droite"
-              onClick={() => onTableAction(index, 'mergeRight')}
-            >
-              Fusionner →
-            </button>
-            <button
-              type="button"
-              title="Scinder une cellule fusionnée"
-              onClick={() => onTableAction(index, 'splitCell')}
-            >
-              Scinder
-            </button>
-            <input
-              type="color"
-              className="pf-cell-color"
-              aria-label="Trame de cellule"
-              title="Couleur de fond de la cellule active"
-              value={`#${currentCellShading}`}
-              onChange={(e) =>
-                onCellShading(index, targetRow, targetCol, e.target.value.slice(1).toUpperCase())
-              }
-            />
-            <button
-              type="button"
-              title="Effacer la couleur de fond de la cellule"
-              onClick={() => onCellShading(index, targetRow, targetCol, undefined)}
-            >
-              Sans trame
-            </button>
-          </div>
-        ) : null}
-        <table>
-          <tbody>
-            {block.rows.map((row, ri) => (
-              <tr key={ri}>
-                {row.cells.map((cell, ci) => {
-                  const cellText = cell.blocks
-                    .filter((b): b is Paragraph => b.type === 'paragraph')
-                    .map((p) => p.runs.map((r) => r.text).join(''))
-                    .join('\n');
-                  const isActiveCell =
-                    activeCell?.rowIndex === ri && activeCell?.cellIndex === ci;
-                  return (
-                    <td
-                      key={ci}
-                      data-row={ri}
-                      data-col={ci}
-                      data-active-cell={isActiveCell ? 'true' : undefined}
-                      colSpan={cell.colSpan}
-                      style={{
-                        backgroundColor:
-                          cell.shading !== undefined
-                            ? `#${normalizeHexColor(cell.shading, 'ffffff')}`
-                            : undefined,
-                      }}
-                      contentEditable
-                      suppressContentEditableWarning
-                      onFocus={() => {
-                        onSelect(index);
-                        onFocusCell({ blockIndex: index, rowIndex: ri, cellIndex: ci });
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Tab') {
-                          e.preventDefault();
-                          onUpdateTableCell(
-                            index,
-                            ri,
-                            ci,
-                            (e.currentTarget.innerText ?? e.currentTarget.textContent ?? '').replace(
-                              /\n$/,
-                              '',
-                            ),
-                          );
-                          onTableTab(index, ri, ci, e.shiftKey);
-                        }
-                      }}
-                      onBlur={(e) =>
-                        onUpdateTableCell(
-                          index,
-                          ri,
-                          ci,
-                          (e.currentTarget.innerText ?? e.currentTarget.textContent ?? '').replace(
-                            /\n$/,
-                            '',
-                          ),
-                        )
-                      }
-                    >
-                      {cellText}
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    );
-  }
-  if (block.type === 'pageBreak') {
-    return (
-      <hr
-        className="pf-pagebreak"
-        data-index={index}
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      />
-    );
-  }
-  if (block.type === 'sectionBreak') {
-    return (
-      <div
-        className="pf-section-break"
-        data-index={index}
-        data-kind="sectionBreak"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        Saut de section {String(block.sectionIndex + 1)}
-      </div>
-    );
-  }
-  if (block.type === 'toc') {
-    return (
-      <nav
-        data-index={index}
-        data-kind="toc"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        <strong>Table des matières</strong>
-        <ul>
-          {(block.entries ?? []).map((e, i) => (
-            <li key={i} style={{ marginLeft: `${String((e.level - 1) * 1.2)}rem` }}>
-              {e.text}
-              {e.page !== undefined ? ` …… ${String(e.page)}` : ''}
-            </li>
-          ))}
-        </ul>
-      </nav>
-    );
-  }
-  if (block.type === 'index') {
-    return (
-      <section
-        className="pf-index"
-        data-index={index}
-        data-kind="index"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        <strong>Index</strong>
-        <ul>
-          {(block.entries ?? []).map((e, i) => (
-            <li key={i}>
-              {e.term}
-              {e.subTerm !== undefined ? ` — ${e.subTerm}` : ''}
-              {e.page !== undefined ? ` (${String(e.page)})` : ''}
-            </li>
-          ))}
-        </ul>
-      </section>
-    );
-  }
-  if (block.type === 'equation') {
-    const omml = block.omml ?? (block.linear !== '' ? linearToOmml(block.linear) : '');
-    const mathMl = omml !== '' ? ommlToMathMl(omml, 'block') : '';
-    return mathMl !== '' ? (
-      <div
-        data-index={index}
-        data-kind="equation"
-        className="pf-equation"
-        contentEditable={false}
-        title={block.linear}
-        onClick={() => onSelect(index)}
-        dangerouslySetInnerHTML={{ __html: mathMl }}
-      />
-    ) : (
-      <div
-        data-index={index}
-        data-kind="equation"
-        className="pf-equation"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        {block.linear}
-      </div>
-    );
-  }
-  if (block.type === 'chart') {
-    return (
-      <div
-        data-index={index}
-        data-kind="chart"
-        className="pf-chart"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        <ChartView chart={block} />
-      </div>
-    );
-  }
-  if (block.type === 'formField') {
-    return (
-      <div
-        data-index={index}
-        data-kind="form"
-        className="pf-form"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        [{block.kind}:{block.name}={String(block.value ?? '')}]
-      </div>
-    );
-  }
-  if (block.type === 'crossRef') {
-    return (
-      <span
-        data-index={index}
-        data-kind="xref"
-        contentEditable={false}
-        onClick={() => onSelect(index)}
-      >
-        {block.result ?? block.target}
-      </span>
-    );
-  }
-  if (block.type === 'image') {
-    const media = mediaById.get(block.mediaId);
-    const w = block.widthPx ?? (block.geometry !== undefined ? emuToPx(block.geometry.widthEmu) : 240);
-    const h = block.heightPx ?? (block.geometry !== undefined ? emuToPx(block.geometry.heightEmu) : 160);
-    const currentWrap = block.geometry?.wrap ?? 'inline';
-    return (
-      <figure
-        data-index={index}
-        data-kind="image"
-        contentEditable={false}
-        className={`pf-resizable pf-wrap-${currentWrap}`}
-        onClick={() => onSelect(index)}
-      >
-        {selected ? (
-          <div className="pf-inline-controls" role="toolbar" aria-label="Mise en forme image">
-            {WRAP_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={currentWrap === opt.value ? 'active' : ''}
-                onClick={() => onDrawingWrapChange(index, opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-            <button type="button" onClick={() => onDrawingResize(index, 0.85)} title="Réduire">
-              −
-            </button>
-            <button type="button" onClick={() => onDrawingResize(index, 1.15)} title="Agrandir">
-              +
-            </button>
-          </div>
-        ) : null}
-        <div className="pf-resize-box" style={{ display: 'inline-block', position: 'relative' }}>
-          {renderMediaImage(media, block.alt ?? block.mediaId, w, h)}
-          {selected ? (
-            <ResizeHandle
-              widthPx={w}
-              heightPx={h}
-              onResizeEnd={(nw, nh) => onDrawingSetSize(index, nw, nh)}
-            />
-          ) : null}
-        </div>
-        <figcaption>
-          Image · {block.alt ?? block.mediaId} · {currentWrap}
-        </figcaption>
-      </figure>
-    );
-  }
-  if (block.type === 'shape') {
-    const currentWrap = block.geometry.wrap;
-    const w = emuToPx(block.geometry.widthEmu);
-    const h = emuToPx(block.geometry.heightEmu);
-    return (
-      <div
-        data-index={index}
-        data-kind="shape"
-        contentEditable={false}
-        className="pf-resizable"
-        onClick={() => onSelect(index)}
-      >
-        {selected ? (
-          <div className="pf-inline-controls" role="toolbar" aria-label="Mise en forme forme">
-            {WRAP_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={currentWrap === opt.value ? 'active' : ''}
-                onClick={() => onDrawingWrapChange(index, opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-            <button type="button" onClick={() => onDrawingResize(index, 0.85)} title="Réduire">
-              −
-            </button>
-            <button type="button" onClick={() => onDrawingResize(index, 1.15)} title="Agrandir">
-              +
-            </button>
-          </div>
-        ) : null}
-        <div
-          className={`pf-shape pf-wrap-${currentWrap}`}
-          style={{
-            position: 'relative',
-            width: `${String(w)}px`,
-            height: `${String(h)}px`,
-            background: block.fill !== undefined ? `#${block.fill}` : undefined,
-            border:
-              block.stroke !== undefined ? `1px solid #${block.stroke}` : '1px solid #1a1f24',
-            borderRadius: block.shapeType === 'ellipse' ? '50%' : undefined,
-          }}
-        >
-          {selected ? (
-            <ResizeHandle
-              widthPx={w}
-              heightPx={h}
-              onResizeEnd={(nw, nh) => onDrawingSetSize(index, nw, nh)}
-            />
-          ) : null}
-        </div>
-      </div>
-    );
-  }
-  if (block.type === 'textBox') {
-    const currentWrap = block.geometry.wrap;
-    const w = emuToPx(block.geometry.widthEmu);
-    const h = emuToPx(block.geometry.heightEmu);
-    return (
-      <aside
-        data-index={index}
-        data-kind="textbox"
-        contentEditable={false}
-        className={`pf-textbox pf-resizable pf-wrap-${currentWrap}`}
-        style={{ position: 'relative', maxWidth: '100%', width: `${String(w)}px`, minHeight: `${String(h)}px` }}
-        onClick={() => onSelect(index)}
-      >
-        {selected ? (
-          <div className="pf-inline-controls" role="toolbar" aria-label="Mise en forme zone">
-            {WRAP_OPTIONS.map((opt) => (
-              <button
-                key={opt.value}
-                type="button"
-                className={currentWrap === opt.value ? 'active' : ''}
-                onClick={() => onDrawingWrapChange(index, opt.value)}
-              >
-                {opt.label}
-              </button>
-            ))}
-            <button type="button" onClick={() => onDrawingResize(index, 0.85)} title="Réduire">
-              −
-            </button>
-            <button type="button" onClick={() => onDrawingResize(index, 1.15)} title="Agrandir">
-              +
-            </button>
-          </div>
-        ) : null}
-        {block.blocks
-          .filter((b): b is Paragraph => b.type === 'paragraph')
-          .map((p, i) => (
-            <p key={i}>{p.runs.map((r) => r.text).join('')}</p>
-          ))}
-        {selected ? (
-          <ResizeHandle
-            widthPx={w}
-            heightPx={h}
-            onResizeEnd={(nw, nh) => onDrawingSetSize(index, nw, nh)}
-          />
-        ) : null}
-      </aside>
-    );
-  }
-  return <div />;
-});
-
-function highlightMisspelledText(
-  text: string,
-  misspelledSet: ReadonlySet<string>,
-): ReactNode {
-  if (misspelledSet.size === 0 || text.length === 0) return text;
-  const parts = text.split(/([\p{L}]+)/u);
-  let found = false;
-  const nodes = parts.map((part, idx) => {
-    if (part.length > 0 && misspelledSet.has(part.toLowerCase())) {
-      found = true;
-      return (
-        <mark key={idx} className="pf-misspelled">
-          {part}
-        </mark>
-      );
-    }
-    return part;
-  });
-  return found ? nodes : text;
-}
-
-const ParagraphView = memo(function ParagraphView(props: {
-  block: Paragraph;
-  index: number;
-  selected: boolean;
-  onSelect: (i: number) => void;
-  mediaById: Map<string, MediaItem>;
-  misspelledSet: ReadonlySet<string>;
-}): ReactElement {
-  const { block, index, selected, onSelect, mediaById, misspelledSet } = props;
-  const tag =
-    block.styleId === 'Heading1'
-      ? 'h1'
-      : block.styleId === 'Heading2'
-        ? 'h2'
-        : block.styleId === 'Heading3'
-          ? 'h3'
-          : 'p';
-  const style: CSSProperties = {
-    textAlign: block.align,
-    marginLeft:
-      block.indent?.left !== undefined ? `${String(block.indent.left / 20)}pt` : undefined,
-    lineHeight:
-      block.spacing?.line !== undefined && block.spacing.lineRule === 'auto'
-        ? block.spacing.line / 240
-        : undefined,
-    listStyle:
-      block.list?.type === 'bullet' ? 'disc' : block.list?.type === 'number' ? 'decimal' : undefined,
-    display: block.list !== undefined ? 'list-item' : undefined,
-    marginInlineStart: block.list !== undefined ? '1.5em' : undefined,
-  };
-  const children = block.runs.map((run, ri) => {
-    if (run.drawing !== undefined) {
-      if (run.drawing.type === 'image') {
-        const media = mediaById.get(run.drawing.mediaId);
-        const w =
-          run.drawing.geometry !== undefined
-            ? emuToPx(run.drawing.geometry.widthEmu)
-            : run.drawing.widthPx;
-        const h =
-          run.drawing.geometry !== undefined
-            ? emuToPx(run.drawing.geometry.heightEmu)
-            : run.drawing.heightPx;
-        return (
-          <span key={ri} contentEditable={false}>
-            {renderMediaImage(media, run.drawing.alt ?? run.drawing.mediaId, w, h) ??
-              `[image:${run.drawing.alt ?? run.drawing.mediaId}]`}
-          </span>
-        );
-      }
-      return (
-        <span key={ri} contentEditable={false}>
-          [{run.drawing.type}]
-        </span>
-      );
-    }
-    if (run.noteRef !== undefined) {
-      return (
-        <sup key={ri} className="pf-note-ref" contentEditable={false}>
-          [{run.noteRef.id}]
-        </sup>
-      );
-    }
-    if (run.tab === true) {
-      return <span key={ri}>{'\t'}</span>;
-    }
-    if (run.break === 'line') {
-      return <br key={ri} />;
-    }
-    const decorations: string[] = [];
-    if (run.underline === true) decorations.push('underline');
-    if (run.strike === true || run.doubleStrike === true) decorations.push('line-through');
-    const runStyle: CSSProperties = {
-      fontWeight: run.bold === true ? 700 : undefined,
-      fontStyle: run.italic === true ? 'italic' : undefined,
-      textDecoration: decorations.length > 0 ? decorations.join(' ') : undefined,
-      fontFamily: run.font,
-      fontSize: run.sizePt !== undefined ? `${String(run.sizePt)}pt` : undefined,
-      color: run.color !== undefined ? `#${normalizeHexColor(run.color)}` : undefined,
-      backgroundColor:
-        run.shading !== undefined
-          ? `#${normalizeHexColor(run.shading, 'ffff00')}`
-          : run.highlight !== undefined
-            ? run.highlight
-            : undefined,
-      fontVariant: run.smallCaps === true ? 'small-caps' : undefined,
-      textTransform: run.caps === true ? 'uppercase' : undefined,
-      verticalAlign:
-        run.vertAlign === 'superscript'
-          ? 'super'
-          : run.vertAlign === 'subscript'
-            ? 'sub'
-            : undefined,
-    };
-    const revClass =
-      run.revisionId !== undefined
-        ? run.revisionId.startsWith('del')
-          ? 'pf-rev-del'
-          : 'pf-rev-ins'
-        : undefined;
-    const displayText = run.text.length > 0 ? run.text : (run.field?.result ?? '');
-    const content = highlightMisspelledText(displayText, misspelledSet);
-    if (run.link !== undefined) {
-      return createElement(
-        'a',
-        {
-          key: ri,
-          href: run.link,
-          className: revClass,
-          style: runStyle,
-          onClick: (e: ReactMouseEvent) => e.preventDefault(),
-        },
-        content,
-      );
-    }
-    return createElement('span', { key: ri, className: revClass, style: runStyle }, content);
-  });
-  return createElement(
-    tag,
-    {
-      'data-block': true,
-      'data-index': index,
-      'data-kind': 'paragraph',
-      'data-style': block.styleId ?? 'Normal',
-      'data-selected': selected ? 'true' : undefined,
-      style,
-      onMouseDown: () => onSelect(index),
-    },
-    children,
-  );
-});
 
 /** Convenience empty document for the shell. */
 export function newDocument(title?: string): DocumentModel {

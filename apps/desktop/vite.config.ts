@@ -52,6 +52,10 @@ export default defineConfig(({ command }) => ({
               name: 'ooxml-vendor',
               test: /node_modules[\\/](@xmldom|fflate)[\\/]/,
             },
+            {
+              name: 'prosemirror-vendor',
+              test: /node_modules[\\/]prosemirror-[^\\/]+[\\/]/,
+            },
           ],
         },
       },

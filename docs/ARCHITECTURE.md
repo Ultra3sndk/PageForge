@@ -41,7 +41,7 @@ flowchart LR
 | Fichiers Word | `@pageforge/docx-io` | Parseur/sérialiseur DOM OOXML (`@xmldom/xmldom` + `fflate`), DrawingML, charts, validation `CT_SectPr`, `CompatibilityReport` | `node:*`, `electron` (hors tests) |
 | Autres formats | `@pageforge/formats` | Lecture/écriture `.txt`, `.md`, `.html` (assaini), `.rtf`, `.odt` | `node:*`, `electron` |
 | Orthographe | `@pageforge/spell` | `/node` : Hunspell (`nspell` + `dictionary-{fr,en,de}`) ; `/browser` : thésaurus et heuristiques de grammaire | Le renderer ne doit jamais importer `/node` ni la racine `@pageforge/spell` |
-| Interface | `@pageforge/editor-ui` | Composants React `Editor`, `Ribbon`, `NavigationPane`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette` ; correcteur via callback `SpellApi` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
+| Interface | `@pageforge/editor-ui` | Moteur **ProseMirror** + pont sans perte (`pm/{schema,bridge,plugins,ProseMirrorEditor}`), `Editor`, `Ribbon`, `NavigationPane`, `CommentMargin`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette` | `node:*`, `electron`, `@pageforge/spell`, `window.prompt` |
 | Coque desktop | `@pageforge/desktop` | Fenêtre Electron, menus natifs (modèles & récents), dialogues OS, `open-file`, écriture atomique, liste blanche de chemins, récupération crash, IPC `spellCheck`, export PDF LibreOffice | Décider du contenu documentaire |
 
 ### Règles d’architecture invariantes
@@ -86,7 +86,7 @@ Le contrat détaillé des structures, schémas OOXML, règles de validation et c
 - **Exclusion des macros VBA, des `.docx` chiffrés et des objets OLE/ActiveX** : choix de sécurité délibéré (`vbaProject` → `dropped: macros` ; fichiers chiffrés OLE/CFBF rejetés explicitement via `EncryptedDocumentError`).
 - **Traitement mono-utilisateur hors ligne** : la collaboration temps réel et le stockage cloud sont hors périmètre.
 - **Dégradations assumées** : filigrane image (`kind: 'image'` signalé `degraded: watermark` ; les filigranes texte émettent du VML WordArt natif préservé aller-retour), habillage `wrapPolygonal` approximé vers `square`/`tight`.
-- **Rendu éditeur** : l’édition repose sur des paragraphes, cellules de tableau et en-têtes/pieds éditables en place, mémoïsés par bloc (`React.memo` + `content-visibility: auto`), avec formatage sur plage sélectionnée (`formatParagraphRange`), raccourcis clavier et contrôles inline pour tableaux et dessins.
+- **Rendu éditeur** : l’édition repose sur **ProseMirror** (`packages/editor-ui/src/pm/`) relié à `DocumentModel` par un pont bidirectionnel sans perte (`documentToPm`/`pmToDocument`) conservant à l’identique les objets `Paragraph`/`Table` non modifiés (`bodyXml`, `pPrRawXml`, `rawRels`, `sectionEndIndex`), avec NodeViews React Portal pour les blocs riches (SVG `ChartView`, MathML, images/formes/zones redimensionnables), `prosemirror-tables`, suivi des modifications temps réel (`revisionIns`/`revisionDel`), décorations orthographiques non intrusives, collage HTML assaini et commentaires ancrés en marge (`CommentMargin`).
 
 ## Points d’extension
 
@@ -101,7 +101,7 @@ Le contrat détaillé des structures, schémas OOXML, règles de validation et c
 | --- | --- |
 | ESLint + `scripts/lint.mjs` + `tsc` | Isolation des couches, CSP, packaging, typage strict |
 | Vitest (`packages/*`, `apps/desktop`) | Tests unitaires modèle, OOXML, formats, Hunspell, SSR éditeur, récupération, export PDF |
-| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 8 scénarios interactifs Electron via CDP natif + module récupération |
+| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 11 scénarios interactifs Electron via CDP natif + module récupération |
 | `tools/docx-verify` | Relecture indépendante via `python-docx` |
 | `tools/libreoffice` | Conversion headless `soffice --convert-to docx` |
 | `tools/word` | Ouverture/ré-enregistrement Microsoft Word via AppleScript (opt-in `PAGEFORGE_VERIFY_WORD=1`) |

@@ -27,11 +27,11 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
    - Pour ouvrir un fichier existant : menu **Fichier → Ouvrir…** (`Cmd/Ctrl+O`), liste **Récents** (en-tête ou **Fichier → Ouvrir un document récent**), double-clic dans le Finder (associations `.docx`/`.odt`/`.rtf`), ou **glisser-déposer** directement sur la fenêtre. Les formats acceptés sont `.docx`, `.odt`, `.rtf`, `.txt`, `.md`, `.html` et `.htm`.
    - Si une copie de récupération après incident existe dans `<userData>/recovery`, une boîte de confirmation propose de la restaurer au démarrage.
 
-2. **Saisir et mettre en forme le texte**
-   - Cliquer dans la page et saisir le texte. La touche `Entrée` insère un nouveau paragraphe. Le paragraphe actif est encadré en vert discret et le compteur mots/caractères se met à jour en direct dans la barre d’état.
-   - Sélectionner une plage de texte dans un paragraphe pour appliquer le formatage uniquement sur la sélection (sinon sur le paragraphe entier) : style (**Normal**, **Titre 1** à **Titre 3** ou style importé), police, taille (`9` à `36` pt), couleur, **G** (`Cmd/Ctrl+B`), **I** (`Cmd/Ctrl+I`), **S** (`Cmd/Ctrl+U`), lien (`Cmd/Ctrl+K`), recherche (`Cmd/Ctrl+F`).
-   - Ajuster l’alignement (**Gauche**, **Centre**, **Droite**, **Justifier**), les listes (**Puces**, **Numéros**), le retrait (**Retrait+**, +720 twips par clic) et l’interligne (**Interligne**, double interligne automatique).
-   - Annuler / rétablir via la barre d’outils ou `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` (historique borné à 100 états par défaut).
+2. **Saisir, coller et mettre en forme le texte (moteur ProseMirror)**
+   - Cliquer dans la page et saisir le texte. La sélection et le formatage fonctionnent aussi bien sur un mot que **sur plusieurs paragraphes simultanément** (style, police, taille, couleur, **G** `Cmd/Ctrl+B`, **I** `Cmd/Ctrl+I`, **S** `Cmd/Ctrl+U`, barré `Cmd/Ctrl+Shift+X`, alignement, listes).
+   - **Listes imbriquées et raccourcis Markdown** : taper `# `, `## `, `### ` convertit en Titre 1–3 ; taper `- ` ou `1. ` démarre une liste. Dans une liste, `Tab` augmente le niveau d’imbrication (jusqu’à 6 niveaux) et `Shift+Tab` réduit le niveau (ou sort de la liste).
+   - **Copier-coller riche** : coller depuis Word, LibreOffice ou un navigateur Web conserve titres, gras/italique/souligné, liens sûrs, listes et tableaux tout en éliminant scripts, styles de page et schémas dangereux.
+   - Annuler / rétablir via la barre d’outils ou `Cmd/Ctrl+Z` / `Cmd/Ctrl+Shift+Z` (historique fin ProseMirror sur 100 états).
 
 3. **Insérer et éditer des objets (onglets *Insertion*, *Mise en page* et *Références*)**
    - **Tableau** : insère un tableau 2 × 2 dont les cellules sont éditables directement dans la page ; la touche `Tab` / `Shift+Tab` navigue de cellule en cellule (et crée une nouvelle ligne depuis la dernière cellule). Sélectionner le tableau affiche les contrôles **+ Ligne**, **− Ligne**, **+ Col**, **− Col**, **Fusionner →**, **Scinder** ainsi qu’un sélecteur de **trame de fond** de cellule.
@@ -45,11 +45,10 @@ Sur macOS, Windows 11 ou Linux, ouvrir l’application **PageForge** construite 
    - Choisir la langue dans l’onglet **Révision** (**FR / EN / DE**), activer ou désactiver **Auto-ortho** (vérification automatique différée au fil de la frappe) ou cliquer sur **Orthographe** (`F7`).
    - La vérification Hunspell et les règles de grammaire s’exécutent dans le processus principal Electron : les mots inconnus sont soulignés en rouge ondulé dans la page. Un **clic droit** sur un mot souligné ouvre un menu contextuel avec les suggestions cliquables, **Ajouter au dictionnaire** (`<userData>/user-dict.txt`) et **Ignorer**. La barre de suggestions et les synonymes du premier mot du paragraphe restent également accessibles.
 
-5. **Gérer les notes, commentaires et révisions (panneau Révisions)**
-   - Cliquer sur **Révisions** dans la barre d’outils pour afficher le panneau latéral :
-     - **Note bas** / **Note fin** : ajoute une note de bas de page ou de fin ancrée au bloc sélectionné.
-     - **Commentaire** : ajoute un commentaire (actions **Résoudre** et **Supprimer** sur chaque entrée).
-     - **Modifications** : liste les révisions `insert`, `delete` et `format`, avec actions individuelles (**Accepter**, **Refuser**) ou globales (**Tout accepter**, **Tout refuser**).
+5. **Suivi des modifications en temps réel & commentaires en marge (onglet *Révision* et panneau *Révisions*)**
+   - Activer **Suivi des modifications** dans l’onglet *Révision* : chaque ajout tapé apparaît souligné en vert (`<ins>`), chaque suppression (`Retour arrière` / `Suppr`) apparaît barrée en rouge (`<del>`) sans effacer le texte d’origine. Utiliser **Accepter** / **Refuser** ou **Tout accepter** / **Tout refuser** pour valider ou annuler.
+   - Sélectionner un mot ou une phrase puis cliquer sur **+ Commentaire** : le passage est surligné dans le texte et une **carte de commentaire ancrée** s’affiche directement dans la marge droite de la page avec l’extrait cité, l’auteur, la date et les actions **Résoudre** / **Supprimer**.
+   - Cliquer sur **Révisions** pour accéder également aux **Notes de bas de page** (`Note bas`) et **Notes de fin** (`Note fin`).
 
 6. **Utiliser les fonctions avancées (panneau Outils)**
    - Cliquer sur **Outils** dans la barre d’outils :
