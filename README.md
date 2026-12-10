@@ -2,7 +2,7 @@
 
 > Version `1.1.0` (build `2`) — mis à jour le 10/12/2026.
 
-Traitement de texte desktop multi-OS (**Windows 11, macOS et Linux**) conçu comme alternative locale à Microsoft Word (hors macros VBA), avec import/export `.docx` fidèle, export PDF via LibreOffice et un **rapport de compatibilité** mesuré et honnête.
+Traitement de texte desktop multi-OS (**Windows 11, macOS et Linux**) conçu comme alternative locale à Microsoft Word (hors macros VBA), avec import/export `.docx` fidèle, export PDF (LibreOffice prioritaire + **moteur PDF autonome intégré en repli**), mise à jour automatique 1-clic et un **rapport de compatibilité** mesuré et honnête.
 
 ## Pourquoi ce projet n’est pas « Word à 100 % »
 
@@ -10,7 +10,7 @@ Personne ne l’est. Dans PageForge, la compatibilité est une **mesure explicit
 
 ## Démarrage rapide
 
-Prérequis : **Node.js `>= 22.19`**, **`pnpm`**, et **LibreOffice** pour l’export PDF (téléchargement sur [libreoffice.org](https://www.libreoffice.org/download/) ; détecté automatiquement ou via `PAGEFORGE_SOFFICE`, sans repli silencieux si le chemin est invalide).
+Prérequis : **Node.js `>= 22.19`** et **`pnpm`**. **LibreOffice** est recommandé pour une parité PDF maximale avec Word ([libreoffice.org](https://www.libreoffice.org/download/), détecté automatiquement ou via `PAGEFORGE_SOFFICE`, sans repli silencieux si un chemin explicite est invalide) ; s’il est absent et que `PAGEFORGE_SOFFICE` n’est pas défini, PageForge bascule automatiquement vers son **moteur PDF autonome intégré**.
 
 ```bash
 pnpm install
@@ -62,7 +62,7 @@ pnpm package:mac                                     # empaquetage DMG (ou packa
 | [Format des données](docs/FORMAT-DONNEES.md) | Contrat `DocumentModel`, `CompatibilityReport`, OOXML `.docx`, formats secondaires, récupération et IPC. |
 | [Architecture](docs/ARCHITECTURE.md) | Schéma Mermaid, couches, flux principal, sécurité Electron, décisions, limites et points d’extension. |
 | [Exploitation](docs/EXPLOITATION.md) | Prérequis, ports, démarrage/arrêt, vérification, données, dépannage, sécurité et mise à jour. |
-| [Tests](docs/TESTS.md) | Stratégie de test, environnement au 09/12/2026, commandes, couverture, limites et recette manuelle. |
+| [Tests](docs/TESTS.md) | Stratégie de test, environnement au 10/12/2026, commandes, couverture, limites et recette manuelle. |
 | [Notes agents](AGENTS.md) | Guide technique pour agents IA : stack, commandes, conventions, pièges et fichiers protégés. |
 
 ### Documentation complémentaire du projet
@@ -83,7 +83,7 @@ pnpm package:mac                                     # empaquetage DMG (ou packa
 | `@pageforge/formats` | Lecture/écriture `.txt`, `.md`, `.html`, `.rtf`, `.odt` |
 | `@pageforge/spell` | `/node` : Hunspell (`nspell` + `dictionary-{fr,en,de}`) ; `/browser` : thésaurus et grammaire |
 | `@pageforge/editor-ui` | Éditeur riche **ProseMirror** + pont sans perte (`pm/`), `Editor`, `Ribbon`, `Ruler`, `MultiPagePreview`, `StyleEditorDialog`, `EquationPalette`, `DocumentStatsDialog`, `NavigationPane`, `CommentMargin`, `ChartView`, `ReviewsPanel`, `ToolsPanel`, `PromptDialog`, `CommandPalette` |
-| `@pageforge/desktop` | Coque Electron : main, preload sandboxé, renderer React, IPC (dont export lot publipostage confiné), récupération, export PDF LibreOffice |
+| `@pageforge/desktop` | Coque Electron : main, preload sandboxé, renderer React, IPC (dont export lot publipostage confiné), récupération, export PDF (LibreOffice + repli autonome `fallback-pdf.ts`), auto-updater 1-clic (`updater.ts`) |
 
 ```text
 pageforge/
@@ -111,8 +111,11 @@ pageforge/
 ├── resources/
 │   ├── fonts/                 # Polices locales Carlito (OFL) et Noto Sans
 │   └── icon/                  # Icônes SVG / PNG 1024 px
+├── latest.json                # Manifeste de mise à jour 1-clic (version, build, DMG, SHA-256)
 ├── scripts/
-│   └── lint.mjs               # ESLint + vérifications CSP et packaging
+│   ├── lint.mjs               # ESLint + vérifications CSP et packaging
+│   ├── distribute.sh          # macOS : signature Developer ID + notarisation Apple + DMG + latest.json
+│   └── publish.sh             # Publication Git + tag + GitHub Release (Ultra3sndk/PageForge)
 └── docs/                      # Documentation standardisée et guides utilisateur/développeur
 ```
 

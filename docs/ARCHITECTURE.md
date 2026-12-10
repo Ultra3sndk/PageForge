@@ -101,7 +101,7 @@ Le contrat détaillé des structures, schémas OOXML, règles de validation et c
 | --- | --- |
 | ESLint + `scripts/lint.mjs` + `tsc` | Isolation des couches, CSP, packaging, typage strict |
 | Vitest (`packages/*`, `apps/desktop`) | Tests unitaires modèle, OOXML, formats, Hunspell, SSR éditeur, récupération, export PDF |
-| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 16 scénarios interactifs Electron via CDP natif + module récupération |
+| `pnpm smoke` / `pnpm e2e` / `smoke:recovery` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) + 20 scénarios interactifs Electron via CDP natif + module récupération |
 | `tools/docx-verify` | Relecture indépendante via `python-docx` |
 | `tools/libreoffice` | Conversion headless `soffice --convert-to docx` |
 | `tools/word` | Ouverture/ré-enregistrement Microsoft Word via AppleScript (opt-in `PAGEFORGE_VERIFY_WORD=1`) |

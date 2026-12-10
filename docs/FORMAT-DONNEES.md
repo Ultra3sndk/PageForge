@@ -1,10 +1,10 @@
 # Format des données — PageForge
 
-> Mis à jour le 09/12/2026. Contrat des données, des formats de fichiers, du stockage de récupération et de l’interface IPC. Voir aussi [ARCHITECTURE](ARCHITECTURE.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md) et [TESTS](TESTS.md).
+> Mis à jour le 10/12/2026. Contrat des données, des formats de fichiers, du stockage de récupération et de l’interface IPC. Voir aussi [ARCHITECTURE](ARCHITECTURE.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md) et [TESTS](TESTS.md).
 
 ## Résumé
 
-PageForge s’appuie sur un modèle canonique pur en mémoire (`DocumentModel`, défini dans `packages/model/src/types.ts`), sérialisable en JSON sans objet `Date`, sans `Buffer` Node et sans nœud DOM. Les échanges disque reposent principalement sur le format ouvert **OOXML WordprocessingML / DrawingML (`.docx`, ECMA-376)** accompagné d’un rapport de fidélité structuré (`CompatibilityReport`), complété par cinq formats secondaires (`.odt`, `.rtf`, `.md`, `.html`, `.txt`), un export `.pdf` via LibreOffice et deux contrats locaux (journal de récupération crash et bus IPC Electron `window.pageforge`).
+PageForge s’appuie sur un modèle canonique pur en mémoire (`DocumentModel`, défini dans `packages/model/src/types.ts`), sérialisable en JSON sans objet `Date`, sans `Buffer` Node et sans nœud DOM. Les échanges disque reposent principalement sur le format ouvert **OOXML WordprocessingML / DrawingML (`.docx`, ECMA-376)** accompagné d’un rapport de fidélité structuré (`CompatibilityReport`), complété par cinq formats secondaires (`.odt`, `.rtf`, `.md`, `.html`, `.txt`), un export `.pdf` (LibreOffice prioritaire + moteur PDF autonome en repli `fallback-pdf.ts`), un manifeste de mise à jour (`latest.json`) et deux contrats locaux (journal de récupération crash et bus IPC Electron `window.pageforge`).
 
 ## Exemples
 

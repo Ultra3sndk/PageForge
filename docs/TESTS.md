@@ -14,7 +14,7 @@ La stratégie de vérification de PageForge combine cinq niveaux complémentaire
 
 ## Environnement de recette
 
-| Élément | Valeur constatée au 09/12/2026 |
+| Élément | Valeur constatée au 10/12/2026 |
 | --- | --- |
 | Date de vérification | 10/12/2026 |
 | Système | macOS 27.2.1 (`arm64`) |
@@ -58,9 +58,9 @@ PAGEFORGE_VERIFY_WORD=1 pnpm exec vitest run tools/differential/test/corpus-equa
 
 ## Couverture
 
-État des groupes exécutés et vérifiés le **09/12/2026** :
+État des groupes exécutés et vérifiés le **10/12/2026** :
 
-| # | Groupe | Fichiers | Contrôles principaux | Résultat (09/12/2026) |
+| # | Groupe | Fichiers | Contrôles principaux | Résultat (10/12/2026) |
 | --- | --- | --- | --- | --- |
 | 1 | Contrôle statique & packaging | `scripts/lint.mjs`, `eslint.config.js`, `tsconfig*.json` | ESLint `--max-warnings=0`, règles d’isolation, CSP, `electron-builder`, `tsc` (6 projets + `tools`) | Réussi (`lint: ok`, `typecheck` vert) |
 | 2 | Modèle pur (`@pageforge/model`) | `packages/model/test/{document,outline-fields,revisions}.test.ts` | `schemaVersion`, `formatParagraphRange`, édition tableaux + fusion/scission/trame cellules, styles/thèmes (`basedOn`, CRUD), pagination multi-sections (`paginateDocument`), champs `IF`/`STYLEREF`/formules tableau, `replaceMatchInDocument`, `updateChart`, modèles intégrés, en-têtes/pieds, `documentStats` étendu, `resizeDrawing`, recherche Unicode, historique borné, OMML↔MathML, TdM, publipostage, révisions/LCS | 25 / 25 réussis |
@@ -73,7 +73,7 @@ PAGEFORGE_VERIFY_WORD=1 pnpm exec vitest run tools/differential/test/corpus-equa
 | 9 | Corpus différentiel & égalité OOXML / PDF | `tools/differential/test/{corpus,audit-corpus,corpus-equality}.test.ts` | 25 corpus : round-trip + `python-docx` + formats secondaires (`audit-corpus`), 43 compteurs OOXML + textes paragraphes + 25 parités PDF LibreOffice (`corpus-equality`) | 101 / 101 actifs réussis (27 Word opt-in + 1 LO `txt:Text` ignorés sans flag) |
 | 10 | Harnais LibreOffice `.docx → .docx` | `tools/libreoffice/test/roundtrip.test.ts` | Ré-enregistrement headless `soffice --convert-to docx` + relecture texte | 1 / 1 réussi via `pnpm verify:libreoffice` |
 | 11 | Harnais Microsoft Word | `tools/word/test/roundtrip.test.ts` (+ blocs opt-in `differential`) | Ouverture/ré-enregistrement Word via AppleScript (29 tests opt-in au total) | Non exécuté (opt-in `PAGEFORGE_VERIFY_WORD=1` requis) |
-| 12 | Tests smoke & E2E Electron | `apps/desktop/scripts/{smoke,e2e,recovery-smoke}.mjs` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) ; **16 scénarios interactifs Electron via CDP** (`pnpm e2e`) ; cycle complet `recovery.ts` | 3 / 3 réussis |
+| 12 | Tests smoke & E2E Electron | `apps/desktop/scripts/{smoke,e2e,recovery-smoke}.mjs` | Build production + démarrage Electron (`PAGEFORGE_SMOKE_OK`) ; **20 scénarios interactifs Electron via CDP** (`pnpm e2e`) ; cycle complet `recovery.ts` | 3 / 3 réussis |
 
 Bilan consolidé Vitest (30 fichiers, 292 tests) vérifié le 10/12/2026 :
 
@@ -85,7 +85,7 @@ Bilan consolidé Vitest (30 fichiers, 292 tests) vérifié le 10/12/2026 :
 ## Ce qui n’est pas couvert
 
 - **Dialogues système natifs OS dans l’E2E** : les boîtes natives `dialog.showOpenDialog` / `showSaveDialog` ne sont pas pilotées par CDP (le flux d’autorisation `PathAllowlist` est testé unitairement dans `main-security.test.ts` et les interactions d’édition/IPC dans `pnpm e2e`).
-- **Vérification automatique multi-OS** : la recette du 03/12/2026 a été exécutée sous macOS `arm64` uniquement ; les installateurs Windows (`nsis`/`portable`) et Linux (`AppImage`/`deb`) ainsi que leurs chemins LibreOffice n’ont pas été rejoués sur cette machine.
+- **Vérification automatique multi-OS** : la recette du 10/12/2026 a été exécutée sous macOS `arm64` uniquement ; les installateurs Windows (`nsis`/`portable`) et Linux (`AppImage`/`deb`) ainsi que leurs chemins LibreOffice n’ont pas été rejoués sur cette machine.
 - **Tests Microsoft Word en exécution standard** : désactivés par défaut (`PAGEFORGE_VERIFY_WORD=1` requis) pour ne pas interférer avec une session Word ouverte.
 - **Extraction PDF par `pdftotext` (Poppler)** : sur cette machine `pdftotext` n’est pas installé ; `apps/desktop/test/pdf.test.ts` bascule automatiquement sur `pypdf` du venv `.cache/venv`.
 - **Déchiffrement de documents `.docx` protégés par mot de passe et objets OLE complexes** : les `.docx` chiffrés sont désormais détectés explicitement (`EncryptedDocumentError`), mais leur déchiffrement reste hors périmètre.
