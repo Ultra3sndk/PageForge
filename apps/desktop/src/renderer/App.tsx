@@ -205,6 +205,13 @@ export function App(): ReactElement {
         bytes: result.bytes,
         clearRecovery: false,
       });
+      if (result.engine === 'builtin') {
+        setBannerError({
+          message:
+            'PDF exporté via le moteur intégré PageForge (LibreOffice non détecté — installez-le pour une parité Word maximale).',
+          downloadUrl: LIBREOFFICE_DOWNLOAD_URL,
+        });
+      }
       return true;
     },
     [],

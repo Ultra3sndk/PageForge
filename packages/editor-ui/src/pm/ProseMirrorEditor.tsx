@@ -18,10 +18,13 @@ import {
   type DocumentModel,
   type MediaItem,
   type Paragraph,
+  type ParagraphBorder,
   type Revision,
   type StyleId,
+  type TableBorderKind,
   type TableBorderStyle,
   type TabStop,
+  type TextCaseKind,
   type WrapMode,
 } from '@pageforge/model';
 import { baseKeymap } from 'prosemirror-commands';
@@ -72,15 +75,22 @@ import {
   buildPageForgeInputRules,
   buildTableTabKeymap,
   createBlockIndexPlugin,
+  createHeadingNumbersPlugin,
+  createInvisiblesPlugin,
+  createLivePaginationPlugin,
   createSpellDecorationsPlugin,
   createTrackChangesPlugin,
+  headingNumbersPluginKey,
+  invisiblesPluginKey,
   isMarkActiveAtSelection,
+  livePaginationPluginKey,
   sanitizePastedHtml,
   spellDecoPluginKey,
   toggleListInView,
   toggleMarkInView,
   toggleVertAlignInView,
   topLevelBlockIndexAt,
+  transformSelectionCaseInView,
   updateSelectedParagraphs,
   type FormatSample,
 } from './plugins.js';
@@ -95,6 +105,12 @@ export interface PmSelectionState {
   indentLeftTwips: number;
   indentFirstLineTwips: number;
   lineSpacing: number;
+  spacingBeforePt: number;
+  spacingAfterPt: number;
+  keepNext: boolean;
+  keepLines: boolean;
+  paraBorder: ParagraphBorder | undefined;
+  paraShading: string | undefined;
   tabs: TabStop[];
   bold: boolean;
   italic: boolean;
@@ -108,6 +124,12 @@ export interface PmSelectionState {
   inTable: boolean;
   activeCellShading: string | undefined;
   activeTableBorderStyle: TableBorderStyle | undefined;
+  activeTableBorderColor: string | undefined;
+  activeTableBorderKind: TableBorderKind | undefined;
+  activeRowIsHeader: boolean;
+  activeRowCantSplit: boolean;
+  activeTableRowIndex: number;
+  activeTableColIndex: number;
   canUndo: boolean;
   canRedo: boolean;
 }
@@ -118,6 +140,7 @@ export type PmTableAction =
   | 'addCol'
   | 'delCol'
   | 'mergeRight'
+  | 'mergeDown'
   | 'splitCell';
 
 export interface ProseMirrorHandle {
@@ -126,6 +149,7 @@ export interface ProseMirrorHandle {
   redo: () => boolean;
   toggleMark: (markName: 'bold' | 'italic' | 'underline' | 'strike') => void;
   toggleVertAlign: (value: 'superscript' | 'subscript') => void;
+  transformCase: (kind: TextCaseKind) => void;
   applyTextStyle: (patch: { font?: string; sizePt?: number; color?: string; highlight?: string | null }) => void;
   applyFormatSample: (sample: FormatSample) => void;
   applyLink: (href: string) => void;
@@ -137,10 +161,21 @@ export interface ProseMirrorHandle {
   setIndent: (patch: { left?: number; firstLine?: number }) => void;
   setTabs: (nextTabs: TabStop[]) => void;
   setLineSpacing: (multiplier: number) => void;
+  setParagraphSpacing: (patch: { beforePt?: number; afterPt?: number }) => void;
+  toggleParagraphKeep: (flag: 'keepNext' | 'keepLines') => void;
+  setParagraphBorder: (border: ParagraphBorder) => void;
+  setParagraphShading: (hex: string | undefined) => void;
   applyDoubleLineSpacing: () => void;
   tableAction: (action: PmTableAction) => void;
   setCellShading: (hex: string | undefined) => void;
   setTableBorderStyle: (style: TableBorderStyle) => void;
+  setTableBorderOptions: (patch: {
+    borderStyle?: TableBorderStyle;
+    borderColor?: string;
+    borderKind?: TableBorderKind;
+    borderSizePt?: number;
+  }) => void;
+  toggleTableRowFlag: (flag: 'isHeader' | 'cantSplit') => void;
   anchorComment: (commentId: string) => { startBlock: number; endBlock: number; excerpt: string };
   selectBlock: (blockIndex: number) => void;
   focus: () => void;
@@ -154,6 +189,12 @@ export interface ProseMirrorEditorProps {
   misspelledSet: ReadonlySet<string>;
   trackChanges: boolean;
   hyphenate?: boolean;
+  showInvisibles?: boolean;
+  autoNumberHeadings?: boolean;
+  livePageMode?: boolean;
+  livePagePrintableHeightPx?: number;
+  liveHeaderText?: string;
+  liveFooterText?: string;
   painterActive?: boolean;
   lang?: string;
   bodyStyle?: CSSProperties;
@@ -204,20 +245,52 @@ function readSelectionState(state: EditorState): PmSelectionState {
 
   let activeCellShading: string | undefined;
   let activeTableBorderStyle: TableBorderStyle | undefined;
+  let activeTableBorderColor: string | undefined;
+  let activeTableBorderKind: TableBorderKind | undefined;
+  let activeRowIsHeader = false;
+  let activeRowCantSplit = false;
+  let activeTableRowIndex = 0;
+  let activeTableColIndex = 0;
   if (inTableNow) {
+    let cellDepth = -1;
+    let tableDepth = -1;
     for (let d = $from.depth; d >= 1; d -= 1) {
       const n = $from.node(d);
-      if (activeCellShading === undefined && (n.type.name === 'table_cell' || n.type.name === 'table_header')) {
+      if (cellDepth < 0 && (n.type.name === 'table_cell' || n.type.name === 'table_header')) {
+        cellDepth = d;
         if (typeof n.attrs.shading === 'string' && n.attrs.shading !== '') {
           activeCellShading = n.attrs.shading;
         }
       }
+      if (n.type.name === 'table_row') {
+        activeRowIsHeader = n.attrs.isHeader === true;
+        activeRowCantSplit = n.attrs.cantSplit === true;
+      }
       if (n.type.name === 'table') {
+        tableDepth = d;
         const bs = n.attrs.borderStyle;
-        if (bs === 'grid' || bs === 'outer' || bs === 'none') {
+        if (bs === 'grid' || bs === 'outer' || bs === 'horizontal' || bs === 'header' || bs === 'none') {
           activeTableBorderStyle = bs;
         }
+        if (typeof n.attrs.borderColor === 'string' && /^[0-9A-Fa-f]{6}$/.test(n.attrs.borderColor)) {
+          activeTableBorderColor = n.attrs.borderColor.toUpperCase();
+        }
+        const bk = n.attrs.borderKind;
+        if (bk === 'single' || bk === 'double' || bk === 'dashed' || bk === 'dotted') {
+          activeTableBorderKind = bk;
+        }
         break;
+      }
+    }
+    if (cellDepth >= 0 && tableDepth >= 0) {
+      try {
+        const tableNode = $from.node(tableDepth);
+        const map = TableMap.get(tableNode);
+        const rect = map.findCell($from.before(cellDepth) - $from.start(tableDepth));
+        activeTableRowIndex = rect.top;
+        activeTableColIndex = rect.left;
+      } catch {
+        // Keep default (0, 0).
       }
     }
   }
@@ -248,6 +321,27 @@ function readSelectionState(state: EditorState): PmSelectionState {
   const vertAlign: 'superscript' | 'subscript' | undefined =
     vertAlignVal === 'superscript' || vertAlignVal === 'subscript' ? vertAlignVal : undefined;
 
+  const spacingBeforePt =
+    typeof paraNode?.attrs.spacingBefore === 'number'
+      ? Math.round((paraNode.attrs.spacingBefore / 20) * 10) / 10
+      : 0;
+  const spacingAfterPt =
+    typeof paraNode?.attrs.spacingAfter === 'number'
+      ? Math.round((paraNode.attrs.spacingAfter / 20) * 10) / 10
+      : 6;
+  const rawParaBorder = paraNode?.attrs.border;
+  const paraBorder: ParagraphBorder | undefined =
+    rawParaBorder === 'bottom' ||
+    rawParaBorder === 'box' ||
+    rawParaBorder === 'left-accent' ||
+    rawParaBorder === 'none'
+      ? rawParaBorder
+      : undefined;
+  const paraShading =
+    typeof paraNode?.attrs.shading === 'string' && /^[0-9A-Fa-f]{6}$/.test(paraNode.attrs.shading)
+      ? paraNode.attrs.shading.toUpperCase()
+      : undefined;
+
   return {
     selectedBlockIndex: topLevelBlockIndexAt(state, state.selection.from),
     styleId: typeof paraNode?.attrs.styleId === 'string' ? paraNode.attrs.styleId : 'Normal',
@@ -258,6 +352,12 @@ function readSelectionState(state: EditorState): PmSelectionState {
     indentFirstLineTwips:
       typeof paraNode?.attrs.indentFirstLine === 'number' ? paraNode.attrs.indentFirstLine : 0,
     lineSpacing,
+    spacingBeforePt,
+    spacingAfterPt,
+    keepNext: paraNode?.attrs.keepNext === true,
+    keepLines: paraNode?.attrs.keepLines === true,
+    paraBorder,
+    paraShading,
     tabs: parsedTabs,
     bold: isMarkActiveAtSelection(state, pageforgeSchema.marks.bold!),
     italic: isMarkActiveAtSelection(state, pageforgeSchema.marks.italic!),
@@ -274,16 +374,21 @@ function readSelectionState(state: EditorState): PmSelectionState {
     inTable: inTableNow,
     activeCellShading,
     activeTableBorderStyle,
+    activeTableBorderColor,
+    activeTableBorderKind,
+    activeRowIsHeader,
+    activeRowCantSplit,
+    activeTableRowIndex,
+    activeTableColIndex,
     canUndo: undoDepth(state) > 0,
     canRedo: redoDepth(state) > 0,
   };
 }
 
-function mergeRightOrSelection(view: EditorView): boolean {
+function mergeWithNeighbor(view: EditorView, direction: 'right' | 'down'): boolean {
   const { state, dispatch } = view;
   if (mergeCells(state, dispatch)) return true;
 
-  // Fallback for collapsed caret inside a cell: extend CellSelection to immediate right neighbor and merge.
   const { $from } = state.selection;
   let cellDepth = -1;
   let tableDepth = -1;
@@ -301,10 +406,16 @@ function mergeRightOrSelection(view: EditorView): boolean {
   const cellPos = $from.before(cellDepth);
   const map = TableMap.get(tableNode);
   const rect = map.findCell(cellPos - tableStart);
-  if (rect.right >= map.width) return false;
-  const rightRelPos = map.positionAt(rect.top, rect.right, tableNode);
-  const rightAbsPos = tableStart + rightRelPos;
-  const sel = CellSelection.create(state.doc, cellPos, rightAbsPos);
+  let targetRelPos: number;
+  if (direction === 'right') {
+    if (rect.right >= map.width) return false;
+    targetRelPos = map.positionAt(rect.top, rect.right, tableNode);
+  } else {
+    if (rect.bottom >= map.height) return false;
+    targetRelPos = map.positionAt(rect.bottom, rect.left, tableNode);
+  }
+  const targetAbsPos = tableStart + targetRelPos;
+  const sel = CellSelection.create(state.doc, cellPos, targetAbsPos);
   const tr = state.tr.setSelection(sel);
   dispatch(tr);
   return mergeCells(view.state, view.dispatch);
@@ -825,6 +936,12 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
       misspelledSet,
       trackChanges,
       hyphenate = false,
+      showInvisibles = false,
+      autoNumberHeadings = false,
+      livePageMode = false,
+      livePagePrintableHeightPx = 860,
+      liveHeaderText = '',
+      liveFooterText = '',
       painterActive = false,
       lang,
       bodyStyle,
@@ -941,6 +1058,9 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
               },
             })),
             createSpellDecorationsPlugin(),
+            createInvisiblesPlugin(),
+            createHeadingNumbersPlugin(),
+            createLivePaginationPlugin(),
             createBlockIndexPlugin(),
           ],
         });
@@ -1064,6 +1184,102 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
       view.dispatch(view.state.tr.setMeta(spellDecoPluginKey, misspelledSet));
     }, [misspelledSet]);
 
+    // Update invisibles (`¶`) decorations whenever `showInvisibles` toggles.
+    useEffect(() => {
+      const view = viewRef.current;
+      if (view === null) return;
+      view.dispatch(view.state.tr.setMeta(invisiblesPluginKey, showInvisibles));
+    }, [showInvisibles]);
+
+    // Update auto heading numbering (`1. / 1.1. / 1.1.1.`) decorations.
+    useEffect(() => {
+      const view = viewRef.current;
+      if (view === null) return;
+      view.dispatch(view.state.tr.setMeta(headingNumbersPluginKey, autoNumberHeadings));
+    }, [autoNumberHeadings]);
+
+    // Live WYSIWYG page break measurement inside ProseMirror editing surface.
+    const lastBreaksKeyRef = useRef<string>('');
+    useEffect(() => {
+      const view = viewRef.current;
+      if (view === null) return;
+      if (!livePageMode) {
+        if (lastBreaksKeyRef.current !== 'off') {
+          lastBreaksKeyRef.current = 'off';
+          view.dispatch(
+            view.state.tr.setMeta(livePaginationPluginKey, {
+              enabled: false,
+              breakBeforeIndices: [],
+              headerText: '',
+              footerText: '',
+            }),
+          );
+        }
+        return;
+      }
+
+      const rafId = window.requestAnimationFrame(() => {
+        const v = viewRef.current;
+        if (v === null) return;
+        const limit = Math.max(240, livePagePrintableHeightPx);
+        const childHeights = new Map<number, number>();
+        const domNodes = v.dom.querySelectorAll<HTMLElement>(':scope > [data-index]');
+        domNodes.forEach((el) => {
+          const idx = Number.parseInt(el.getAttribute('data-index') ?? '', 10);
+          if (Number.isFinite(idx)) {
+            const style = window.getComputedStyle(el);
+            const mt = Number.parseFloat(style.marginTop) || 0;
+            const mb = Number.parseFloat(style.marginBottom) || 0;
+            childHeights.set(idx, Math.max(18, Math.ceil(el.offsetHeight + mt + mb)));
+          }
+        });
+
+        const breaks: number[] = [];
+        let used = 0;
+        let pageCountOnSheet = 0;
+        const count = v.state.doc.childCount;
+        for (let i = 0; i < count; i += 1) {
+          const child = v.state.doc.child(i);
+          if (child.type.name === 'page_break' || child.type.name === 'section_break') {
+            if (i + 1 < count) breaks.push(i + 1);
+            used = 0;
+            pageCountOnSheet = 0;
+            continue;
+          }
+          const h = childHeights.get(i) ?? 28;
+          let need = h;
+          if (child.type.name === 'paragraph' && child.attrs.keepNext === true && i + 1 < count) {
+            const nextChild = v.state.doc.child(i + 1);
+            if (nextChild.type.name !== 'page_break' && nextChild.type.name !== 'section_break') {
+              need += childHeights.get(i + 1) ?? 28;
+            }
+          }
+          if (pageCountOnSheet > 0 && (used + h > limit || (need > h && used + need > limit))) {
+            breaks.push(i);
+            used = 0;
+            pageCountOnSheet = 0;
+          }
+          used += h;
+          pageCountOnSheet += 1;
+        }
+
+        const key = `${breaks.join(',')}|${liveHeaderText}|${liveFooterText}`;
+        if (key !== lastBreaksKeyRef.current) {
+          lastBreaksKeyRef.current = key;
+          v.dispatch(
+            v.state.tr.setMeta(livePaginationPluginKey, {
+              enabled: true,
+              breakBeforeIndices: breaks,
+              headerText: liveHeaderText,
+              footerText: liveFooterText,
+            }),
+          );
+        }
+      });
+
+      return () => window.cancelAnimationFrame(rafId);
+    }, [doc, livePageMode, livePagePrintableHeightPx, liveHeaderText, liveFooterText]);
+
     useImperativeHandle(
       ref,
       (): ProseMirrorHandle => ({
@@ -1100,6 +1316,12 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           const view = viewRef.current;
           if (view === null) return;
           toggleVertAlignInView(view, value);
+          view.focus();
+        },
+        transformCase: (kind) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          transformSelectionCaseInView(view, kind);
           view.focus();
         },
         applyTextStyle: (patch) => {
@@ -1195,6 +1417,42 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           }));
           view.focus();
         },
+        setParagraphSpacing: (patch) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          updateSelectedParagraphs(view, (attrs) => ({
+            ...attrs,
+            spacingBefore:
+              patch.beforePt !== undefined ? Math.max(0, Math.round(patch.beforePt * 20)) : attrs.spacingBefore,
+            spacingAfter:
+              patch.afterPt !== undefined ? Math.max(0, Math.round(patch.afterPt * 20)) : attrs.spacingAfter,
+          }));
+          view.focus();
+        },
+        toggleParagraphKeep: (flag) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          const cur = view.state.selection.$from.parent.attrs[flag] === true;
+          updateSelectedParagraphs(view, (attrs) => ({ ...attrs, [flag]: !cur }));
+          view.focus();
+        },
+        setParagraphBorder: (border) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          updateSelectedParagraphs(view, (attrs) => ({
+            ...attrs,
+            border: border === 'none' ? null : border,
+          }));
+          view.focus();
+        },
+        setParagraphShading: (hex) => {
+          const view = viewRef.current;
+          if (view === null) return;
+          const normalized =
+            hex !== undefined && /^[0-9A-Fa-f]{6}$/.test(hex) ? hex.toUpperCase() : null;
+          updateSelectedParagraphs(view, (attrs) => ({ ...attrs, shading: normalized }));
+          view.focus();
+        },
         applyDoubleLineSpacing: () => {
           const view = viewRef.current;
           if (view === null) return;
@@ -1212,7 +1470,8 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
           else if (action === 'delRow') deleteRow(view.state, view.dispatch);
           else if (action === 'addCol') addColumnAfter(view.state, view.dispatch);
           else if (action === 'delCol') deleteColumn(view.state, view.dispatch);
-          else if (action === 'mergeRight') mergeRightOrSelection(view);
+          else if (action === 'mergeRight') mergeWithNeighbor(view, 'right');
+          else if (action === 'mergeDown') mergeWithNeighbor(view, 'down');
           else if (action === 'splitCell') splitCell(view.state, view.dispatch);
           view.focus();
         },
@@ -1237,6 +1496,47 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
                 borderStyle: style,
               });
               view.dispatch(tr);
+              break;
+            }
+          }
+          view.focus();
+        },
+        setTableBorderOptions: (patch) => {
+          const view = viewRef.current;
+          if (view === null || !isInTable(view.state)) return;
+          const { $from } = view.state.selection;
+          for (let d = $from.depth; d >= 1; d -= 1) {
+            const node = $from.node(d);
+            if (node.type.name === 'table') {
+              const tablePos = $from.before(d);
+              const tr = view.state.tr.setNodeMarkup(tablePos, undefined, {
+                ...node.attrs,
+                ...(patch.borderStyle !== undefined ? { borderStyle: patch.borderStyle } : {}),
+                ...(patch.borderColor !== undefined ? { borderColor: patch.borderColor } : {}),
+                ...(patch.borderKind !== undefined ? { borderKind: patch.borderKind } : {}),
+                ...(patch.borderSizePt !== undefined ? { borderSizePt: patch.borderSizePt } : {}),
+              });
+              view.dispatch(tr);
+              break;
+            }
+          }
+          view.focus();
+        },
+        toggleTableRowFlag: (flag) => {
+          const view = viewRef.current;
+          if (view === null || !isInTable(view.state)) return;
+          const { $from } = view.state.selection;
+          for (let d = $from.depth; d >= 1; d -= 1) {
+            const node = $from.node(d);
+            if (node.type.name === 'table_row') {
+              const rowPos = $from.before(d);
+              const nextVal = node.attrs[flag] !== true;
+              view.dispatch(
+                view.state.tr.setNodeMarkup(rowPos, undefined, {
+                  ...node.attrs,
+                  [flag]: nextVal,
+                }),
+              );
               break;
             }
           }
@@ -1309,7 +1609,7 @@ export const ProseMirrorEditor = forwardRef<ProseMirrorHandle, ProseMirrorEditor
 
     return (
       <div
-        className={`pf-page-body${hyphenate ? ' pf-hyphenate' : ''}${painterActive ? ' pf-painter-active' : ''}`}
+        className={`pf-page-body${hyphenate ? ' pf-hyphenate' : ''}${showInvisibles ? ' pf-show-invisibles' : ''}${livePageMode ? ' pf-live-page-mode' : ''}${painterActive ? ' pf-painter-active' : ''}`}
         lang={lang ?? 'fr'}
         style={bodyStyle}
         onContextMenu={handleContextMenu}

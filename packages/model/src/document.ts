@@ -18,6 +18,10 @@ import {
   type Paragraph,
   type Run,
   type StyleId,
+  type Table,
+  type TableCell,
+  type TablePresetId,
+  type TextCaseKind,
 } from './types.js';
 
 /** Creates an empty document with one blank paragraph. */
@@ -793,4 +797,280 @@ export function upsertMedia(
 ): DocumentModel {
   const others = doc.media.filter((m) => m.id !== item.id);
   return { ...doc, media: [...others, item] };
+}
+
+/** Transforms string case with French-aware Unicode rules. */
+export function transformTextCase(text: string, kind: TextCaseKind): string {
+  switch (kind) {
+    case 'upper':
+      return text.toLocaleUpperCase('fr-FR');
+    case 'lower':
+      return text.toLocaleLowerCase('fr-FR');
+    case 'title':
+      return text
+        .toLocaleLowerCase('fr-FR')
+        .replace(/(^|[\s\u00A0\-’'/(])(\p{L})/gu, (_m, sep: string, ch: string) => {
+          return `${sep}${ch.toLocaleUpperCase('fr-FR')}`;
+        });
+    case 'sentence': {
+      const lowered = text.toLocaleLowerCase('fr-FR');
+      return lowered.replace(/(^|[.!?…]\s+)(\p{L})/gu, (_m, sep: string, ch: string) => {
+        return `${sep}${ch.toLocaleUpperCase('fr-FR')}`;
+      });
+    }
+  }
+}
+
+function cellPlainText(cell: TableCell | undefined): string {
+  if (cell === undefined) return '';
+  return cell.blocks.map((b) => blockPlainText(b)).join(' ').trim();
+}
+
+function parseSortableNumber(raw: string): number | null {
+  const cleaned = raw
+    .replace(/[\s\u00A0€$£%]/g, '')
+    .replace(/,(\d{1,4})$/, '.$1');
+  if (cleaned === '' || !/^[+-]?\d+(?:\.\d+)?$/.test(cleaned)) return null;
+  const n = Number.parseFloat(cleaned);
+  return Number.isFinite(n) ? n : null;
+}
+
+/**
+ * Sorts a table's body rows by `colIndex` (`asc` or `desc`), preserving leading
+ * header rows (`row.isHeader === true`) and smartly comparing numbers vs French text.
+ */
+export function sortTableByColumn(
+  doc: DocumentModel,
+  blockIndex: number,
+  colIndex: number,
+  direction: 'asc' | 'desc' = 'asc',
+): DocumentModel {
+  const block = doc.body[blockIndex];
+  if (block === undefined || block.type !== 'table' || block.rows.length < 2) return doc;
+  const hasVerticalMerge = block.rows.some((r) =>
+    r.cells.some((c) => (c.rowSpan ?? 1) > 1 || c.vMerge !== undefined),
+  );
+  if (hasVerticalMerge) return doc;
+
+  let headerCount = 0;
+  while (headerCount < block.rows.length && block.rows[headerCount]?.isHeader === true) {
+    headerCount += 1;
+  }
+  const headerRows = block.rows.slice(0, headerCount);
+  const dataRows = block.rows.slice(headerCount);
+  if (dataRows.length < 2) return doc;
+
+  const mult = direction === 'desc' ? -1 : 1;
+  const sorted = [...dataRows].sort((ra, rb) => {
+    const aText = cellPlainText(ra.cells[colIndex]);
+    const bText = cellPlainText(rb.cells[colIndex]);
+    const aNum = parseSortableNumber(aText);
+    const bNum = parseSortableNumber(bText);
+    if (aNum !== null && bNum !== null) {
+      return (aNum - bNum) * mult;
+    }
+    return aText.localeCompare(bText, 'fr', { numeric: true, sensitivity: 'base' }) * mult;
+  });
+
+  const nextTable: Table = { ...block, rows: [...headerRows, ...sorted] };
+  return setBody(
+    doc,
+    doc.body.map((b, i) => (i === blockIndex ? nextTable : b)),
+  );
+}
+
+/** Toggles `isHeader` (`w:tblHeader`) or `cantSplit` (`w:cantSplit`) on a table row. */
+export function toggleTableRowFlag(
+  doc: DocumentModel,
+  blockIndex: number,
+  rowIndex: number,
+  flag: 'isHeader' | 'cantSplit',
+): DocumentModel {
+  const block = doc.body[blockIndex];
+  if (block === undefined || block.type !== 'table') return doc;
+  const row = block.rows[rowIndex];
+  if (row === undefined) return doc;
+  const nextVal = row[flag] === true ? undefined : true;
+  const nextRows = block.rows.map((r, ri) => (ri !== rowIndex ? r : { ...r, [flag]: nextVal }));
+  const nextTable: Table = { ...block, rows: nextRows };
+  return setBody(
+    doc,
+    doc.body.map((b, i) => (i === blockIndex ? nextTable : b)),
+  );
+}
+
+function styleCellText(cell: TableCell, patch: { bold?: boolean; color?: string }): TableCell {
+  return {
+    ...cell,
+    blocks: cell.blocks.map((b) => {
+      if (b.type !== 'paragraph') return b;
+      return {
+        ...b,
+        runs: b.runs.map((r) => ({
+          ...r,
+          ...(patch.bold !== undefined ? { bold: patch.bold } : {}),
+          ...(patch.color !== undefined ? { color: patch.color } : {}),
+          rawXml: undefined,
+        })),
+      };
+    }),
+  };
+}
+
+/** Applies a cohesive Word-style visual preset to a table (borders, header row, striping). */
+export function applyTablePreset(table: Table, preset: TablePresetId): Table {
+  switch (preset) {
+    case 'plain':
+      return {
+        ...table,
+        borderStyle: 'grid',
+        borderColor: 'D0D7DE',
+        borderSizePt: 0.5,
+        borderKind: 'single',
+        rows: table.rows.map((row) => ({
+          ...row,
+          cells: row.cells.map((c) => ({ ...c, shading: undefined })),
+        })),
+      };
+    case 'grid-light':
+      return {
+        ...table,
+        borderStyle: 'grid',
+        borderColor: 'CBD5E1',
+        borderSizePt: 0.5,
+        borderKind: 'single',
+        rows: table.rows.map((row, ri) => ({
+          ...row,
+          isHeader: ri === 0 ? true : row.isHeader,
+          cells: row.cells.map((c) =>
+            ri === 0
+              ? styleCellText({ ...c, shading: 'F1F5F9' }, { bold: true, color: '0F172A' })
+              : { ...c, shading: undefined },
+          ),
+        })),
+      };
+    case 'sapphire-header':
+      return {
+        ...table,
+        borderStyle: 'horizontal',
+        borderColor: '1D4ED8',
+        borderSizePt: 0.75,
+        borderKind: 'single',
+        rows: table.rows.map((row, ri) => ({
+          ...row,
+          isHeader: ri === 0 ? true : row.isHeader,
+          cantSplit: true,
+          cells: row.cells.map((c) =>
+            ri === 0
+              ? styleCellText({ ...c, shading: '1E3A8A' }, { bold: true, color: 'FFFFFF' })
+              : { ...c, shading: ri % 2 === 0 ? 'EFF6FF' : undefined },
+          ),
+        })),
+      };
+    case 'striped':
+      return {
+        ...table,
+        borderStyle: 'horizontal',
+        borderColor: '94A3B8',
+        borderSizePt: 0.5,
+        borderKind: 'single',
+        rows: table.rows.map((row, ri) => ({
+          ...row,
+          isHeader: ri === 0 ? true : row.isHeader,
+          cells: row.cells.map((c) =>
+            ri === 0
+              ? styleCellText({ ...c, shading: '0F766E' }, { bold: true, color: 'FFFFFF' })
+              : { ...c, shading: ri % 2 === 0 ? 'F0FDFA' : undefined },
+          ),
+        })),
+      };
+    case 'minimal':
+      return {
+        ...table,
+        borderStyle: 'header',
+        borderColor: '1F2937',
+        borderSizePt: 1,
+        borderKind: 'single',
+        rows: table.rows.map((row, ri) => ({
+          ...row,
+          isHeader: ri === 0 ? true : row.isHeader,
+          cells: row.cells.map((c) =>
+            ri === 0
+              ? styleCellText({ ...c, shading: undefined }, { bold: true, color: '111827' })
+              : { ...c, shading: undefined },
+          ),
+        })),
+      };
+  }
+}
+
+/** Updates the text of an existing footnote in place. */
+export function updateFootnoteText(
+  doc: DocumentModel,
+  noteId: string,
+  nextText: string,
+): DocumentModel {
+  const idx = doc.footnotes.findIndex((n) => n.id === noteId);
+  if (idx < 0) return doc;
+  const note = doc.footnotes[idx]!;
+  const firstParaIdx = note.blocks.findIndex((b) => b.type === 'paragraph');
+  let nextBlocks: Block[];
+  if (firstParaIdx >= 0) {
+    const target = note.blocks[firstParaIdx] as Paragraph;
+    const updated = updateParagraphTextPreservingRuns(target, nextText);
+    if (updated === target) return doc;
+    nextBlocks = note.blocks.map((b, i) => (i === firstParaIdx ? updated : b));
+  } else {
+    nextBlocks = [{ type: 'paragraph', styleId: 'Normal', runs: [{ text: nextText }] }];
+  }
+  const nextFootnotes = doc.footnotes.map((n, i) => (i === idx ? { ...n, blocks: nextBlocks } : n));
+  return { ...doc, footnotes: nextFootnotes };
+}
+
+/** Appends a live `PAGE`, `NUMPAGES`, or `DATE` field run to a section header or footer. */
+export function insertHeaderFooterField(
+  doc: DocumentModel,
+  sectionIndex: number,
+  slot: 'header' | 'footer',
+  kind: 'page' | 'numpages' | 'date',
+): DocumentModel {
+  const section = doc.sections[sectionIndex];
+  if (section === undefined) return doc;
+  const current: HeaderFooter = section[slot] ?? {
+    blocks: [{ type: 'paragraph', styleId: 'Normal', runs: [] }],
+  };
+  const instruction = kind === 'page' ? 'PAGE' : kind === 'numpages' ? 'NUMPAGES' : 'DATE';
+  const result =
+    kind === 'page'
+      ? '1'
+      : kind === 'numpages'
+        ? '1'
+        : new Date().toLocaleDateString('fr-FR');
+  const firstParaIdx = current.blocks.findIndex((b) => b.type === 'paragraph');
+  const target: Paragraph =
+    firstParaIdx >= 0
+      ? (current.blocks[firstParaIdx] as Paragraph)
+      : { type: 'paragraph', styleId: 'Normal', runs: [] };
+  const hasLeadingText = target.runs.some((r) => r.text.trim() !== '' || r.field !== undefined);
+  const sep = hasLeadingText ? [{ text: kind === 'numpages' ? ' / ' : ' — ' }] : [];
+  const prefix = kind === 'page' && !hasLeadingText ? [{ text: 'Page ' }] : [];
+  const nextPara: Paragraph = {
+    ...target,
+    bodyXml: undefined,
+    pPrRawXml: undefined,
+    runs: [
+      ...target.runs.filter((r) => r.text !== '' || r.field !== undefined),
+      ...sep,
+      ...prefix,
+      { text: result, field: { instruction, result } },
+    ],
+  };
+  const nextBlocks: Block[] =
+    firstParaIdx >= 0
+      ? current.blocks.map((b, i) => (i === firstParaIdx ? nextPara : b))
+      : [nextPara, ...current.blocks];
+  const nextSections = doc.sections.map((s, i) =>
+    i !== sectionIndex ? s : { ...s, [slot]: { blocks: nextBlocks } },
+  );
+  return { ...doc, sections: nextSections };
 }

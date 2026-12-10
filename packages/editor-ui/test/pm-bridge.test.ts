@@ -201,4 +201,84 @@ describe('ProseMirror <-> DocumentModel lossless bridge (Palier 2)', () => {
     expect(sanitizeLinkHref('javascript:alert(1)')).toBeNull();
     expect(sanitizeLinkHref('data:text/html,<script>1</script>')).toBeNull();
   });
+
+  it('round-trips Palier 4 vertical merges (vMerge <-> rowspan), table row flags, borders, and paragraph layout attrs', () => {
+    const base = documentFromPlainText('Titre');
+    const doc = {
+      ...base,
+      body: [
+        {
+          type: 'paragraph' as const,
+          styleId: 'Heading1',
+          keepNext: true,
+          keepLines: true,
+          border: 'box' as const,
+          shading: 'F1F5F9',
+          spacing: { before: 240, after: 120 },
+          runs: [{ text: 'Encadré' }],
+        },
+        {
+          type: 'table' as const,
+          borderStyle: 'horizontal' as const,
+          borderColor: '1D4ED8',
+          borderKind: 'double' as const,
+          borderSizePt: 1,
+          rows: [
+            {
+              isHeader: true,
+              cantSplit: true,
+              cells: [
+                { blocks: [{ type: 'paragraph' as const, runs: [{ text: 'Groupe' }] }] },
+                { blocks: [{ type: 'paragraph' as const, runs: [{ text: 'Valeur' }] }] },
+              ],
+            },
+            {
+              cells: [
+                { blocks: [{ type: 'paragraph' as const, runs: [{ text: 'Fusionné' }] }], vMerge: 'restart' as const },
+                { blocks: [{ type: 'paragraph' as const, runs: [{ text: '1' }] }] },
+              ],
+            },
+            {
+              cells: [
+                { blocks: [{ type: 'paragraph' as const, runs: [{ text: '' }] }], vMerge: 'continue' as const },
+                { blocks: [{ type: 'paragraph' as const, runs: [{ text: '2' }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const { pmDoc, ctx } = documentToPm(doc);
+    // In ProseMirror, row 1 cell 0 must have rowspan=2 and row 2 must omit the covered cell.
+    const pmTable = pmDoc.child(1);
+    expect(pmTable.child(0).attrs.isHeader).toBe(true);
+    expect(pmTable.child(0).attrs.cantSplit).toBe(true);
+    expect(pmTable.child(1).child(0).attrs.rowspan).toBe(2);
+    expect(pmTable.child(2).childCount).toBe(1);
+
+    // Force full reconstruction (simulating a user edit inside the table & paragraph).
+    ctx.paragraphsByUid.clear();
+    ctx.tablesByUid.clear();
+    const rebuilt = pmToDocument(pmDoc, ctx);
+    const p0 = rebuilt.body[0] as Paragraph;
+    expect(p0.keepNext).toBe(true);
+    expect(p0.keepLines).toBe(true);
+    expect(p0.border).toBe('box');
+    expect(p0.shading).toBe('F1F5F9');
+
+    const tbl = rebuilt.body[1];
+    expect(tbl?.type).toBe('table');
+    if (tbl?.type === 'table') {
+      expect(tbl.borderStyle).toBe('horizontal');
+      expect(tbl.borderColor).toBe('1D4ED8');
+      expect(tbl.borderKind).toBe('double');
+      expect(tbl.rows[0]?.isHeader).toBe(true);
+      expect(tbl.rows[0]?.cantSplit).toBe(true);
+      expect(tbl.rows[1]?.cells[0]?.vMerge).toBe('restart');
+      expect(tbl.rows[1]?.cells[0]?.rowSpan).toBe(2);
+      expect(tbl.rows[2]?.cells[0]?.vMerge).toBe('continue');
+      expect(tbl.rows[2]?.cells).toHaveLength(2);
+    }
+  });
 });

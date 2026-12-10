@@ -9,6 +9,9 @@ import {
   addTableColumn,
   addTableRow,
   applyDocumentTheme,
+  applyTablePreset,
+  collectHeadings,
+  computeHeadingNumbers,
   createDocumentFromTemplate,
   createEmptyDocument,
   createHistory,
@@ -29,6 +32,7 @@ import {
   formatParagraphRuns,
   insertBlock,
   insertChart,
+  insertHeaderFooterField,
   mergeTableCellsRight,
   paginateDocument,
   pushHistory,
@@ -43,10 +47,14 @@ import {
   setParagraphAlign,
   setParagraphStyle,
   setTableCellShading,
+  sortTableByColumn,
   splitTableCell,
+  toggleTableRowFlag,
+  transformTextCase,
   undo,
   updateAllFields,
   updateChart,
+  updateFootnoteText,
   upsertStyle,
   updateHeaderFooterText,
   updateParagraphTextPreservingRuns,
@@ -504,5 +512,121 @@ describe('Dynamic fields, single-match replace, chart edit & extended stats', ()
     expect(stats.charactersNoSpaces).toBeGreaterThan(0);
     expect(stats.charactersNoSpaces).toBeLessThan(stats.characters);
     expect(stats.readingMinutes).toBeGreaterThanOrEqual(1);
+  });
+
+  it('supports Palier 4 case transform, hierarchical heading auto-numbering, keepNext pagination, pro table sorting/presets, footnotes & header/footer fields', () => {
+    // 1. French-aware case transformations
+    expect(transformTextCase('élégant projet word', 'upper')).toBe('ÉLÉGANT PROJET WORD');
+    expect(transformTextCase('BONJOUR ÉTÉ', 'lower')).toBe('bonjour été');
+    expect(transformTextCase('rapport annuel d’activité', 'title')).toBe('Rapport Annuel D’Activité');
+    expect(transformTextCase('bonjour le monde. deuxième phrase !', 'sentence')).toBe(
+      'Bonjour le monde. Deuxième phrase !',
+    );
+
+    // 2. Hierarchical heading auto-numbering (1., 1.1., 1.1.1., 2.) + TOC integration
+    let doc = documentFromPlainText('Intro\nContexte\nDétail\nConclusion');
+    doc = { ...doc, autoNumberHeadings: true };
+    doc = setParagraphStyle(doc, 0, 'Heading1');
+    doc = setParagraphStyle(doc, 1, 'Heading2');
+    doc = setParagraphStyle(doc, 2, 'Heading3');
+    doc = setParagraphStyle(doc, 3, 'Heading1');
+    const nums = computeHeadingNumbers(doc);
+    expect(nums.get(0)).toBe('1.');
+    expect(nums.get(1)).toBe('1.1.');
+    expect(nums.get(2)).toBe('1.1.1.');
+    expect(nums.get(3)).toBe('2.');
+    const headings = collectHeadings(doc, 3);
+    expect(headings.map((h) => h.text)).toEqual([
+      '1. Intro',
+      '1.1. Contexte',
+      '1.1.1. Détail',
+      '2. Conclusion',
+    ]);
+
+    // 3. Pagination honors keepNext to prevent orphan headings
+    const keepDoc = {
+      ...documentFromPlainText('Filler\nHeading\nFollowing'),
+      body: [
+        { type: 'paragraph' as const, styleId: 'Normal', runs: [{ text: 'Filler' }] },
+        { type: 'paragraph' as const, styleId: 'Heading1', keepNext: true, runs: [{ text: 'Heading' }] },
+        { type: 'paragraph' as const, styleId: 'Normal', runs: [{ text: 'Following' }] },
+      ],
+    };
+    const heights = new Map<number, number>([
+      [0, 820],
+      [1, 40],
+      [2, 120],
+    ]);
+    const slices = paginateDocument(keepDoc, heights);
+    expect(slices).toHaveLength(2);
+    expect(slices[0]?.blockIndices).toEqual([0]);
+    expect(slices[1]?.blockIndices).toEqual([1, 2]);
+
+    // 4. Pro table sorting (preserves header rows, smart numeric + French sorting), row flags & presets
+    let tblDoc = createEmptyDocument('TablesPro');
+    tblDoc = insertBlock(tblDoc, 1, {
+      type: 'table',
+      rows: [
+        {
+          isHeader: true,
+          cells: [
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Produit' }] }] },
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Prix' }] }] },
+          ],
+        },
+        {
+          cells: [
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Zèbre' }] }] },
+            { blocks: [{ type: 'paragraph', runs: [{ text: '120,50 €' }] }] },
+          ],
+        },
+        {
+          cells: [
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Abricot' }] }] },
+            { blocks: [{ type: 'paragraph', runs: [{ text: '19,90 €' }] }] },
+          ],
+        },
+        {
+          cells: [
+            { blocks: [{ type: 'paragraph', runs: [{ text: 'Éclair' }] }] },
+            { blocks: [{ type: 'paragraph', runs: [{ text: '45 €' }] }] },
+          ],
+        },
+      ],
+    });
+    // Sort by numeric column 1 ascending (header row stays at index 0)
+    const sortedNum = sortTableByColumn(tblDoc, 1, 1, 'asc');
+    const tNum = sortedNum.body[1] as Table;
+    expect(tNum.rows.map((r) => (r.cells[0]?.blocks[0] as Paragraph).runs[0]?.text)).toEqual([
+      'Produit',
+      'Abricot',
+      'Éclair',
+      'Zèbre',
+    ]);
+    // Sort by text column 0 descending
+    const sortedTxt = sortTableByColumn(tblDoc, 1, 0, 'desc');
+    const tTxt = sortedTxt.body[1] as Table;
+    expect(tTxt.rows.map((r) => (r.cells[0]?.blocks[0] as Paragraph).runs[0]?.text)).toEqual([
+      'Produit',
+      'Zèbre',
+      'Éclair',
+      'Abricot',
+    ]);
+    // Toggle row flags + apply Sapphire table preset
+    const flagged = toggleTableRowFlag(tblDoc, 1, 1, 'cantSplit');
+    expect((flagged.body[1] as Table).rows[1]?.cantSplit).toBe(true);
+    const styled = applyTablePreset(flagged.body[1] as Table, 'sapphire-header');
+    expect(styled.borderStyle).toBe('horizontal');
+    expect(styled.borderColor).toBe('1D4ED8');
+    expect(styled.rows[0]?.isHeader).toBe(true);
+    expect(styled.rows[0]?.cells[0]?.shading).toBe('1E3A8A');
+
+    // 5. Inline footnote text editing & header/footer live field insertion
+    const fnAdded = addFootnote(tblDoc, 'Note initiale', 0);
+    const fnUpdated = updateFootnoteText(fnAdded.document, fnAdded.id, 'Note mise à jour');
+    expect((fnUpdated.footnotes[0]?.blocks[0] as Paragraph).runs[0]?.text).toBe('Note mise à jour');
+    const withPageField = insertHeaderFooterField(fnUpdated, 0, 'footer', 'page');
+    const footPara = withPageField.sections[0]?.footer?.blocks[0] as Paragraph;
+    expect(footPara.runs.some((r) => r.field?.instruction === 'PAGE')).toBe(true);
   });
 });

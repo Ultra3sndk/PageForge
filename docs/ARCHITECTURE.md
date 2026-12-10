@@ -1,6 +1,6 @@
 # Architecture — PageForge
 
-> Mis à jour le 09/12/2026. Voir aussi [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [developpeur/README.md](developpeur/README.md).
+> Mis à jour le 10/12/2026. Voir aussi [README](../README.md), [FORMAT-DONNEES](FORMAT-DONNEES.md), [COMPATIBILITY](COMPATIBILITY.md), [EXPLOITATION](EXPLOITATION.md), [UTILISATION](UTILISATION.md), [TESTS](TESTS.md) et [developpeur/README.md](developpeur/README.md).
 
 ## Principe
 
@@ -59,7 +59,7 @@ flowchart LR
 4. **Correcteur** : le clic sur **Orthographe** appelle `window.pageforge.spellCheck({ text, locale })` côté main (`@pageforge/spell/node`), affiche les fautes soulignées et une barre de suggestions cliquables (avec ajout persistant au dictionnaire `<userData>/user-dict.txt` via `pageforge:add-user-word`) et consulte localement `lookupSynonyms` (`@pageforge/spell/browser`).
 5. **Récupération automatique** : toutes les 20 secondes lorsque le document est modifié (`dirty`), le renderer sérialise le document courant hors thread UI via le Web Worker `apps/desktop/src/renderer/docx-worker.ts` (avec repli synchrone si indisponible) et envoie les octets au main (`pageforge:autosave`), qui écrit `journal-*.bin` puis `recovery.json` (`schemaVersion: 1`) de façon atomique et purge les anciens journaux.
 6. **Enregistrement** : `Cmd/Ctrl+S` force d’abord `flushDomEdits()`, sérialise via `writeDocument` ou `@pageforge/formats`, puis invoque `saveFile` / `saveText`. Le main vérifie `authorizedPaths`, écrit atomiquement (`writeFileAtomic` + `fsync` + `rename`) et purge le journal de récupération.
-7. **Export PDF** : le renderer appelle `writeDocument(document)` puis envoie les octets `.docx` au main via `pageforge:export-pdf`. `apps/desktop/src/main/libreoffice-pdf.ts` acquiert le verrou fichier `<tmpdir>/pageforge-soffice.lock`, crée un répertoire temporaire avec profil `-env:UserInstallation` isolé, lance `soffice --headless --convert-to pdf:writer_pdf_Export:…`, retourne les octets PDF puis nettoie le répertoire temporaire. L’écriture finale du `.pdf` passe `clearRecovery: false` afin de ne pas effacer le journal d’un document encore non enregistré.
+7. **Export PDF** : le renderer appelle `writeDocument(document)` puis envoie les octets `.docx` au main via `pageforge:export-pdf`. `apps/desktop/src/main/libreoffice-pdf.ts` acquiert le verrou fichier `<tmpdir>/pageforge-soffice.lock`, lance `soffice --headless --convert-to pdf:writer_pdf_Export:…` et retourne `{ ok: true, bytes, engine: 'libreoffice' }`. Si LibreOffice n’est pas installé (et que `PAGEFORGE_SOFFICE` n’est pas explicitement défini vers un chemin invalide), `apps/desktop/src/main/fallback-pdf.ts` prend le relais automatiquement : il génère un HTML5 paginé assaini via `paginateDocument`, le rend en PDF vectoriel dans une fenêtre Electron cachée sandboxée (`javascript: false`) et renvoie `{ ok: true, bytes, engine: 'builtin' }`. L’écriture finale du `.pdf` passe `clearRecovery: false` afin de ne pas effacer le journal d’un document encore non enregistré.
 
 ## Modèle de données
 
@@ -82,7 +82,7 @@ Le contrat détaillé des structures, schémas OOXML, règles de validation et c
 
 ## Décisions et limites
 
-- **Export PDF via LibreOffice** : remplace l’ancien chemin Chromium `printToPDF` afin d’éliminer la dérive de pagination et d’assurer la parité exacte avec LibreOffice sur l’ensemble du corpus. **Limite** : LibreOffice doit être installé sur le poste de l’utilisateur pour exporter en PDF.
+- **Export PDF via LibreOffice + moteur intégré en repli** : LibreOffice `writer_pdf_Export` reste le chemin prioritaire pour la parité exacte avec le corpus OOXML ; en l’absence de LibreOffice sur le poste utilisateur, `fallback-pdf.ts` fournit un export PDF vectoriel autonome sans installation tierce.
 - **Exclusion des macros VBA, des `.docx` chiffrés et des objets OLE/ActiveX** : choix de sécurité délibéré (`vbaProject` → `dropped: macros` ; fichiers chiffrés OLE/CFBF rejetés explicitement via `EncryptedDocumentError`).
 - **Traitement mono-utilisateur hors ligne** : la collaboration temps réel et le stockage cloud sont hors périmètre.
 - **Dégradations assumées** : filigrane image (`kind: 'image'` signalé `degraded: watermark` ; les filigranes texte émettent du VML WordArt natif préservé aller-retour), habillage `wrapPolygonal` approximé vers `square`/`tight`.

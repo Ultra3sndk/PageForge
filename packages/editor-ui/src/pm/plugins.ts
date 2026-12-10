@@ -9,7 +9,13 @@
  * - Multi-paragraph selection formatting & word-span comment anchoring
  */
 
-import type { Align, Revision, StyleId } from '@pageforge/model';
+import {
+  transformTextCase,
+  type Align,
+  type Revision,
+  type StyleId,
+  type TextCaseKind,
+} from '@pageforge/model';
 import { InputRule, inputRules } from 'prosemirror-inputrules';
 import { keymap } from 'prosemirror-keymap';
 import type { MarkType, Node as PMNode } from 'prosemirror-model';
@@ -227,8 +233,25 @@ export function createBlockIndexPlugin(): Plugin {
             'data-index': String(index),
           };
           if (index === activeIdx) attrs['data-selected'] = 'true';
-          if (child.type.name === 'table' && typeof child.attrs.borderStyle === 'string') {
-            attrs['data-border-style'] = child.attrs.borderStyle;
+          if (child.type.name === 'table') {
+            if (typeof child.attrs.borderStyle === 'string') {
+              attrs['data-border-style'] = child.attrs.borderStyle;
+            }
+            const styleBits: string[] = [];
+            if (typeof child.attrs.borderColor === 'string' && /^[0-9A-Fa-f]{6}$/.test(child.attrs.borderColor)) {
+              attrs['data-border-color'] = child.attrs.borderColor.toUpperCase();
+              styleBits.push(`--pf-tbl-border-color:#${child.attrs.borderColor.toUpperCase()}`);
+            }
+            if (typeof child.attrs.borderKind === 'string') {
+              attrs['data-border-kind'] = child.attrs.borderKind;
+              styleBits.push(
+                `--pf-tbl-border-style:${child.attrs.borderKind === 'single' ? 'solid' : child.attrs.borderKind}`,
+              );
+            }
+            if (typeof child.attrs.borderSizePt === 'number' && child.attrs.borderSizePt > 0) {
+              styleBits.push(`--pf-tbl-border-width:${String(child.attrs.borderSizePt)}pt`);
+            }
+            if (styleBits.length > 0) attrs.style = styleBits.join(';');
           }
           decos.push(Decoration.node(offset, offset + child.nodeSize, attrs));
         });
@@ -634,4 +657,219 @@ export function applyCommentAnchorInView(view: EditorView, commentId: string): {
     endBlock: topLevelBlockIndexAt(state, Math.max(targetFrom, targetTo - 1)),
     excerpt,
   };
+}
+
+/** Transforms text case across selection (or active paragraph when collapsed), preserving inline marks. */
+export function transformSelectionCaseInView(view: EditorView, kind: TextCaseKind): boolean {
+  const { state } = view;
+  const { from, to, empty, $from } = state.selection;
+  const targetFrom = empty && $from.parent.type.name === 'paragraph' ? $from.start($from.depth) : from;
+  const targetTo = empty && $from.parent.type.name === 'paragraph' ? $from.end($from.depth) : to;
+  if (targetTo <= targetFrom) return false;
+
+  const replacements: Array<{ from: number; to: number; text: string; marks: readonly import('prosemirror-model').Mark[] }> = [];
+  state.doc.nodesBetween(targetFrom, targetTo, (node, pos) => {
+    if (!node.isText || node.text === undefined) return;
+    const segFrom = Math.max(pos, targetFrom);
+    const segTo = Math.min(pos + node.nodeSize, targetTo);
+    if (segTo <= segFrom) return;
+    const slice = node.text.slice(segFrom - pos, segTo - pos);
+    const next = transformTextCase(slice, kind);
+    if (next !== slice) {
+      replacements.push({ from: segFrom, to: segTo, text: next, marks: node.marks });
+    }
+  });
+  if (replacements.length === 0) return false;
+
+  const tr = state.tr;
+  for (let i = replacements.length - 1; i >= 0; i -= 1) {
+    const rep = replacements[i]!;
+    tr.replaceWith(rep.from, rep.to, pageforgeSchema.text(rep.text, rep.marks));
+  }
+  view.dispatch(tr);
+  return true;
+}
+
+export const invisiblesPluginKey = new PluginKey<boolean>('pfInvisibles');
+
+function buildInvisiblesDecorations(doc: PMNode): DecorationSet {
+  const decos: Decoration[] = [];
+  doc.descendants((node, pos) => {
+    if (!node.isText || node.text === undefined) return;
+    for (let i = 0; i < node.text.length; i += 1) {
+      const ch = node.text[i];
+      if (ch === ' ' || ch === '\u00A0') {
+        decos.push(
+          Decoration.inline(pos + i, pos + i + 1, {
+            class: ch === '\u00A0' ? 'pf-inv-nbsp' : 'pf-inv-space',
+          }),
+        );
+      }
+    }
+  });
+  return DecorationSet.create(doc, decos);
+}
+
+/** Shows Word-style formatting marks (`·` spaces, `°` nbsp) when `¶` mode is active. */
+export function createInvisiblesPlugin(): Plugin<boolean> {
+  return new Plugin<boolean>({
+    key: invisiblesPluginKey,
+    state: {
+      init: () => false,
+      apply(tr, prev) {
+        const next = tr.getMeta(invisiblesPluginKey) as boolean | undefined;
+        return next !== undefined ? next : prev;
+      },
+    },
+    props: {
+      decorations(state) {
+        if (invisiblesPluginKey.getState(state) !== true) return DecorationSet.empty;
+        return buildInvisiblesDecorations(state.doc);
+      },
+    },
+  });
+}
+
+export const headingNumbersPluginKey = new PluginKey<boolean>('pfHeadingNumbers');
+
+function headingLevelFromStyleId(styleId: unknown): number {
+  if (typeof styleId !== 'string') return 0;
+  const m = /^(?:Heading|Titre)\s*([1-6])$/i.exec(styleId.trim());
+  return m?.[1] !== undefined ? Number.parseInt(m[1], 10) : 0;
+}
+
+function buildHeadingNumberDecorations(doc: PMNode): DecorationSet {
+  const decos: Decoration[] = [];
+  const counters = [0, 0, 0, 0, 0, 0];
+  doc.forEach((child, offset) => {
+    if (child.type.name !== 'paragraph') return;
+    const level = headingLevelFromStyleId(child.attrs.styleId);
+    if (level < 1 || level > 6) return;
+    const idx = level - 1;
+    counters[idx] = (counters[idx] ?? 0) + 1;
+    for (let j = idx + 1; j < counters.length; j += 1) counters[j] = 0;
+    const label = `${counters.slice(0, level).join('.')}. `;
+    decos.push(
+      Decoration.widget(
+        offset + 1,
+        () => {
+          const span = document.createElement('span');
+          span.className = 'pf-heading-num';
+          span.setAttribute('contenteditable', 'false');
+          span.textContent = label;
+          return span;
+        },
+        { side: -1, ignoreSelection: true, key: `hn_${String(offset)}_${label}` },
+      ),
+    );
+  });
+  return DecorationSet.create(doc, decos);
+}
+
+/** Renders live hierarchical `1. / 1.1. / 1.1.1.` numbering prefixes on heading paragraphs. */
+export function createHeadingNumbersPlugin(): Plugin<boolean> {
+  return new Plugin<boolean>({
+    key: headingNumbersPluginKey,
+    state: {
+      init: () => false,
+      apply(tr, prev) {
+        const next = tr.getMeta(headingNumbersPluginKey) as boolean | undefined;
+        return next !== undefined ? next : prev;
+      },
+    },
+    props: {
+      decorations(state) {
+        if (headingNumbersPluginKey.getState(state) !== true) return DecorationSet.empty;
+        return buildHeadingNumberDecorations(state.doc);
+      },
+    },
+  });
+}
+
+export interface LivePaginationMeta {
+  enabled: boolean;
+  breakBeforeIndices: number[];
+  headerText: string;
+  footerText: string;
+}
+
+export const livePaginationPluginKey = new PluginKey<LivePaginationMeta>('pfLivePagination');
+
+function buildLivePaginationDecorations(doc: PMNode, meta: LivePaginationMeta): DecorationSet {
+  if (!meta.enabled || meta.breakBeforeIndices.length === 0) return DecorationSet.empty;
+  const breakSet = new Set(meta.breakBeforeIndices);
+  const totalPages = meta.breakBeforeIndices.length + 1;
+  const decos: Decoration[] = [];
+  let pageNum = 1;
+
+  doc.forEach((_child, offset, index) => {
+    if (!breakSet.has(index)) return;
+    const endingPage = pageNum;
+    const nextPage = pageNum + 1;
+    pageNum = nextPage;
+    decos.push(
+      Decoration.widget(
+        offset,
+        () => {
+          const wrap = document.createElement('div');
+          wrap.className = 'pf-live-page-break';
+          wrap.setAttribute('contenteditable', 'false');
+          wrap.setAttribute('aria-hidden', 'true');
+          wrap.setAttribute('data-page-break-after', String(endingPage));
+
+          const foot = document.createElement('div');
+          foot.className = 'pf-live-pb-footer';
+          foot.textContent =
+            meta.footerText !== ''
+              ? `${meta.footerText} · Page ${String(endingPage)} / ${String(totalPages)}`
+              : `Page ${String(endingPage)} sur ${String(totalPages)}`;
+
+          const gap = document.createElement('div');
+          gap.className = 'pf-live-pb-gap';
+          const pill = document.createElement('span');
+          pill.className = 'pf-live-pb-pill';
+          pill.textContent = `Page ${String(nextPage)} / ${String(totalPages)}`;
+          gap.appendChild(pill);
+
+          const head = document.createElement('div');
+          head.className = 'pf-live-pb-header';
+          if (meta.headerText !== '') head.textContent = meta.headerText;
+
+          wrap.appendChild(foot);
+          wrap.appendChild(gap);
+          wrap.appendChild(head);
+          return wrap;
+        },
+        { side: -1, ignoreSelection: true, key: `lpb_${String(index)}_${String(endingPage)}_${String(totalPages)}` },
+      ),
+    );
+  });
+  return DecorationSet.create(doc, decos);
+}
+
+/** Inserts non-editable visual sheet gaps between pages directly inside live ProseMirror editing. */
+export function createLivePaginationPlugin(): Plugin<LivePaginationMeta> {
+  const empty: LivePaginationMeta = {
+    enabled: false,
+    breakBeforeIndices: [],
+    headerText: '',
+    footerText: '',
+  };
+  return new Plugin<LivePaginationMeta>({
+    key: livePaginationPluginKey,
+    state: {
+      init: () => empty,
+      apply(tr, prev) {
+        const next = tr.getMeta(livePaginationPluginKey) as LivePaginationMeta | undefined;
+        return next !== undefined ? next : prev;
+      },
+    },
+    props: {
+      decorations(state) {
+        const meta = livePaginationPluginKey.getState(state);
+        if (meta === undefined || !meta.enabled) return DecorationSet.empty;
+        return buildLivePaginationDecorations(state.doc, meta);
+      },
+    },
+  });
 }

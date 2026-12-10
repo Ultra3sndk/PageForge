@@ -31,6 +31,7 @@ export type {
   PageNumbering,
   PageSetup,
   Paragraph,
+  ParagraphBorder,
   Revision,
   Run,
   Section,
@@ -41,10 +42,13 @@ export type {
   StyleId,
   TabStop,
   Table,
+  TableBorderKind,
   TableBorderStyle,
   TableCell,
+  TablePresetId,
   TableRow,
   TextBoxBlock,
+  TextCaseKind,
   TocBlock,
   Watermark,
   WrapMode,
@@ -62,6 +66,7 @@ export {
 export {
   addTableColumn,
   addTableRow,
+  applyTablePreset,
   blockPlainText,
   cloneDocument,
   createEmptyDocument,
@@ -72,6 +77,7 @@ export {
   formatParagraphRange,
   formatParagraphRuns,
   insertBlock,
+  insertHeaderFooterField,
   mergeTableCellsRight,
   removeBlock,
   removeTableColumn,
@@ -81,8 +87,12 @@ export {
   setParagraphRuns,
   setParagraphStyle,
   setTableCellShading,
+  sortTableByColumn,
   spliceParagraphText,
   splitTableCell,
+  toggleTableRowFlag,
+  transformTextCase,
+  updateFootnoteText,
   updateHeaderFooterText,
   updateParagraphTextPreservingRuns,
   updateTableCellText,
@@ -102,7 +112,11 @@ export {
 } from './styles.js';
 
 export type { PageSlice } from './pagination.js';
-export { paginateDocument } from './pagination.js';
+export {
+  paginateDocument,
+  pickHeaderFooterForPage,
+  renderHeaderFooterText,
+} from './pagination.js';
 
 export type { HistoryState } from './history.js';
 export { canRedo, canUndo, createHistory, pushHistory, redo, undo } from './history.js';
@@ -137,6 +151,7 @@ export {
 export {
   addIndexMark,
   collectHeadings,
+  computeHeadingNumbers,
   insertCaption,
   insertCrossRef,
   insertIndex,

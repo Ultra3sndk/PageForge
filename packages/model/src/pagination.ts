@@ -105,7 +105,7 @@ function collectFootnoteIdsInBlock(block: Block): string[] {
   return ids;
 }
 
-function renderHeaderFooterText(
+export function renderHeaderFooterText(
   hf: HeaderFooter | undefined,
   ctx: { page: number; pages: number; title?: string },
 ): string {
@@ -128,7 +128,7 @@ function renderHeaderFooterText(
     .trim();
 }
 
-function pickHeaderFooterForPage(
+export function pickHeaderFooterForPage(
   section: Section,
   slot: 'header' | 'footer',
   isFirstOfSection: boolean,
@@ -208,7 +208,22 @@ export function paginateDocument(
     const rawHeight = measuredHeightsPx?.get(i) ?? estimateBlockHeightPx(block, printableWidthPx / colCount);
     const effectiveHeight = colCount > 1 ? Math.ceil(rawHeight / colCount) : rawHeight;
 
-    if (curPage.blockIndices.length > 0 && curPage.usedHeightPx + effectiveHeight > printableHeightPx) {
+    // Honor `keepNext`: avoid stranding a heading/keepNext paragraph alone at the bottom of a page.
+    let neededWithNext = effectiveHeight;
+    if (block.type === 'paragraph' && block.keepNext === true && i + 1 < doc.body.length) {
+      const nextBlock = doc.body[i + 1]!;
+      if (nextBlock.type !== 'pageBreak' && nextBlock.type !== 'sectionBreak') {
+        const nextRaw =
+          measuredHeightsPx?.get(i + 1) ?? estimateBlockHeightPx(nextBlock, printableWidthPx / colCount);
+        neededWithNext += colCount > 1 ? Math.ceil(nextRaw / colCount) : nextRaw;
+      }
+    }
+
+    if (
+      curPage.blockIndices.length > 0 &&
+      (curPage.usedHeightPx + effectiveHeight > printableHeightPx ||
+        (neededWithNext > effectiveHeight && curPage.usedHeightPx + neededWithNext > printableHeightPx))
+    ) {
       curPage = openPage(sectionIdx);
     }
 

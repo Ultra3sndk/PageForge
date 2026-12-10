@@ -103,30 +103,68 @@ const baseTableNodes = tableNodes({
 });
 
 const rawTableSpec = baseTableNodes.table as NodeSpec;
+const VALID_BORDER_STYLES = new Set(['grid', 'outer', 'horizontal', 'header', 'none']);
+const VALID_BORDER_KINDS = new Set(['single', 'double', 'dashed', 'dotted']);
 const tableSpecWithUid: NodeSpec = {
   ...rawTableSpec,
   attrs: {
     ...(rawTableSpec.attrs ?? {}),
     blockUid: { default: null },
     borderStyle: { default: null },
+    borderColor: { default: null },
+    borderSizePt: { default: null },
+    borderKind: { default: null },
   },
   toDOM(node) {
     const bs =
-      node.attrs.borderStyle === 'grid' ||
-      node.attrs.borderStyle === 'outer' ||
-      node.attrs.borderStyle === 'none'
+      typeof node.attrs.borderStyle === 'string' && VALID_BORDER_STYLES.has(node.attrs.borderStyle)
         ? node.attrs.borderStyle
         : null;
+    const bc =
+      typeof node.attrs.borderColor === 'string' && /^[0-9A-Fa-f]{6}$/.test(node.attrs.borderColor)
+        ? node.attrs.borderColor.toUpperCase()
+        : null;
+    const bk =
+      typeof node.attrs.borderKind === 'string' && VALID_BORDER_KINDS.has(node.attrs.borderKind)
+        ? node.attrs.borderKind
+        : null;
+    const bsz =
+      typeof node.attrs.borderSizePt === 'number' && node.attrs.borderSizePt > 0
+        ? node.attrs.borderSizePt
+        : null;
+    const styleBits: string[] = [];
+    if (bc !== null) styleBits.push(`--pf-tbl-border-color:#${bc}`);
+    if (bk !== null) styleBits.push(`--pf-tbl-border-style:${bk === 'single' ? 'solid' : bk}`);
+    if (bsz !== null) styleBits.push(`--pf-tbl-border-width:${String(bsz)}pt`);
     return [
       'table',
       {
         class: `pf-pm-table${bs !== null ? ` pf-table-border-${bs}` : ''}`,
         'data-kind': 'table',
         ...(bs !== null ? { 'data-border-style': bs } : {}),
+        ...(bc !== null ? { 'data-border-color': bc } : {}),
+        ...(bk !== null ? { 'data-border-kind': bk } : {}),
+        ...(styleBits.length > 0 ? { style: styleBits.join(';') } : {}),
         ...(typeof node.attrs.blockUid === 'string' ? { 'data-uid': node.attrs.blockUid } : {}),
       },
       ['tbody', 0],
     ];
+  },
+};
+
+const rawRowSpec = baseTableNodes.table_row as NodeSpec;
+const tableRowSpecWithFlags: NodeSpec = {
+  ...rawRowSpec,
+  attrs: {
+    ...(rawRowSpec.attrs ?? {}),
+    isHeader: { default: false },
+    cantSplit: { default: false },
+  },
+  toDOM(node) {
+    const attrs: Record<string, string> = {};
+    if (node.attrs.isHeader === true) attrs['data-header-row'] = 'true';
+    if (node.attrs.cantSplit === true) attrs['data-cant-split'] = 'true';
+    return ['tr', attrs, 0];
   },
 };
 
@@ -150,6 +188,10 @@ const nodes: Record<string, NodeSpec> = {
       spacingAfter: { default: null },
       spacingLine: { default: null },
       spacingLineRule: { default: null },
+      keepNext: { default: false },
+      keepLines: { default: false },
+      border: { default: null },
+      shading: { default: null },
       listType: { default: null },
       listLevel: { default: 0 },
       listNumId: { default: null },
@@ -251,12 +293,28 @@ const nodes: Record<string, NodeSpec> = {
       ) {
         css.push(`text-indent:${String(node.attrs.indentFirstLine / 20)}pt`);
       }
+      if (typeof node.attrs.spacingBefore === 'number' && node.attrs.spacingBefore > 0) {
+        css.push(`margin-top:${String(node.attrs.spacingBefore / 20)}pt`);
+      }
+      if (typeof node.attrs.spacingAfter === 'number' && node.attrs.spacingAfter >= 0) {
+        css.push(`margin-bottom:${String(node.attrs.spacingAfter / 20)}pt`);
+      }
       if (
         typeof node.attrs.spacingLine === 'number' &&
         node.attrs.spacingLineRule === 'auto' &&
         node.attrs.spacingLine > 0
       ) {
         css.push(`line-height:${String(node.attrs.spacingLine / 240)}`);
+      }
+      if (node.attrs.border === 'bottom') {
+        css.push('border-bottom:1.5px solid #94A3B8;padding-bottom:4px');
+      } else if (node.attrs.border === 'box') {
+        css.push('border:1.5px solid #94A3B8;padding:6px 10px;border-radius:4px');
+      } else if (node.attrs.border === 'left-accent') {
+        css.push('border-left:3.5px solid #1D4ED8;padding-left:10px');
+      }
+      if (typeof node.attrs.shading === 'string' && /^[0-9A-Fa-f]{6}$/.test(node.attrs.shading)) {
+        css.push(`background-color:#${node.attrs.shading.toUpperCase()};padding:4px 8px;border-radius:3px`);
       }
 
       const attrs: Record<string, string> = {
@@ -268,13 +326,15 @@ const nodes: Record<string, NodeSpec> = {
         attrs['data-list-type'] = listType;
         attrs['data-list-level'] = String(listLevel);
       }
+      if (node.attrs.keepNext === true) attrs['data-keep-next'] = 'true';
+      if (node.attrs.keepLines === true) attrs['data-keep-lines'] = 'true';
       if (css.length > 0) attrs.style = css.join(';');
       return [tag, attrs, 0];
     },
   },
 
   table: tableSpecWithUid,
-  table_row: baseTableNodes.table_row as NodeSpec,
+  table_row: tableRowSpecWithFlags,
   table_cell: baseTableNodes.table_cell as NodeSpec,
   table_header: baseTableNodes.table_header as NodeSpec,
 

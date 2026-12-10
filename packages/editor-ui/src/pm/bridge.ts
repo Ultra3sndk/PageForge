@@ -206,6 +206,10 @@ function paragraphToPmNode(
       spacingAfter: para.spacing?.after ?? null,
       spacingLine: para.spacing?.line ?? null,
       spacingLineRule: para.spacing?.lineRule ?? null,
+      keepNext: para.keepNext === true,
+      keepLines: para.keepLines === true,
+      border: para.border ?? null,
+      shading: para.shading ?? null,
       listType: para.list?.type ?? null,
       listLevel: para.list?.level ?? 0,
       listNumId: para.list?.numId ?? null,
@@ -228,25 +232,60 @@ function blockToPmNode(
     return paragraphToPmNode(block, uid, ctx, seq);
   }
   if (block.type === 'table') {
-    const pmRows = block.rows.map((row) => {
-      const pmCells = row.cells.map((cell) => {
+    // Translate OOXML `vMerge: 'restart' / 'continue'` into ProseMirror `rowspan` + omitted continuations.
+    const rowSpans: number[][] = block.rows.map((r) => r.cells.map((c) => c.rowSpan ?? 1));
+    const omitCell: boolean[][] = block.rows.map((r) => r.cells.map(() => false));
+    for (let ri = 0; ri < block.rows.length; ri += 1) {
+      const row = block.rows[ri]!;
+      for (let ci = 0; ci < row.cells.length; ci += 1) {
+        const cell = row.cells[ci]!;
+        if (cell.vMerge === 'continue') {
+          omitCell[ri]![ci] = true;
+        } else if (cell.vMerge === 'restart') {
+          let span = 1;
+          for (let nr = ri + 1; nr < block.rows.length; nr += 1) {
+            if (block.rows[nr]?.cells[ci]?.vMerge === 'continue') span += 1;
+            else break;
+          }
+          rowSpans[ri]![ci] = Math.max(rowSpans[ri]![ci] ?? 1, span);
+        }
+      }
+    }
+
+    const pmRows = block.rows.map((row, ri) => {
+      const pmCells: PMNode[] = [];
+      row.cells.forEach((cell, ci) => {
+        if (omitCell[ri]?.[ci] === true) return;
         const innerBlocks =
           cell.blocks.length > 0
             ? cell.blocks.map((inner) => blockToPmNode(inner, ctx, seq))
             : [paragraphToPmNode(emptyParagraph(), `${uid}_ep_${String(++seq.block)}`, ctx, seq)];
-        return pageforgeSchema.nodes.table_cell!.create(
-          {
-            colspan: cell.colSpan ?? 1,
-            rowspan: cell.rowSpan ?? 1,
-            shading: cell.shading ?? null,
-          },
-          innerBlocks,
+        pmCells.push(
+          pageforgeSchema.nodes.table_cell!.create(
+            {
+              colspan: cell.colSpan ?? 1,
+              rowspan: rowSpans[ri]?.[ci] ?? 1,
+              shading: cell.shading ?? null,
+            },
+            innerBlocks,
+          ),
         );
       });
-      return pageforgeSchema.nodes.table_row!.create(null, pmCells);
+      return pageforgeSchema.nodes.table_row!.create(
+        { isHeader: row.isHeader === true, cantSplit: row.cantSplit === true },
+        pmCells.length > 0
+          ? pmCells
+          : [pageforgeSchema.nodes.table_cell!.create(null, [pageforgeSchema.nodes.paragraph!.create()])],
+      );
     });
     const tableNode = pageforgeSchema.nodes.table!.create(
-      { blockUid: uid, borderStyle: block.borderStyle ?? null },
+      {
+        blockUid: uid,
+        borderStyle: block.borderStyle ?? null,
+        borderColor: block.borderColor ?? null,
+        borderSizePt: block.borderSizePt ?? null,
+        borderKind: block.borderKind ?? null,
+      },
       pmRows.length > 0
         ? pmRows
         : [
@@ -543,6 +582,18 @@ function pmNodeToParagraph(
   } else if (node.attrs.tabsJson === '') {
     tabs = undefined;
   }
+  const rawBorder = node.attrs.border;
+  const border: Paragraph['border'] =
+    rawBorder === 'bottom' || rawBorder === 'box' || rawBorder === 'left-accent' || rawBorder === 'none'
+      ? rawBorder
+      : undefined;
+  const shading =
+    typeof node.attrs.shading === 'string' && /^[0-9A-Fa-f]{6}$/.test(node.attrs.shading)
+      ? node.attrs.shading.toUpperCase()
+      : undefined;
+  const keepNext = node.attrs.keepNext === true ? true : undefined;
+  const keepLines = node.attrs.keepLines === true ? true : undefined;
+
   const para: Paragraph = {
     type: 'paragraph',
     styleId: typeof node.attrs.styleId === 'string' ? node.attrs.styleId : 'Normal',
@@ -550,13 +601,15 @@ function pmNodeToParagraph(
     indent,
     tabs,
     spacing,
+    border,
+    shading,
     list,
     runs: runs.length > 0 ? runs : [{ text: '' }],
     bookmark: orig?.bookmark,
     bookmarks: orig?.bookmarks,
     caption: orig?.caption,
-    keepNext: orig?.keepNext,
-    keepLines: orig?.keepLines,
+    keepNext,
+    keepLines,
     widowControl: orig?.widowControl,
     sectionEndIndex: orig?.sectionEndIndex,
   };
@@ -580,12 +633,32 @@ function pmNodeToBlock(
     if (stored !== undefined && JSON.stringify(node.toJSON()) === stored.signature) {
       return stored.original;
     }
+    // Reconstruct OOXML vMerge continuation cells for every ProseMirror rowspan > 1.
+    const activeSpans: Array<{ remaining: number; colSpan: number }> = [];
     const rows: TableRow[] = [];
     node.forEach((rowNode) => {
       if (rowNode.type.name !== 'table_row') return;
       const cells: TableCell[] = [];
+      let colCursor = 0;
+      const flushSpansAt = () => {
+        while (activeSpans[colCursor] !== undefined && activeSpans[colCursor]!.remaining > 0) {
+          const span = activeSpans[colCursor]!;
+          cells.push({
+            blocks: [emptyParagraph()],
+            colSpan: span.colSpan > 1 ? span.colSpan : undefined,
+            vMerge: 'continue',
+          });
+          for (let k = 0; k < span.colSpan; k += 1) {
+            const slot = activeSpans[colCursor + k];
+            if (slot !== undefined) slot.remaining -= 1;
+          }
+          colCursor += span.colSpan;
+        }
+      };
+
       rowNode.forEach((cellNode) => {
         if (cellNode.type.name !== 'table_cell' && cellNode.type.name !== 'table_header') return;
+        flushSpansAt();
         const innerBlocks: Block[] = [];
         cellNode.forEach((child) => {
           innerBlocks.push(pmNodeToBlock(child, blockIndex, ctx, revAgg, commentBlocks));
@@ -600,22 +673,54 @@ function pmNodeToBlock(
           blocks: innerBlocks.length > 0 ? innerBlocks : [emptyParagraph()],
           colSpan: colSpan > 1 ? colSpan : undefined,
           rowSpan: rowSpan > 1 ? rowSpan : undefined,
+          vMerge: rowSpan > 1 ? 'restart' : undefined,
           shading,
         });
+        if (rowSpan > 1) {
+          for (let k = 0; k < colSpan; k += 1) {
+            activeSpans[colCursor + k] = { remaining: rowSpan - 1, colSpan };
+          }
+        }
+        colCursor += colSpan;
       });
-      rows.push({ cells });
+      flushSpansAt();
+      rows.push({
+        cells,
+        isHeader: rowNode.attrs.isHeader === true ? true : undefined,
+        cantSplit: rowNode.attrs.cantSplit === true ? true : undefined,
+      });
     });
     const orig = stored?.original;
     const rawBorder = node.attrs.borderStyle;
     const borderStyle: Table['borderStyle'] =
-      rawBorder === 'grid' || rawBorder === 'outer' || rawBorder === 'none'
+      rawBorder === 'grid' ||
+      rawBorder === 'outer' ||
+      rawBorder === 'horizontal' ||
+      rawBorder === 'header' ||
+      rawBorder === 'none'
         ? rawBorder
         : orig?.borderStyle;
+    const borderColor =
+      typeof node.attrs.borderColor === 'string' && /^[0-9A-Fa-f]{6}$/.test(node.attrs.borderColor)
+        ? node.attrs.borderColor.toUpperCase()
+        : orig?.borderColor;
+    const borderSizePt =
+      typeof node.attrs.borderSizePt === 'number' && node.attrs.borderSizePt > 0
+        ? node.attrs.borderSizePt
+        : orig?.borderSizePt;
+    const rawKind = node.attrs.borderKind;
+    const borderKind: Table['borderKind'] =
+      rawKind === 'single' || rawKind === 'double' || rawKind === 'dashed' || rawKind === 'dotted'
+        ? rawKind
+        : orig?.borderKind;
     return {
       type: 'table',
       rows,
       styleId: orig?.styleId,
       borderStyle,
+      borderColor,
+      borderSizePt,
+      borderKind,
       widthTwips: orig?.widthTwips,
       captionId: orig?.captionId,
     };

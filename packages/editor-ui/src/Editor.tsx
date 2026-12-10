@@ -14,6 +14,7 @@ import {
   addIndexMark,
   addSection,
   applyDocumentTheme,
+  applyTablePreset,
   canRedo,
   canUndo,
   createDocumentFromTemplate,
@@ -31,6 +32,7 @@ import {
   insertChart,
   insertCrossRef,
   insertEquation,
+  insertHeaderFooterField,
   insertImage,
   insertIndex,
   insertShape,
@@ -40,6 +42,7 @@ import {
   pushHistory,
   redo,
   rejectAllRevisions,
+  renderHeaderFooterText,
   replaceAllInDocument,
   replaceMatchInDocument,
   resizeDrawing,
@@ -51,9 +54,11 @@ import {
   setSectionPageSetup,
   setUniformPageBorder,
   setWatermark,
+  sortTableByColumn,
   undo,
   updateAllFields,
   updateChart,
+  updateFootnoteText,
   updateHeaderFooterText,
   type Align,
   type Block,
@@ -64,9 +69,13 @@ import {
   type DocumentThemeId,
   type HistoryState,
   type Paragraph,
+  type ParagraphBorder,
   type StyleId,
+  type TableBorderKind,
   type TableBorderStyle,
+  type TablePresetId,
   type TabStop,
+  type TextCaseKind,
   type WrapMode,
 } from '@pageforge/model';
 import { lookupSynonyms, type SpellLocale } from '@pageforge/spell/browser';
@@ -267,6 +276,12 @@ const DEFAULT_SELECTION_STATE: PmSelectionState = {
   indentLeftTwips: 0,
   indentFirstLineTwips: 0,
   lineSpacing: 1.15,
+  spacingBeforePt: 0,
+  spacingAfterPt: 6,
+  keepNext: false,
+  keepLines: false,
+  paraBorder: undefined,
+  paraShading: undefined,
   tabs: [],
   bold: false,
   italic: false,
@@ -280,6 +295,12 @@ const DEFAULT_SELECTION_STATE: PmSelectionState = {
   inTable: false,
   activeCellShading: undefined,
   activeTableBorderStyle: undefined,
+  activeTableBorderColor: undefined,
+  activeTableBorderKind: undefined,
+  activeRowIsHeader: false,
+  activeRowCantSplit: false,
+  activeTableRowIndex: 0,
+  activeTableColIndex: 0,
   canUndo: false,
   canRedo: false,
 };
@@ -396,6 +417,9 @@ export function Editor(props: EditorProps): ReactElement {
   const [compareBaseline, setCompareBaseline] = useState<DocumentModel | null>(null);
   const [spellLocale, setSpellLocale] = useState<SpellLocale>('fr');
   const [promptReq, setPromptReq] = useState<PromptRequest | null>(null);
+  const [showInvisibles, setShowInvisibles] = useState(false);
+  const [livePageMode, setLivePageMode] = useState(true);
+  const [editingHfSlot, setEditingHfSlot] = useState<'header' | 'footer' | null>(null);
 
   const pmRef = useRef<ProseMirrorHandle>(null);
   const imageInputRef = useRef<HTMLInputElement>(null);
@@ -1276,6 +1300,11 @@ export function Editor(props: EditorProps): ReactElement {
         setShowTools((v) => !v);
         return;
       }
+      if (e.shiftKey && !e.altKey && (e.key === '.' || e.code === 'Period')) {
+        e.preventDefault();
+        setShowInvisibles((v) => !v);
+        return;
+      }
     };
     window.addEventListener('keydown', onWindowKeyDown);
     return () => window.removeEventListener('keydown', onWindowKeyDown);
@@ -1384,6 +1413,7 @@ export function Editor(props: EditorProps): ReactElement {
         items: [
           { label: 'Gras / Italique / Souligné', keys: `${mod}B / I / U` },
           { label: 'Barré', keys: `${mod}${shiftKey}X` },
+          { label: 'Marques de mise en forme ¶', keys: `${mod}${shiftKey}.` },
           { label: 'Styles Normal / Titre 1–3', keys: `${mod}${altKey}0–3` },
           { label: 'Aligner G / C / D / J', keys: `${mod}${shiftKey}L / E / R / J` },
           { label: 'Listes & imbrication', keys: `${mod}${shiftKey}8 / 7 · Tab` },
@@ -1518,6 +1548,40 @@ export function Editor(props: EditorProps): ReactElement {
         run: cycleTheme,
       },
       { id: 'shortcuts', category: 'Aide', label: 'Afficher tous les raccourcis clavier', shortcut: `${mod}/`, run: () => setShortcutsOpen(true) },
+      {
+        id: 'toggle-invisibles',
+        category: 'Affichage',
+        label: 'Afficher / masquer les marques de mise en forme (¶)',
+        shortcut: `${mod}${shiftKey}.`,
+        run: () => setShowInvisibles((v) => !v),
+      },
+      {
+        id: 'toggle-live-page',
+        category: 'Affichage',
+        label: 'Basculer Mode Page en direct / continu',
+        run: () => setLivePageMode((v) => !v),
+      },
+      {
+        id: 'toggle-heading-nums',
+        category: 'Mise en forme',
+        label: 'Numérotation hiérarchique automatique des titres (1.1.1)',
+        run: () => {
+          const cur = flushModel();
+          commit({ ...cur, autoNumberHeadings: !(cur.autoNumberHeadings === true) });
+        },
+      },
+      {
+        id: 'case-upper',
+        category: 'Mise en forme',
+        label: 'Transformer la casse : MAJUSCULES',
+        run: () => pmRef.current?.transformCase('upper'),
+      },
+      {
+        id: 'case-title',
+        category: 'Mise en forme',
+        label: 'Transformer la casse : Nom Propre',
+        run: () => pmRef.current?.transformCase('title'),
+      },
     );
     if (onZoomChange !== undefined) {
       items.push(
@@ -1819,6 +1883,12 @@ export function Editor(props: EditorProps): ReactElement {
           align: pmSel.align,
           listType: pmSel.listType,
           lineSpacing: pmSel.lineSpacing,
+          spacingBeforePt: pmSel.spacingBeforePt,
+          spacingAfterPt: pmSel.spacingAfterPt,
+          keepNext: pmSel.keepNext,
+          keepLines: pmSel.keepLines,
+          paraBorder: pmSel.paraBorder,
+          paraShading: pmSel.paraShading,
           bold: pmSel.bold,
           italic: pmSel.italic,
           underline: pmSel.underline,
@@ -1836,6 +1906,20 @@ export function Editor(props: EditorProps): ReactElement {
         viewMode={viewMode}
         pageCount={pageSlices.length}
         onToggleViewMode={() => setViewMode((m) => (m === 'edit' ? 'pages' : 'edit'))}
+        livePageMode={livePageMode}
+        onToggleLivePageMode={() => setLivePageMode((v) => !v)}
+        showInvisibles={showInvisibles}
+        onToggleInvisibles={() => setShowInvisibles((v) => !v)}
+        autoNumberHeadings={present.autoNumberHeadings === true}
+        onToggleAutoNumberHeadings={() => {
+          const cur = flushModel();
+          commit({ ...cur, autoNumberHeadings: !(cur.autoNumberHeadings === true) });
+        }}
+        onTransformCase={(kind: TextCaseKind) => pmRef.current?.transformCase(kind)}
+        onSetParagraphSpacing={(patch) => pmRef.current?.setParagraphSpacing(patch)}
+        onToggleParagraphKeep={(flag) => pmRef.current?.toggleParagraphKeep(flag)}
+        onSetParagraphBorder={(border: ParagraphBorder) => pmRef.current?.setParagraphBorder(border)}
+        onSetParagraphShading={(hex) => pmRef.current?.setParagraphShading(hex)}
         showRuler={showRuler}
         onToggleRuler={() => setShowRuler((v) => !v)}
         onApplyRunPatch={applyRunPatch}
@@ -2089,8 +2173,59 @@ export function Editor(props: EditorProps): ReactElement {
               ) : null}
 
               {section0?.header !== undefined ? (
-                <header className="pf-header">
-                  {section0.titlePage === true || section0.differentOddEven === true ? (
+                <header
+                  className={`pf-header${editingHfSlot === 'header' ? ' pf-hf-active' : ''}`}
+                  onDoubleClick={() => setEditingHfSlot('header')}
+                >
+                  {editingHfSlot === 'header' ? (
+                    <div className="pf-hf-toolbar" role="toolbar" aria-label="Outils d’en-tête">
+                      <span className="pf-hf-toolbar-label">En-tête</span>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => commit(insertHeaderFooterField(flushModel(), 0, 'header', 'page'))}
+                      >
+                        + Page
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => commit(insertHeaderFooterField(flushModel(), 0, 'header', 'numpages'))}
+                      >
+                        + Nb pages
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => commit(insertHeaderFooterField(flushModel(), 0, 'header', 'date'))}
+                      >
+                        + Date
+                      </button>
+                      <button
+                        type="button"
+                        className={section0.titlePage === true ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleHeaderFooterMode('titlePage')}
+                      >
+                        1re page diff.
+                      </button>
+                      <button
+                        type="button"
+                        className={section0.differentOddEven === true ? 'active' : ''}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleHeaderFooterMode('differentOddEven')}
+                      >
+                        Paires/Impaires
+                      </button>
+                      <button
+                        type="button"
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => setEditingHfSlot(null)}
+                      >
+                        Fermer
+                      </button>
+                    </div>
+                  ) : section0.titlePage === true || section0.differentOddEven === true ? (
                     <div className="pf-hf-badges">
                       {section0.titlePage === true ? (
                         <span className="pf-hf-badge">1re page différente</span>
@@ -2105,17 +2240,32 @@ export function Editor(props: EditorProps): ReactElement {
                     contentEditable
                     suppressContentEditableWarning
                     aria-label="En-tête"
+                    onFocus={() => setEditingHfSlot('header')}
                     onBlur={(e) =>
                       onUpdateHeaderFooter('header', e.currentTarget.innerText.replace(/\n$/, ''))
                     }
                   >
-                    {section0.header.blocks
-                      .filter((b): b is Paragraph => b.type === 'paragraph')
-                      .map((p) => p.runs.map((r) => r.field?.result ?? r.text).join(''))
-                      .join('\n')}
+                    {renderHeaderFooterText(section0.header, {
+                      page: currentPageNum,
+                      pages: pageSlices.length,
+                      title: present.meta.title,
+                    })}
                   </div>
                 </header>
-              ) : null}
+              ) : (
+                <div
+                  className="pf-hf-placeholder"
+                  role="button"
+                  tabIndex={0}
+                  title="Double-cliquer pour ajouter un en-tête"
+                  onDoubleClick={() => {
+                    commit(ensureHeaderFooter(flushModel()));
+                    setEditingHfSlot('header');
+                  }}
+                >
+                  Double-cliquer pour ajouter un en-tête
+                </div>
+              )}
 
               {pmSel.inTable ? (
                 <div
@@ -2161,11 +2311,61 @@ export function Editor(props: EditorProps): ReactElement {
                   </button>
                   <button
                     type="button"
+                    title="Fusionner verticalement avec la cellule du dessous"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.tableAction('mergeDown')}
+                  >
+                    Fusionner ↓
+                  </button>
+                  <button
+                    type="button"
                     title="Scinder une cellule fusionnée"
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => pmRef.current?.tableAction('splitCell')}
                   >
                     Scinder
+                  </button>
+                  <button
+                    type="button"
+                    className={pmSel.activeRowIsHeader ? 'active' : ''}
+                    aria-pressed={pmSel.activeRowIsHeader}
+                    title="Répéter cette ligne comme en-tête sur chaque page (w:tblHeader)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.toggleTableRowFlag('isHeader')}
+                  >
+                    En-tête
+                  </button>
+                  <button
+                    type="button"
+                    className={pmSel.activeRowCantSplit ? 'active' : ''}
+                    aria-pressed={pmSel.activeRowCantSplit}
+                    title="Empêcher la coupure de cette ligne entre deux pages (w:cantSplit)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pmRef.current?.toggleTableRowFlag('cantSplit')}
+                  >
+                    Insécable
+                  </button>
+                  <button
+                    type="button"
+                    title="Trier le tableau par la colonne active (croissant)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const cur = flushModel();
+                      commit(sortTableByColumn(cur, selected, pmSel.activeTableColIndex, 'asc'));
+                    }}
+                  >
+                    Trier A→Z
+                  </button>
+                  <button
+                    type="button"
+                    title="Trier le tableau par la colonne active (décroissant)"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const cur = flushModel();
+                      commit(sortTableByColumn(cur, selected, pmSel.activeTableColIndex, 'desc'));
+                    }}
+                  >
+                    Z→A
                   </button>
                   <input
                     type="color"
@@ -2186,7 +2386,7 @@ export function Editor(props: EditorProps): ReactElement {
                   </button>
                   <select
                     aria-label="Bordures du tableau"
-                    title="Style de bordures du tableau"
+                    title="Disposition des bordures du tableau"
                     value={pmSel.activeTableBorderStyle ?? 'grid'}
                     onChange={(e) =>
                       pmRef.current?.setTableBorderStyle(e.target.value as TableBorderStyle)
@@ -2194,7 +2394,65 @@ export function Editor(props: EditorProps): ReactElement {
                   >
                     <option value="grid">Bordures : Grille</option>
                     <option value="outer">Bordures : Cadre</option>
+                    <option value="horizontal">Bordures : Horizontales</option>
+                    <option value="header">Bordures : En-tête seul</option>
                     <option value="none">Bordures : Aucune</option>
+                  </select>
+                  <select
+                    aria-label="Trait des bordures"
+                    title="Style du trait de bordure"
+                    value={pmSel.activeTableBorderKind ?? 'single'}
+                    onChange={(e) =>
+                      pmRef.current?.setTableBorderOptions({
+                        borderStyle: pmSel.activeTableBorderStyle ?? 'grid',
+                        borderKind: e.target.value as TableBorderKind,
+                      })
+                    }
+                  >
+                    <option value="single">Trait continu</option>
+                    <option value="double">Trait double</option>
+                    <option value="dashed">Tirets</option>
+                    <option value="dotted">Pointillés</option>
+                  </select>
+                  <input
+                    type="color"
+                    className="pf-cell-color"
+                    aria-label="Couleur de bordure du tableau"
+                    title="Couleur des bordures du tableau"
+                    value={`#${normalizeHexColor(pmSel.activeTableBorderColor, '94A3B8')}`}
+                    onChange={(e) =>
+                      pmRef.current?.setTableBorderOptions({
+                        borderStyle: pmSel.activeTableBorderStyle ?? 'grid',
+                        borderColor: e.target.value.slice(1).toUpperCase(),
+                      })
+                    }
+                  />
+                  <select
+                    aria-label="Style de tableau"
+                    title="Appliquer un style visuel de tableau"
+                    defaultValue=""
+                    onChange={(e) => {
+                      const preset = e.target.value as TablePresetId | '';
+                      if (preset !== '') {
+                        const cur = flushModel();
+                        const blk = cur.body[selected];
+                        if (blk !== undefined && blk.type === 'table') {
+                          const nextTbl = applyTablePreset(blk, preset);
+                          commit({
+                            ...cur,
+                            body: cur.body.map((b, i) => (i === selected ? nextTbl : b)),
+                          });
+                        }
+                        e.target.value = '';
+                      }
+                    }}
+                  >
+                    <option value="">Style tableau…</option>
+                    <option value="grid-light">Grille claire</option>
+                    <option value="sapphire-header">En-tête saphir</option>
+                    <option value="striped">Lignes alternées</option>
+                    <option value="minimal">Minimaliste</option>
+                    <option value="plain">Standard</option>
                   </select>
                 </div>
               ) : null}
@@ -2207,6 +2465,29 @@ export function Editor(props: EditorProps): ReactElement {
                 misspelledSet={misspelledSet}
                 trackChanges={present.trackChanges === true}
                 hyphenate={hyphenate}
+                showInvisibles={showInvisibles}
+                autoNumberHeadings={present.autoNumberHeadings === true}
+                livePageMode={livePageMode}
+                livePagePrintableHeightPx={Math.max(
+                  260,
+                  Math.round(
+                    ((section0?.pageSetup.heightTwips ?? DEFAULT_PAGE_SETUP.heightTwips) -
+                      (section0?.pageSetup.margins.top ?? DEFAULT_PAGE_SETUP.margins.top) -
+                      (section0?.pageSetup.margins.bottom ?? DEFAULT_PAGE_SETUP.margins.bottom)) /
+                      15 -
+                      96,
+                  ),
+                )}
+                liveHeaderText={renderHeaderFooterText(section0?.header, {
+                  page: currentPageNum,
+                  pages: pageSlices.length,
+                  title: present.meta.title,
+                })}
+                liveFooterText={renderHeaderFooterText(section0?.footer, {
+                  page: currentPageNum,
+                  pages: pageSlices.length,
+                  title: present.meta.title,
+                })}
                 painterActive={formatPainter !== null}
                 lang={present.meta.language ?? 'fr'}
                 bodyStyle={bodyColumnsStyle}
@@ -2232,7 +2513,16 @@ export function Editor(props: EditorProps): ReactElement {
                     {present.footnotes.map((note, idx) => (
                       <li key={note.id} data-note-id={note.id}>
                         <span className="pf-footnote-num">{`${String(idx + 1)}.`}</span>{' '}
-                        <span>
+                        <span
+                          className="pf-footnote-edit"
+                          contentEditable
+                          suppressContentEditableWarning
+                          aria-label={`Note de bas de page ${String(idx + 1)}`}
+                          onBlur={(e) => {
+                            const nextText = e.currentTarget.innerText.replace(/\n$/, '');
+                            commit(updateFootnoteText(flushModel(), note.id, nextText));
+                          }}
+                        >
                           {note.blocks
                             .filter((b): b is Paragraph => b.type === 'paragraph')
                             .map((p) => p.runs.map((r) => r.text).join(''))
@@ -2244,24 +2534,67 @@ export function Editor(props: EditorProps): ReactElement {
                 </section>
               ) : null}
 
-              <footer className="pf-footer">
+              <footer
+                className={`pf-footer${editingHfSlot === 'footer' ? ' pf-hf-active' : ''}`}
+                onDoubleClick={() => {
+                  if (section0?.footer === undefined) commit(ensureHeaderFooter(flushModel()));
+                  setEditingHfSlot('footer');
+                }}
+              >
+                {editingHfSlot === 'footer' ? (
+                  <div className="pf-hf-toolbar" role="toolbar" aria-label="Outils de pied de page">
+                    <span className="pf-hf-toolbar-label">Pied de page</span>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => commit(insertHeaderFooterField(flushModel(), 0, 'footer', 'page'))}
+                    >
+                      + Page
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => commit(insertHeaderFooterField(flushModel(), 0, 'footer', 'numpages'))}
+                    >
+                      + Nb pages
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => commit(insertHeaderFooterField(flushModel(), 0, 'footer', 'date'))}
+                    >
+                      + Date
+                    </button>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => e.preventDefault()}
+                      onClick={() => setEditingHfSlot(null)}
+                    >
+                      Fermer
+                    </button>
+                  </div>
+                ) : null}
                 {section0?.footer !== undefined ? (
                   <div
                     className="pf-footer-edit pf-pagenum"
                     contentEditable
                     suppressContentEditableWarning
                     aria-label="Pied de page"
+                    onFocus={() => setEditingHfSlot('footer')}
                     onBlur={(e) =>
                       onUpdateHeaderFooter('footer', e.currentTarget.innerText.replace(/\n$/, ''))
                     }
                   >
-                    {section0.footer.blocks
-                      .filter((b): b is Paragraph => b.type === 'paragraph')
-                      .map((p) => p.runs.map((r) => r.field?.result ?? r.text).join(''))
-                      .join(' ') || 'Page 1'}
+                    {renderHeaderFooterText(section0.footer, {
+                      page: currentPageNum,
+                      pages: pageSlices.length,
+                      title: present.meta.title,
+                    }) || `Page ${String(currentPageNum)} sur ${String(pageSlices.length)}`}
                   </div>
                 ) : (
-                  <div className="pf-pagenum">{`Page ${String(currentPageNum)} sur ${String(pageSlices.length)}`}</div>
+                  <div className="pf-pagenum" title="Double-cliquer pour éditer le pied de page">
+                    {`Page ${String(currentPageNum)} sur ${String(pageSlices.length)}`}
+                  </div>
                 )}
               </footer>
               </div>

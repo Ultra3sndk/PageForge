@@ -49,7 +49,7 @@ declare global {
   type SpellLocale = 'fr' | 'en' | 'de';
 
   type PageForgeExportPdfResult =
-    | { ok: true; bytes: Uint8Array }
+    | { ok: true; bytes: Uint8Array; engine?: 'libreoffice' | 'builtin' }
     | {
         ok: false;
         error: 'libreoffice-missing' | 'timeout' | 'failed';

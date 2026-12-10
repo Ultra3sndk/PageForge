@@ -1433,10 +1433,17 @@
   margin: 0.75em 0;
 }
 
-.pf-page td {
-  border: 1px solid #d5cfc4;
+.pf-page td,
+.pf-page th {
+  border: var(--pf-tbl-border-width, 1px) var(--pf-tbl-border-style, solid) var(--pf-tbl-border-color, #d5cfc4);
   padding: 0.35em 0.55em;
   vertical-align: top;
+}
+
+.pf-page table tr[data-header-row='true'] td,
+.pf-page table tr[data-header-row='true'] th {
+  font-weight: 600;
+  border-bottom: 2px solid var(--pf-tbl-border-color, #64748b);
 }
 
 .pf-page [data-border-style='none'] td,
@@ -1446,12 +1453,242 @@
 
 .pf-page [data-border-style='outer'] table,
 .pf-page table.pf-table-border-outer {
-  border: 1.5px solid #1f2937;
+  border: var(--pf-tbl-border-width, 1.5px) var(--pf-tbl-border-style, solid) var(--pf-tbl-border-color, #1f2937);
 }
 
 .pf-page [data-border-style='outer'] td,
 .pf-page table.pf-table-border-outer td {
   border-color: transparent;
+}
+
+.pf-page [data-border-style='horizontal'] table,
+.pf-page table.pf-table-border-horizontal {
+  border-top: var(--pf-tbl-border-width, 1px) var(--pf-tbl-border-style, solid) var(--pf-tbl-border-color, #94a3b8);
+  border-bottom: var(--pf-tbl-border-width, 1px) var(--pf-tbl-border-style, solid) var(--pf-tbl-border-color, #94a3b8);
+}
+
+.pf-page [data-border-style='horizontal'] td,
+.pf-page table.pf-table-border-horizontal td {
+  border-left-color: transparent;
+  border-right-color: transparent;
+}
+
+.pf-page [data-border-style='header'] table,
+.pf-page table.pf-table-border-header {
+  border-top: var(--pf-tbl-border-width, 1.5px) var(--pf-tbl-border-style, solid) var(--pf-tbl-border-color, #1f2937);
+  border-bottom: var(--pf-tbl-border-width, 1.5px) var(--pf-tbl-border-style, solid) var(--pf-tbl-border-color, #1f2937);
+}
+
+.pf-page [data-border-style='header'] td,
+.pf-page table.pf-table-border-header td {
+  border-color: transparent;
+}
+
+.pf-page [data-border-style='header'] tr:first-child td,
+.pf-page table.pf-table-border-header tr:first-child td {
+  border-bottom: var(--pf-tbl-border-width, 1.5px) var(--pf-tbl-border-style, solid) var(--pf-tbl-border-color, #1f2937);
+}
+
+/* --- Palier 4: Formatting Marks (¶), Auto Heading Numbers, Live Page Mode & Inline Header/Footer --- */
+
+.pf-heading-num {
+  color: var(--pf-accent);
+  font-weight: 700;
+  user-select: none;
+  margin-right: 0.15em;
+}
+
+.pf-show-invisibles [data-kind='paragraph']::after {
+  content: '¶';
+  color: #3b82f6;
+  opacity: 0.65;
+  font-weight: 400;
+  font-style: normal;
+  font-size: 0.85em;
+  margin-left: 2px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pf-show-invisibles [data-keep-next='true'],
+.pf-show-invisibles [data-keep-lines='true'] {
+  position: relative;
+}
+
+.pf-show-invisibles [data-keep-next='true']::before,
+.pf-show-invisibles [data-keep-lines='true']::before {
+  content: '▪';
+  position: absolute;
+  left: -14px;
+  top: 0.2em;
+  color: #2563eb;
+  font-size: 10px;
+  line-height: 1;
+  pointer-events: none;
+}
+
+.pf-inv-space {
+  position: relative;
+}
+
+.pf-inv-space::before {
+  content: '·';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #3b82f6;
+  opacity: 0.55;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pf-inv-nbsp {
+  position: relative;
+}
+
+.pf-inv-nbsp::before {
+  content: '°';
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  color: #2563eb;
+  opacity: 0.7;
+  pointer-events: none;
+  user-select: none;
+}
+
+.pf-show-invisibles .pf-tab-atom::after {
+  content: '→';
+  color: #3b82f6;
+  opacity: 0.7;
+  font-size: 0.85em;
+}
+
+.pf-show-invisibles br.ProseMirror-trailingBreak {
+  display: inline;
+}
+
+.pf-live-page-break {
+  margin: 18px calc(var(--pf-pad-right, 96px) * -1) 18px calc(var(--pf-pad-left, 96px) * -1);
+  user-select: none;
+  pointer-events: none;
+}
+
+.pf-live-pb-footer {
+  padding: 6px var(--pf-pad-right, 96px) 10px var(--pf-pad-left, 96px);
+  font-size: 11px;
+  color: #64748b;
+  text-align: right;
+  border-top: 1px dashed #e2e8f0;
+  background: #ffffff;
+}
+
+.pf-live-pb-gap {
+  height: 28px;
+  background: var(--pf-canvas-bg);
+  box-shadow:
+    inset 0 6px 8px -6px rgba(15, 23, 42, 0.22),
+    inset 0 -6px 8px -6px rgba(15, 23, 42, 0.16);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.pf-live-pb-pill {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--pf-muted);
+  background: var(--pf-surface-raised);
+  border: 1px solid var(--pf-line);
+  border-radius: 999px;
+  padding: 1px 10px;
+}
+
+.pf-live-pb-header {
+  min-height: 20px;
+  padding: 10px var(--pf-pad-right, 96px) 6px var(--pf-pad-left, 96px);
+  font-size: 11px;
+  color: #64748b;
+  border-bottom: 1px dashed #e2e8f0;
+  background: #ffffff;
+}
+
+.pf-hf-placeholder {
+  font-size: 11px;
+  color: transparent;
+  text-align: center;
+  padding: 4px 8px;
+  margin-bottom: 8px;
+  border: 1px dashed transparent;
+  border-radius: 4px;
+  cursor: text;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.pf-hf-placeholder:hover,
+.pf-hf-placeholder:focus {
+  color: #64748b;
+  border-color: #cbd5e1;
+  background: #f8fafc;
+}
+
+.pf-hf-active {
+  outline: 1.5px dashed var(--pf-accent);
+  outline-offset: 4px;
+  border-radius: 4px;
+}
+
+.pf-hf-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 6px;
+  padding: 4px 8px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  border-radius: 6px;
+  font-size: 11.5px;
+}
+
+.pf-hf-toolbar-label {
+  font-weight: 700;
+  color: #1d4ed8;
+  margin-right: 4px;
+}
+
+.pf-hf-toolbar button {
+  font: inherit;
+  font-size: 11px;
+  padding: 2px 7px;
+  border-radius: 4px;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  cursor: pointer;
+}
+
+.pf-hf-toolbar button.active,
+.pf-hf-toolbar button:hover {
+  border-color: #2563eb;
+  background: #dbeafe;
+  color: #1d4ed8;
+}
+
+.pf-footnote-edit {
+  display: inline-block;
+  min-width: 120px;
+  border-radius: 3px;
+  padding: 0 3px;
+}
+
+.pf-footnote-edit:focus {
+  outline: 1.5px solid var(--pf-accent);
+  background: #eff6ff;
+}
+
+.pf-table-context-bar {
+  flex-wrap: wrap;
 }
 
 .pf-hyphenate {
@@ -2439,6 +2676,9 @@
   .pf-drop-overlay,
   .pf-resize-handle,
   .pf-hf-badges,
+  .pf-hf-toolbar,
+  .pf-hf-placeholder,
+  .pf-live-page-break,
   .pf-dialog-backdrop,
   .pf-pdf-error {
     display: none !important;

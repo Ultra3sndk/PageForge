@@ -814,8 +814,202 @@ try {
     `DocumentStatsDialog should display detailed counts, got: ${findAndStatsCheck.statsText}`,
   );
 
+  // 17. Palier 4: Formatting marks (¶), case transform (Aa), and automatic hierarchical heading numbering (1.1.1).
+  const palier4TypoCheck = await cdp.eval(`
+    // Close stats modal if open.
+    const closeModalBtn = document.querySelector('.pf-stats-modal .pf-icon-btn, .pf-stats-modal button[aria-label="Fermer"], .pf-dialog-actions button');
+    if (closeModalBtn) closeModalBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    document.querySelector('button[data-ribbon-tab="home"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+
+    // Toggle ¶ formatting marks
+    const invBtn = document.querySelector('button[aria-label="Afficher les marques de mise en forme"]');
+    invBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const hasInvisiblesClass = document.querySelector('.pf-page-body.pf-show-invisibles') !== null;
+    const invSpaceCount = document.querySelectorAll('.pf-inv-space').length;
+
+    // Toggle 1.1.1 auto heading numbering
+    const autoNumBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === '1.1.1',
+    );
+    autoNumBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const headingNumText = document.querySelector('.pf-pm-content .pf-heading-num')?.textContent?.trim() ?? '';
+
+    // Transform case (Aa -> MAJUSCULES) on paragraph 0
+    const p0 = document.querySelector('.pf-pm-content [data-index="0"]');
+    const r0 = document.createRange();
+    r0.selectNodeContents(p0);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r0);
+    await new Promise((r) => setTimeout(r, 50));
+    const caseSel = document.querySelector('select[aria-label="Changer la casse"]');
+    const selSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    selSetter.call(caseSel, 'upper');
+    caseSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+    const p0Upper = (document.querySelector('.pf-pm-content [data-index="0"]')?.textContent ?? '').includes('BONJOUR');
+
+    // Turn off ¶ invisibles cleanly so subsequent checks run cleanly.
+    invBtn.click();
+    await new Promise((r) => setTimeout(r, 50));
+    return { hasInvisiblesClass, invSpaceCount, headingNumText, p0Upper };
+  `);
+  assert.equal(palier4TypoCheck.hasInvisiblesClass, true, '¶ button should enable .pf-show-invisibles');
+  assert.ok(palier4TypoCheck.invSpaceCount > 0, '¶ mode should render .pf-inv-space decorations on spaces');
+  assert.equal(palier4TypoCheck.headingNumText, '1.', '1.1.1 button should display hierarchical "1." heading prefix');
+  assert.equal(palier4TypoCheck.p0Upper, true, 'Aa -> MAJUSCULES should uppercase selected paragraph text');
+
+  // 18. Palier 4: Pro paragraph layout (keepNext, spacing, border) + Live Page Mode separator inside ProseMirror.
+  const palier4LayoutCheck = await cdp.eval(`
+    document.querySelector('button[data-ribbon-tab="layout"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const p0 = document.querySelector('.pf-pm-content [data-index="0"]');
+    const r0 = document.createRange();
+    r0.setStart(p0, 0);
+    r0.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r0);
+    await new Promise((r) => setTimeout(r, 50));
+
+    const keepBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Solidaire',
+    );
+    keepBtn.click();
+    const borderSel = document.querySelector('select[aria-label="Bordure de paragraphe"]');
+    const selSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    selSetter.call(borderSel, 'left-accent');
+    borderSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 80));
+
+    const hasKeepNext = document.querySelector('.pf-pm-content [data-index="0"]')?.getAttribute('data-keep-next') === 'true';
+    const hasLeftBorder = (document.querySelector('.pf-pm-content [data-index="0"]')?.getAttribute('style') ?? '').includes('border-left');
+
+    // Insert an explicit page break and verify Live Page Mode renders .pf-live-page-break inside ProseMirror.
+    document.querySelector('button[data-ribbon-tab="insert"]').click();
+    await new Promise((r) => setTimeout(r, 60));
+    const pbBtn = Array.from(document.querySelectorAll('.pf-toolbar button')).find(
+      (b) => (b.textContent ?? '').includes('Saut de page'),
+    );
+    pbBtn.click();
+    await new Promise((r) => setTimeout(r, 220));
+    const livePageBreaks = document.querySelectorAll('.pf-live-page-break').length;
+    return { hasKeepNext, hasLeftBorder, livePageBreaks };
+  `);
+  assert.equal(palier4LayoutCheck.hasKeepNext, true, 'Solidaire button should set data-keep-next="true"');
+  assert.equal(palier4LayoutCheck.hasLeftBorder, true, 'Bordure de paragraphe should apply left-accent border style');
+  assert.ok(
+    palier4LayoutCheck.livePageBreaks >= 1,
+    `Live Page Mode should render .pf-live-page-break separator inside ProseMirror, got ${String(palier4LayoutCheck.livePageBreaks)}`,
+  );
+
+  // 19. Palier 4: Inline Header/Footer sheet editing toolbar (+ Page / + Nb pages).
+  const palier4HfCheck = await cdp.eval(`
+    const placeholder = document.querySelector('.pf-hf-placeholder');
+    if (placeholder) {
+      placeholder.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    } else {
+      const hdr = document.querySelector('.pf-header');
+      hdr?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    }
+    await new Promise((r) => setTimeout(r, 100));
+    const toolbarVisible = document.querySelector('.pf-hf-toolbar') !== null;
+    const addPageBtn = Array.from(document.querySelectorAll('.pf-hf-toolbar button')).find(
+      (b) => b.textContent?.trim() === '+ Page',
+    );
+    if (addPageBtn) addPageBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+    const headerText = document.querySelector('.pf-header-edit')?.textContent ?? '';
+    const closeBtn = Array.from(document.querySelectorAll('.pf-hf-toolbar button')).find(
+      (b) => b.textContent?.trim() === 'Fermer',
+    );
+    if (closeBtn) closeBtn.click();
+    await new Promise((r) => setTimeout(r, 60));
+    return { toolbarVisible, headerText };
+  `);
+  assert.equal(palier4HfCheck.toolbarVisible, true, 'Double-clicking sheet header should open inline .pf-hf-toolbar');
+  assert.ok(
+    palier4HfCheck.headerText.includes('Page'),
+    `Clicking + Page in inline header toolbar should insert PAGE field, got: ${palier4HfCheck.headerText}`,
+  );
+
+  // 20. Palier 4: Pro Tables (header row toggle, vertical merge ↓, sorting, and Sapphire table preset).
+  const palier4TableCheck = await cdp.eval(`
+    const tbl = document.querySelector('.pf-pm-content table');
+    if (!tbl) return { found: false };
+    // Put caret in first cell of the table
+    const firstCellP = tbl.querySelector('tr:first-child td:first-child p');
+    const r = document.createRange();
+    r.selectNodeContents(firstCellP);
+    r.collapse(true);
+    window.getSelection().removeAllRanges();
+    window.getSelection().addRange(r);
+    document.querySelector('.pf-pm-content').focus();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Toggle En-tête (tblHeader) and Insécable (cantSplit)
+    const bar = document.querySelector('.pf-table-context-bar');
+    const hdrRowBtn = Array.from(bar.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'En-tête');
+    const cantBtn = Array.from(bar.querySelectorAll('button')).find((b) => b.textContent?.trim() === 'Insécable');
+    hdrRowBtn.click();
+    cantBtn.click();
+    await new Promise((r) => setTimeout(r, 80));
+
+    const tr0 = document.querySelector('.pf-pm-content table tr:first-child');
+    const hasHeaderRow = tr0?.getAttribute('data-header-row') === 'true';
+    const hasCantSplit = tr0?.getAttribute('data-cant-split') === 'true';
+
+    // Apply Sapphire table preset
+    const presetSel = document.querySelector('select[aria-label="Style de tableau"]');
+    const selSetter = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set;
+    selSetter.call(presetSel, 'sapphire-header');
+    presetSel.dispatchEvent(new Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 100));
+    const styledTbl = document.querySelector('.pf-pm-content table');
+    const borderHost = styledTbl?.closest('[data-border-style]') ?? styledTbl;
+    const borderStyle = borderHost?.getAttribute('data-border-style') ?? '';
+    const hdrShading = styledTbl?.querySelector('tr:first-child td:first-child')?.getAttribute('data-shading') ?? '';
+
+    // Ensure at least 3 rows, click into row 1 col 0 and test vertical merge (Fusionner ↓)
+    const addRowBtn = Array.from(document.querySelectorAll('.pf-table-context-bar button')).find(
+      (b) => b.textContent?.trim() === '+ Ligne',
+    );
+    if (addRowBtn) {
+      addRowBtn.click();
+      await new Promise((r) => setTimeout(r, 60));
+    }
+    const row1Cell = document.querySelector('.pf-pm-content table tr:nth-child(2) td:first-child p');
+    let mergedDown = false;
+    if (row1Cell) {
+      const r1 = document.createRange();
+      r1.selectNodeContents(row1Cell);
+      r1.collapse(true);
+      window.getSelection().removeAllRanges();
+      window.getSelection().addRange(r1);
+      await new Promise((r) => setTimeout(r, 60));
+      const mdBtn = Array.from(document.querySelectorAll('.pf-table-context-bar button')).find(
+        (b) => b.textContent?.trim() === 'Fusionner ↓',
+      );
+      if (mdBtn) {
+        mdBtn.click();
+        await new Promise((r) => setTimeout(r, 80));
+        mergedDown = document.querySelector('.pf-pm-content table td[rowspan="2"]') !== null;
+      }
+    }
+    return { found: true, hasHeaderRow, hasCantSplit, borderStyle, hdrShading, mergedDown };
+  `);
+  assert.equal(palier4TableCheck.found, true, 'Table should exist for Palier 4 tests');
+  assert.equal(palier4TableCheck.hasHeaderRow, true, 'En-tête toggle should mark row with data-header-row="true"');
+  assert.equal(palier4TableCheck.hasCantSplit, true, 'Insécable toggle should mark row with data-cant-split="true"');
+  assert.equal(palier4TableCheck.borderStyle, 'horizontal', 'Sapphire preset should apply horizontal border style');
+  assert.equal(palier4TableCheck.hdrShading, '1E3A8A', 'Sapphire preset should shade header row #1E3A8A');
+  assert.equal(palier4TableCheck.mergedDown, true, 'Fusionner ↓ should vertically merge cells (rowspan="2")');
+
   cdp.close();
-  console.log('pageforge: e2e test passed (16/16 interactive Electron scenarios)');
+  console.log('pageforge: e2e test passed (20/20 interactive Electron scenarios)');
 } finally {
   clearTimeout(killTimer);
   if (child.exitCode === null) {

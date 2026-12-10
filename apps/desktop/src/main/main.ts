@@ -32,6 +32,11 @@ import {
   type SpellCheckRequest,
   type UpdateStatus,
 } from '../shared/ipc.cjs';
+import {
+  docxBytesToFallbackPdf,
+  renderHtmlToPdfInElectron,
+  shouldUseFallbackPdf,
+} from './fallback-pdf.js';
 import { readFileBytes, writeFileAtomic, writeTextFile } from './files.js';
 import { installApplicationMenu } from './menu.js';
 import {
@@ -579,8 +584,20 @@ function registerIpc(): void {
   ipcMain.handle(IPC.exportPdf, async (_event, request: ExportPdfRequest): Promise<ExportPdfResult> => {
     try {
       const bytes = await docxBytesToPdf(request.docxBytes);
-      return { ok: true, bytes };
+      return { ok: true, bytes, engine: 'libreoffice' };
     } catch (err) {
+      if (shouldUseFallbackPdf(err)) {
+        try {
+          const bytes = await docxBytesToFallbackPdf(
+            request.docxBytes,
+            renderHtmlToPdfInElectron,
+          );
+          return { ok: true, bytes, engine: 'builtin' };
+        } catch (fallbackErr) {
+          const message = fallbackErr instanceof Error ? fallbackErr.message : String(fallbackErr);
+          return { ok: false, error: 'failed', message };
+        }
+      }
       if (err instanceof LibreOfficeMissingError) {
         return {
           ok: false,

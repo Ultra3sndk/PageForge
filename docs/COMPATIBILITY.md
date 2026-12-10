@@ -19,8 +19,8 @@ de test ne dépend d'un préfixe de nom de fichier.
 | Texte, gras/italique/souligné/barré/**barré double**/surlignage/**ombrage run**, polices, couleurs | Modèle + DOM OOXML |
 | Exposant / indice (`vertAlign`), petites capitales, tabulations, sauts de page | runs structurés + fusion à l'écriture |
 | Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` + thèmes | `styles.xml` |
-| Alignement, retraits, interligne, taquets de tabulation, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `tabs`, `spacing`, `numPr` |
-| Tableaux : `gridSpan`, `vMerge`, trames, bordures (`grid`/`outer`/`none`), largeurs, **tableaux imbriqués** | `tbl` / `tblBorders` / `tcPr` |
+| Alignement, retraits, interligne, espacements, bordures/trame §, `keepNext`/`keepLines`, taquets, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `pBdr`, `shd`, `keepNext`, `keepLines`, `tabs`, `spacing`, `numPr` |
+| Tableaux : `gridSpan`, `vMerge`, `tblHeader`, `cantSplit`, trames, bordures étendues (`grid`/`outer`/`horizontal`/`header`/`none` + trait/couleur), largeurs, **tableaux imbriqués** | `tbl` / `tblBorders` / `trPr` / `tcPr` |
 | Sections multiples : colonnes, paysage, bordures, `pgNumType` | `sectPr` inline, **ordre CT_SectPr** validé |
 | Images DrawingML (corps **et** en-têtes/pieds via `headerN.xml.rels`) | runs + `drawing` |
 | Formes / zones de texte (y compris `mc:AlternateContent`) | DrawingML |
@@ -36,13 +36,9 @@ de test ne dépend d'un préfixe de nom de fichier.
 | Filigrane texte VML WordArt (`PowerPlusWaterMarkObject` dans l’en-tête par défaut, rendu Word + LibreOffice PDF) | `w:pict` / `v:textpath` |
 | Métadonnées titre, auteur, sujet, mots-clés, langue | `docProps/core.xml` |
 
-## PDF (chemin applicatif : docx → LibreOffice `writer_pdf_Export`)
+## PDF (LibreOffice `writer_pdf_Export` prioritaire + moteur intégré en repli)
 
-**LibreOffice est requis** pour l’export PDF. PageForge écrit un `.docx`
-temporaire via `writeDocument`, puis appelle `soffice` headless
-(`apps/desktop/src/main/libreoffice-pdf.ts`) avec `ExportBookmarks`,
-`UseTaggedPDF`, `EmbedStandardFonts`, etc. Profil `UserInstallation` isolé
-par export.
+**LibreOffice** est utilisé en priorité pour l’export PDF afin de garantir la parité exacte avec le corpus OOXML (`apps/desktop/src/main/libreoffice-pdf.ts`, `ExportBookmarks`, `UseTaggedPDF`, `EmbedStandardFonts`, profil `UserInstallation` isolé). Lorsque LibreOffice n’est pas installé sur le poste (et que `PAGEFORGE_SOFFICE` n’est pas défini), PageForge bascule automatiquement vers son **moteur PDF vectoriel intégré** (`apps/desktop/src/main/fallback-pdf.ts`, HTML5 paginé assaini via `paginateDocument` + rendu fenêtre sandboxée `javascript: false`).
 
 | Critère | Statut |
 | --- | --- |

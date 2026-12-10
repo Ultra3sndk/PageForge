@@ -103,7 +103,7 @@ export interface ExportPdfRequest {
 }
 
 export type ExportPdfResult =
-  | { ok: true; bytes: Uint8Array }
+  | { ok: true; bytes: Uint8Array; engine?: 'libreoffice' | 'builtin' }
   | {
       ok: false;
       error: 'libreoffice-missing' | 'timeout' | 'failed';

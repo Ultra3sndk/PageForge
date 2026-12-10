@@ -8,6 +8,7 @@
  */
 
 import {
+  computeHeadingNumbers,
   emuToPx,
   linearToOmml,
   ommlToMathMl,
@@ -41,6 +42,7 @@ function renderPreviewBlock(
   blockIndex: number,
   mediaById: Map<string, MediaItem>,
   onJumpToBlock: (idx: number) => void,
+  headingNumber?: string,
 ): ReactElement {
   if (block.type === 'paragraph') {
     const tag =
@@ -77,35 +79,44 @@ function renderPreviewBlock(
         style,
         onClick: () => onJumpToBlock(blockIndex),
       },
-      block.runs.map((run, ri) => {
-        if (run.noteRef !== undefined) {
+      [
+        ...(headingNumber !== undefined
+          ? [
+              <span key="hnum" className="pf-heading-num">
+                {`${headingNumber} `}
+              </span>,
+            ]
+          : []),
+        ...block.runs.map((run, ri) => {
+          if (run.noteRef !== undefined) {
+            return (
+              <sup key={ri} className="pf-note-ref">
+                [{run.noteRef.id}]
+              </sup>
+            );
+          }
+          const runStyle: CSSProperties = {
+            fontWeight: run.bold === true ? 700 : undefined,
+            fontStyle: run.italic === true ? 'italic' : undefined,
+            textDecoration:
+              run.underline === true && run.strike === true
+                ? 'underline line-through'
+                : run.underline === true
+                  ? 'underline'
+                  : run.strike === true
+                    ? 'line-through'
+                    : undefined,
+            fontFamily: run.font,
+            fontSize: run.sizePt !== undefined ? `${String(run.sizePt)}pt` : undefined,
+            color: run.color !== undefined ? `#${normalizeHex(run.color)}` : undefined,
+          };
           return (
-            <sup key={ri} className="pf-note-ref">
-              [{run.noteRef.id}]
-            </sup>
+            <span key={ri} style={runStyle}>
+              {run.text.length > 0 ? run.text : (run.field?.result ?? '')}
+            </span>
           );
-        }
-        const runStyle: CSSProperties = {
-          fontWeight: run.bold === true ? 700 : undefined,
-          fontStyle: run.italic === true ? 'italic' : undefined,
-          textDecoration:
-            run.underline === true && run.strike === true
-              ? 'underline line-through'
-              : run.underline === true
-                ? 'underline'
-                : run.strike === true
-                  ? 'line-through'
-                  : undefined,
-          fontFamily: run.font,
-          fontSize: run.sizePt !== undefined ? `${String(run.sizePt)}pt` : undefined,
-          color: run.color !== undefined ? `#${normalizeHex(run.color)}` : undefined,
-        };
-        return (
-          <span key={ri} style={runStyle}>
-            {run.text.length > 0 ? run.text : (run.field?.result ?? '')}
-          </span>
-        );
-      }),
+        }),
+      ],
     );
   }
   if (block.type === 'table') {
@@ -205,6 +216,7 @@ function renderPreviewBlock(
 export function MultiPagePreview(props: MultiPagePreviewProps): ReactElement {
   const { document: doc, mediaById, zoom, onJumpToBlock } = props;
   const pages = useMemo(() => paginateDocument(doc), [doc]);
+  const headingNums = useMemo(() => computeHeadingNumbers(doc), [doc]);
   const noteById = useMemo(() => new Map(doc.footnotes.map((n) => [n.id, n])), [doc.footnotes]);
 
   return (
@@ -268,7 +280,7 @@ export function MultiPagePreview(props: MultiPagePreviewProps): ReactElement {
               {slice.blockIndices.map((bi) => {
                 const block = doc.body[bi];
                 if (block === undefined) return null;
-                return renderPreviewBlock(block, bi, mediaById, onJumpToBlock);
+                return renderPreviewBlock(block, bi, mediaById, onJumpToBlock, headingNums.get(bi));
               })}
             </div>
 

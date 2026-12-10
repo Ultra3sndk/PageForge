@@ -7,8 +7,10 @@ import {
   DOCUMENT_THEMES,
   type Align,
   type DocumentThemeId,
+  type ParagraphBorder,
   type Section,
   type StyleId,
+  type TextCaseKind,
 } from '@pageforge/model';
 import type { SpellLocale } from '@pageforge/spell/browser';
 import type { ReactElement } from 'react';
@@ -60,6 +62,12 @@ export interface ActiveFormatState {
   align: Align | undefined;
   listType: 'bullet' | 'number' | undefined;
   lineSpacing: number;
+  spacingBeforePt: number;
+  spacingAfterPt: number;
+  keepNext: boolean;
+  keepLines: boolean;
+  paraBorder: ParagraphBorder | undefined;
+  paraShading: string | undefined;
   bold: boolean;
   italic: boolean;
   underline: boolean;
@@ -89,6 +97,17 @@ export interface RibbonProps {
   viewMode: 'edit' | 'pages';
   pageCount: number;
   onToggleViewMode: () => void;
+  livePageMode: boolean;
+  onToggleLivePageMode: () => void;
+  showInvisibles: boolean;
+  onToggleInvisibles: () => void;
+  autoNumberHeadings: boolean;
+  onToggleAutoNumberHeadings: () => void;
+  onTransformCase: (kind: TextCaseKind) => void;
+  onSetParagraphSpacing: (patch: { beforePt?: number; afterPt?: number }) => void;
+  onToggleParagraphKeep: (flag: 'keepNext' | 'keepLines') => void;
+  onSetParagraphBorder: (border: ParagraphBorder) => void;
+  onSetParagraphShading: (hex: string | undefined) => void;
   showRuler: boolean;
   onToggleRuler: () => void;
   onApplyRunPatch: (patch: {
@@ -178,6 +197,17 @@ export function Ribbon(props: RibbonProps): ReactElement {
     viewMode,
     pageCount,
     onToggleViewMode,
+    livePageMode,
+    onToggleLivePageMode,
+    showInvisibles,
+    onToggleInvisibles,
+    autoNumberHeadings,
+    onToggleAutoNumberHeadings,
+    onTransformCase,
+    onSetParagraphSpacing,
+    onToggleParagraphKeep,
+    onSetParagraphBorder,
+    onSetParagraphShading,
     showRuler,
     onToggleRuler,
     onApplyRunPatch,
@@ -453,6 +483,24 @@ export function Ribbon(props: RibbonProps): ReactElement {
               >
                 Pinceau
               </button>
+              <select
+                aria-label="Changer la casse"
+                title="Changer la casse du texte sélectionné"
+                defaultValue=""
+                onChange={(e) => {
+                  const v = e.target.value as TextCaseKind | '';
+                  if (v !== '') {
+                    onTransformCase(v);
+                    e.target.value = '';
+                  }
+                }}
+              >
+                <option value="">Aa</option>
+                <option value="upper">MAJUSCULES</option>
+                <option value="lower">minuscules</option>
+                <option value="title">Nom Propre</option>
+                <option value="sentence">Phrase</option>
+              </select>
             </div>
 
             <div className="pf-group">
@@ -533,6 +581,27 @@ export function Ribbon(props: RibbonProps): ReactElement {
                   <option value="2">2,0</option>
                 </select>
               </label>
+              <button
+                type="button"
+                className={`pf-fmt-btn${showInvisibles ? ' active' : ''}`}
+                aria-label="Afficher les marques de mise en forme"
+                aria-pressed={showInvisibles}
+                title={`Afficher/masquer les marques de mise en forme ¶ (${mod}${shiftKey}.)`}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onToggleInvisibles}
+              >
+                ¶
+              </button>
+              <button
+                type="button"
+                className={autoNumberHeadings ? 'active' : ''}
+                aria-pressed={autoNumberHeadings}
+                title="Numérotation hiérarchique automatique des titres (1., 1.1., 1.1.1.)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={onToggleAutoNumberHeadings}
+              >
+                1.1.1
+              </button>
             </div>
 
             <div className="pf-group pf-style-gallery" aria-label="Galerie de styles">
@@ -710,6 +779,84 @@ export function Ribbon(props: RibbonProps): ReactElement {
               </button>
             </div>
             <div className="pf-group">
+              <label className="pf-inline-select" title="Espacement avant le paragraphe (pt)">
+                <span>Avant</span>
+                <select
+                  aria-label="Espacement avant"
+                  value={String(activeFormat.spacingBeforePt)}
+                  onChange={(e) => onSetParagraphSpacing({ beforePt: Number(e.target.value) })}
+                >
+                  <option value="0">0 pt</option>
+                  <option value="6">6 pt</option>
+                  <option value="12">12 pt</option>
+                  <option value="18">18 pt</option>
+                  <option value="24">24 pt</option>
+                </select>
+              </label>
+              <label className="pf-inline-select" title="Espacement après le paragraphe (pt)">
+                <span>Après</span>
+                <select
+                  aria-label="Espacement après"
+                  value={String(activeFormat.spacingAfterPt)}
+                  onChange={(e) => onSetParagraphSpacing({ afterPt: Number(e.target.value) })}
+                >
+                  <option value="0">0 pt</option>
+                  <option value="6">6 pt</option>
+                  <option value="12">12 pt</option>
+                  <option value="18">18 pt</option>
+                  <option value="24">24 pt</option>
+                </select>
+              </label>
+              <button
+                type="button"
+                className={activeFormat.keepNext ? 'active' : ''}
+                aria-pressed={activeFormat.keepNext}
+                title="Paragraphe solidaire du suivant (évite les titres orphelins)"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onToggleParagraphKeep('keepNext')}
+              >
+                Solidaire
+              </button>
+              <button
+                type="button"
+                className={activeFormat.keepLines ? 'active' : ''}
+                aria-pressed={activeFormat.keepLines}
+                title="Conserver toutes les lignes du paragraphe sur la même page"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => onToggleParagraphKeep('keepLines')}
+              >
+                Lignes liées
+              </button>
+              <select
+                aria-label="Bordure de paragraphe"
+                title="Bordure de paragraphe"
+                value={activeFormat.paraBorder ?? 'none'}
+                onChange={(e) => onSetParagraphBorder(e.target.value as ParagraphBorder)}
+              >
+                <option value="none">Bordure §</option>
+                <option value="bottom">Trait bas</option>
+                <option value="box">Encadré</option>
+                <option value="left-accent">Barre gauche</option>
+              </select>
+              <input
+                type="color"
+                aria-label="Trame de paragraphe"
+                title="Couleur de fond du paragraphe"
+                value={`#${activeFormat.paraShading ?? 'F1F5F9'}`}
+                onChange={(e) => onSetParagraphShading(e.target.value.slice(1).toUpperCase())}
+              />
+              {activeFormat.paraShading !== undefined ? (
+                <button
+                  type="button"
+                  title="Retirer la trame du paragraphe"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => onSetParagraphShading(undefined)}
+                >
+                  × Trame
+                </button>
+              ) : null}
+            </div>
+            <div className="pf-group">
               <select
                 aria-label="Thème du document"
                 defaultValue=""
@@ -818,6 +965,15 @@ export function Ribbon(props: RibbonProps): ReactElement {
             <div className="pf-group">
               <button
                 type="button"
+                className={livePageMode ? 'active' : ''}
+                aria-pressed={livePageMode}
+                title="Afficher les sauts de page en direct pendant la frappe"
+                onClick={onToggleLivePageMode}
+              >
+                Mode Page
+              </button>
+              <button
+                type="button"
                 className={viewMode === 'pages' ? 'active' : ''}
                 onClick={onToggleViewMode}
               >
@@ -829,6 +985,13 @@ export function Ribbon(props: RibbonProps): ReactElement {
                 onClick={onToggleRuler}
               >
                 Règle graduée
+              </button>
+              <button
+                type="button"
+                className={showInvisibles ? 'active' : ''}
+                onClick={onToggleInvisibles}
+              >
+                Marques ¶
               </button>
             </div>
             <div className="pf-group">

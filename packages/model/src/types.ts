@@ -163,6 +163,12 @@ export interface DrawingGeometry {
   description?: string;
 }
 
+/** Paragraph border visual preset (OOXML w:pBdr). */
+export type ParagraphBorder = 'none' | 'bottom' | 'box' | 'left-accent';
+
+/** Text case transformation mode. */
+export type TextCaseKind = 'upper' | 'lower' | 'title' | 'sentence';
+
 /** A paragraph block. */
 export interface Paragraph {
   type: 'paragraph';
@@ -172,6 +178,10 @@ export interface Paragraph {
   /** Custom paragraph tab stops (OOXML w:tabs). */
   tabs?: TabStop[];
   spacing?: Spacing;
+  /** Paragraph border preset (OOXML w:pBdr). */
+  border?: ParagraphBorder;
+  /** Paragraph background shading hex without `#` (OOXML w:shd). */
+  shading?: string;
   list?: ListMarker;
   runs: Run[];
   /** Bookmark name starting at this paragraph (first bookmarkStart). */
@@ -229,10 +239,20 @@ export interface TableRow {
   cells: TableCell[];
   /** Row height in twips. */
   heightTwips?: number;
+  /** Repeat row as table header across page breaks (OOXML w:tblHeader). */
+  isHeader?: boolean;
+  /** Prevent row from splitting across page breaks (OOXML w:cantSplit). */
+  cantSplit?: boolean;
 }
 
 /** Table border visual preset. */
-export type TableBorderStyle = 'grid' | 'outer' | 'none';
+export type TableBorderStyle = 'grid' | 'outer' | 'horizontal' | 'header' | 'none';
+
+/** OOXML border stroke kind. */
+export type TableBorderKind = 'single' | 'double' | 'dashed' | 'dotted';
+
+/** Built-in Word-style visual table presets. */
+export type TablePresetId = 'plain' | 'grid-light' | 'sapphire-header' | 'striped' | 'minimal';
 
 /** A table block. */
 export interface Table {
@@ -244,6 +264,12 @@ export interface Table {
   styleId?: string;
   /** Visual border preset (OOXML w:tblBorders). */
   borderStyle?: TableBorderStyle;
+  /** Custom border color hex without `#` (e.g. `1F2937`). */
+  borderColor?: string;
+  /** Border thickness in points (default 0.5 pt). */
+  borderSizePt?: number;
+  /** Border line style (`single`, `double`, `dashed`, `dotted`). */
+  borderKind?: TableBorderKind;
   /** Preferred table width in twips. */
   widthTwips?: number;
   /** Column widths from tblGrid. */
@@ -622,6 +648,8 @@ export interface DocumentModel {
   media: MediaItem[];
   /** When true, show tracked changes in the editor. */
   trackChanges?: boolean;
+  /** When true, auto-number headings hierarchically (`1.`, `1.1.`, `1.1.1.`). */
+  autoNumberHeadings?: boolean;
   mailMerge?: MailMerge;
   indexMarks?: IndexMark[];
   /** Document protection / forms lock (informational). */

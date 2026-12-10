@@ -719,6 +719,19 @@ function buildPPrXml(p: Paragraph, ctx: WriteContext, doc: DocumentModel): strin
       `<w:numPr><w:ilvl w:val="${String(p.list.level)}"/><w:numId w:val="${escapeXml(numId)}"/></w:numPr>`,
     );
   }
+  if (p.border !== undefined && p.border !== 'none') {
+    if (p.border === 'bottom') {
+      pPr.push('<w:pBdr><w:bottom w:val="single" w:sz="6" w:space="4" w:color="94A3B8"/></w:pBdr>');
+    } else if (p.border === 'box') {
+      const e = 'w:val="single" w:sz="6" w:space="6" w:color="94A3B8"';
+      pPr.push(`<w:pBdr><w:top ${e}/><w:left ${e}/><w:bottom ${e}/><w:right ${e}/></w:pBdr>`);
+    } else if (p.border === 'left-accent') {
+      pPr.push('<w:pBdr><w:left w:val="single" w:sz="18" w:space="8" w:color="1D4ED8"/></w:pBdr>');
+    }
+  }
+  if (p.shading !== undefined && /^[0-9A-Fa-f]{6}$/.test(p.shading)) {
+    pPr.push(`<w:shd w:val="clear" w:color="auto" w:fill="${escapeXml(p.shading.toUpperCase())}"/>`);
+  }
   if (p.tabs !== undefined && p.tabs.length > 0) {
     const tabItems = p.tabs
       .map((t) => {
@@ -1325,22 +1338,44 @@ function tableXml(table: Table, ctx: WriteContext, doc: DocumentModel): string {
   } else {
     tblPrBits.push(`<w:tblW w:w="0" w:type="auto"/>`);
   }
-  if (table.borderStyle === 'grid') {
-    const edge = 'w:val="single" w:sz="4" w:space="0" w:color="D0D7DE"';
-    tblPrBits.push(
-      `<w:tblBorders><w:top ${edge}/><w:left ${edge}/><w:bottom ${edge}/><w:right ${edge}/><w:insideH ${edge}/><w:insideV ${edge}/></w:tblBorders>`,
+  if (table.borderStyle !== undefined) {
+    const kind = table.borderKind ?? 'single';
+    const color =
+      table.borderColor !== undefined && /^[0-9A-Fa-f]{6}$/.test(table.borderColor)
+        ? table.borderColor.toUpperCase()
+        : table.borderStyle === 'outer' || table.borderStyle === 'header'
+          ? '1F2937'
+          : 'D0D7DE';
+    const sz = Math.max(
+      2,
+      Math.min(
+        48,
+        Math.round((table.borderSizePt ?? (table.borderStyle === 'outer' ? 1 : 0.5)) * 8),
+      ),
     );
-  } else if (table.borderStyle === 'outer') {
-    const out = 'w:val="single" w:sz="8" w:space="0" w:color="1F2937"';
+    const edge = `w:val="${escapeXml(kind)}" w:sz="${String(sz)}" w:space="0" w:color="${escapeXml(color)}"`;
     const none = 'w:val="none" w:sz="0" w:space="0" w:color="auto"';
-    tblPrBits.push(
-      `<w:tblBorders><w:top ${out}/><w:left ${out}/><w:bottom ${out}/><w:right ${out}/><w:insideH ${none}/><w:insideV ${none}/></w:tblBorders>`,
-    );
-  } else if (table.borderStyle === 'none') {
-    const none = 'w:val="none" w:sz="0" w:space="0" w:color="auto"';
-    tblPrBits.push(
-      `<w:tblBorders><w:top ${none}/><w:left ${none}/><w:bottom ${none}/><w:right ${none}/><w:insideH ${none}/><w:insideV ${none}/></w:tblBorders>`,
-    );
+    if (table.borderStyle === 'grid') {
+      tblPrBits.push(
+        `<w:tblBorders><w:top ${edge}/><w:left ${edge}/><w:bottom ${edge}/><w:right ${edge}/><w:insideH ${edge}/><w:insideV ${edge}/></w:tblBorders>`,
+      );
+    } else if (table.borderStyle === 'outer') {
+      tblPrBits.push(
+        `<w:tblBorders><w:top ${edge}/><w:left ${edge}/><w:bottom ${edge}/><w:right ${edge}/><w:insideH ${none}/><w:insideV ${none}/></w:tblBorders>`,
+      );
+    } else if (table.borderStyle === 'horizontal') {
+      tblPrBits.push(
+        `<w:tblBorders><w:top ${edge}/><w:left ${none}/><w:bottom ${edge}/><w:right ${none}/><w:insideH ${edge}/><w:insideV ${none}/></w:tblBorders>`,
+      );
+    } else if (table.borderStyle === 'header') {
+      tblPrBits.push(
+        `<w:tblBorders><w:top ${edge}/><w:left ${none}/><w:bottom ${edge}/><w:right ${none}/><w:insideH ${none}/><w:insideV ${none}/></w:tblBorders>`,
+      );
+    } else if (table.borderStyle === 'none') {
+      tblPrBits.push(
+        `<w:tblBorders><w:top ${none}/><w:left ${none}/><w:bottom ${none}/><w:right ${none}/><w:insideH ${none}/><w:insideV ${none}/></w:tblBorders>`,
+      );
+    }
   }
   const tblPr = `<w:tblPr>${tblPrBits.join('')}</w:tblPr>`;
 
@@ -1353,10 +1388,14 @@ function tableXml(table: Table, ctx: WriteContext, doc: DocumentModel): string {
 
   const rows = table.rows
     .map((row) => {
-      const trPr =
-        row.heightTwips !== undefined
-          ? `<w:trPr><w:trHeight w:val="${String(row.heightTwips)}"/></w:trPr>`
-          : '';
+      // ECMA-376 CT_TrPr order: cantSplit, trHeight, tblHeader
+      const trPrBits: string[] = [];
+      if (row.cantSplit === true) trPrBits.push('<w:cantSplit/>');
+      if (row.heightTwips !== undefined) {
+        trPrBits.push(`<w:trHeight w:val="${String(row.heightTwips)}"/>`);
+      }
+      if (row.isHeader === true) trPrBits.push('<w:tblHeader/>');
+      const trPr = trPrBits.length > 0 ? `<w:trPr>${trPrBits.join('')}</w:trPr>` : '';
       const cells = row.cells.map((cell) => tableCellXml(cell, ctx, doc)).join('');
       return `<w:tr>${trPr}${cells}</w:tr>`;
     })

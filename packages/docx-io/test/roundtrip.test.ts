@@ -143,4 +143,75 @@ describe('docx round-trip', () => {
     expect(t0?.type === 'table' && t0.borderStyle).toBe('outer');
     expect(t1?.type === 'table' && t1.borderStyle).toBe('none');
   });
+
+  it('round-trips Palier 4 paragraph borders/shading, table row flags (tblHeader/cantSplit), and custom table borders', () => {
+    const source: DocumentModel = {
+      ...documentFromPlainText('Palier 4'),
+      body: [
+        {
+          type: 'paragraph',
+          styleId: 'Normal',
+          keepNext: true,
+          keepLines: true,
+          border: 'left-accent',
+          shading: 'EFF6FF',
+          spacing: { before: 240, after: 120 },
+          runs: [{ text: 'Encadré pro' }],
+        },
+        {
+          type: 'table',
+          borderStyle: 'horizontal',
+          borderColor: '1D4ED8',
+          borderSizePt: 0.75,
+          borderKind: 'dashed',
+          rows: [
+            {
+              isHeader: true,
+              cantSplit: true,
+              cells: [
+                { blocks: [{ type: 'paragraph', runs: [{ text: 'Col 1' }] }], shading: '1E3A8A' },
+                { blocks: [{ type: 'paragraph', runs: [{ text: 'Col 2' }] }], shading: '1E3A8A' },
+              ],
+            },
+            {
+              cells: [
+                { blocks: [{ type: 'paragraph', runs: [{ text: 'A' }] }], vMerge: 'restart' },
+                { blocks: [{ type: 'paragraph', runs: [{ text: '10' }] }] },
+              ],
+            },
+            {
+              cells: [
+                { blocks: [{ type: 'paragraph', runs: [{ text: '' }] }], vMerge: 'continue' },
+                { blocks: [{ type: 'paragraph', runs: [{ text: '20' }] }] },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+    const { bytes } = writeDocument(source);
+    const { document } = readDocument(bytes);
+    const p = document.body[0];
+    expect(p?.type).toBe('paragraph');
+    if (p?.type === 'paragraph') {
+      expect(p.keepNext).toBe(true);
+      expect(p.keepLines).toBe(true);
+      expect(p.border).toBe('left-accent');
+      expect(p.shading).toBe('EFF6FF');
+      expect(p.spacing?.before).toBe(240);
+      expect(p.spacing?.after).toBe(120);
+    }
+    const tbl = document.body[1];
+    expect(tbl?.type).toBe('table');
+    if (tbl?.type === 'table') {
+      expect(tbl.borderStyle).toBe('horizontal');
+      expect(tbl.borderColor).toBe('1D4ED8');
+      expect(tbl.borderSizePt).toBe(0.75);
+      expect(tbl.borderKind).toBe('dashed');
+      expect(tbl.rows[0]?.isHeader).toBe(true);
+      expect(tbl.rows[0]?.cantSplit).toBe(true);
+      expect(tbl.rows[1]?.cells[0]?.vMerge).toBe('restart');
+      expect(tbl.rows[2]?.cells[0]?.vMerge).toBe('continue');
+    }
+  });
 });

@@ -34,17 +34,38 @@ export function resolveOutlineLevel(
   return style?.outlineLevel ?? 0;
 }
 
+/** Computes hierarchical heading numbers (`1.`, `1.1.`, `1.1.1.`) by body block index. */
+export function computeHeadingNumbers(doc: DocumentModel): Map<number, string> {
+  const numbers = new Map<number, string>();
+  if (doc.autoNumberHeadings !== true) return numbers;
+  const counters = [0, 0, 0, 0, 0, 0];
+  doc.body.forEach((block, blockIndex) => {
+    if (block.type !== 'paragraph') return;
+    const level = resolveOutlineLevel(doc, block.styleId);
+    if (level < 1 || level > 6) return;
+    const idx = level - 1;
+    counters[idx] = (counters[idx] ?? 0) + 1;
+    for (let j = idx + 1; j < counters.length; j += 1) counters[j] = 0;
+    const label = `${counters.slice(0, level).join('.')}.`;
+    numbers.set(blockIndex, label);
+  });
+  return numbers;
+}
+
 /** Collects heading entries from the body for TOC generation. */
 export function collectHeadings(
   doc: DocumentModel,
   maxLevel = 3,
 ): Array<{ text: string; level: number; blockIndex: number; bookmark: string }> {
   const out: Array<{ text: string; level: number; blockIndex: number; bookmark: string }> = [];
+  const headingNums = computeHeadingNumbers(doc);
   doc.body.forEach((block, blockIndex) => {
     if (block.type !== 'paragraph') return;
     const level = resolveOutlineLevel(doc, block.styleId);
     if (level < 1 || level > maxLevel) return;
-    const text = block.runs.map((r) => r.text).join('');
+    const rawText = block.runs.map((r) => r.text).join('');
+    const numPrefix = headingNums.get(blockIndex);
+    const text = numPrefix !== undefined ? `${numPrefix} ${rawText}` : rawText;
     const existingBm =
       block.bookmark ??
       block.bookmarks?.[0] ??

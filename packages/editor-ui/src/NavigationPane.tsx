@@ -2,7 +2,7 @@
  * Left-hand Navigation / Outline pane listing document headings.
  */
 
-import { outlineTree, type DocumentModel } from '@pageforge/model';
+import { computeHeadingNumbers, outlineTree, type DocumentModel } from '@pageforge/model';
 import type { ReactElement } from 'react';
 
 export interface NavigationPaneProps {
@@ -15,6 +15,7 @@ export interface NavigationPaneProps {
 export function NavigationPane(props: NavigationPaneProps): ReactElement {
   const { document: doc, selectedBlock, onSelectHeading, onClose } = props;
   const headings = outlineTree(doc);
+  const headingNums = computeHeadingNumbers(doc);
 
   return (
     <aside className="pf-nav-pane pf-panel" aria-label="Volet de navigation">
@@ -52,7 +53,9 @@ export function NavigationPane(props: NavigationPaneProps): ReactElement {
                     data-heading-level={item.level}
                     onClick={() => onSelectHeading(item.blockIndex)}
                   >
-                    <span className="pf-outline-badge">{`T${String(item.level)}`}</span>
+                    <span className="pf-outline-badge">
+                      {headingNums.get(item.blockIndex) ?? `T${String(item.level)}`}
+                    </span>
                     <span className="pf-outline-text">{item.text.trim() || '(Titre vide)'}</span>
                   </button>
                 </li>

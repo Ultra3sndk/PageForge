@@ -734,6 +734,21 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
   const widowControl =
     widowEl === undefined ? undefined : onOff(widowEl) ? true : false;
 
+  const pBdrEl = pPr !== undefined ? child(pPr, 'pBdr') : undefined;
+  let border: Paragraph['border'];
+  if (pBdrEl !== undefined) {
+    const hasTop = attr(child(pBdrEl, 'top'), 'val') !== undefined && attr(child(pBdrEl, 'top'), 'val') !== 'none';
+    const hasBottom = attr(child(pBdrEl, 'bottom'), 'val') !== undefined && attr(child(pBdrEl, 'bottom'), 'val') !== 'none';
+    const hasLeft = attr(child(pBdrEl, 'left'), 'val') !== undefined && attr(child(pBdrEl, 'left'), 'val') !== 'none';
+    const hasRight = attr(child(pBdrEl, 'right'), 'val') !== undefined && attr(child(pBdrEl, 'right'), 'val') !== 'none';
+    if (hasTop && hasBottom && hasLeft && hasRight) border = 'box';
+    else if (hasLeft && !hasTop && !hasBottom && !hasRight) border = 'left-accent';
+    else if (hasBottom && !hasTop && !hasLeft && !hasRight) border = 'bottom';
+  }
+  const pShdFill = pPr !== undefined ? attr(child(pPr, 'shd'), 'fill') : undefined;
+  const shading =
+    pShdFill !== undefined && /^[0-9A-Fa-f]{6}$/.test(pShdFill) ? pShdFill.toUpperCase() : undefined;
+
   let pPrChangeXml: string | undefined;
   let pPrRPrXml: string | undefined;
   let paragraphMarkRevision: Paragraph['paragraphMarkRevision'];
@@ -784,6 +799,8 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
       indent,
       tabs,
       spacing,
+      border,
+      shading,
       keepNext,
       keepLines,
       widowControl,
@@ -868,6 +885,8 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     indent,
     tabs,
     spacing,
+    border,
+    shading,
     keepNext,
     keepLines,
     widowControl,
@@ -1730,18 +1749,44 @@ function parseTable(tblEl: XmlElement, ctx: ReadCtx): Table {
   const widthTwips = tblW !== undefined ? numAttr(tblW, 'w') : undefined;
   const tblBorders = child(tblPr, 'tblBorders');
   let borderStyle: Table['borderStyle'];
+  let borderColor: Table['borderColor'];
+  let borderSizePt: Table['borderSizePt'];
+  let borderKind: Table['borderKind'];
   if (tblBorders !== undefined) {
-    const topVal = attr(child(tblBorders, 'top'), 'val');
-    const insideHVal = attr(child(tblBorders, 'insideH'), 'val');
-    const insideVVal = attr(child(tblBorders, 'insideV'), 'val');
-    const topColor = attr(child(tblBorders, 'top'), 'color')?.toUpperCase();
-    const isNone = (v: string | undefined) => v === 'none' || v === 'nil';
-    if (isNone(topVal) && isNone(insideHVal) && isNone(insideVVal)) {
+    const topEl = child(tblBorders, 'top');
+    const bottomEl = child(tblBorders, 'bottom');
+    const leftEl = child(tblBorders, 'left');
+    const rightEl = child(tblBorders, 'right');
+    const insideHEl = child(tblBorders, 'insideH');
+    const insideVEl = child(tblBorders, 'insideV');
+    const topVal = attr(topEl, 'val');
+    const bottomVal = attr(bottomEl, 'val');
+    const leftVal = attr(leftEl, 'val');
+    const rightVal = attr(rightEl, 'val');
+    const insideHVal = attr(insideHEl, 'val');
+    const insideVVal = attr(insideVEl, 'val');
+    const isNone = (v: string | undefined) => v === undefined || v === 'none' || v === 'nil';
+    const activeEl = topEl ?? bottomEl ?? insideHEl;
+    const rawKind = attr(activeEl, 'val');
+    const rawColor = attr(activeEl, 'color')?.toUpperCase();
+    const rawSz = numAttr(activeEl, 'sz');
+    if (isNone(topVal) && isNone(bottomVal) && isNone(leftVal) && isNone(rightVal) && isNone(insideHVal) && isNone(insideVVal)) {
       borderStyle = 'none';
-    } else if (topVal === 'single' && isNone(insideHVal) && isNone(insideVVal) && topColor === '1F2937') {
+    } else if (!isNone(topVal) && !isNone(leftVal) && isNone(insideHVal) && isNone(insideVVal)) {
       borderStyle = 'outer';
-    } else if (topVal === 'single' && insideHVal === 'single' && topColor === 'D0D7DE') {
+    } else if (!isNone(topVal) && !isNone(bottomVal) && isNone(leftVal) && isNone(rightVal) && !isNone(insideHVal) && isNone(insideVVal)) {
+      borderStyle = 'horizontal';
+    } else if (!isNone(topVal) && !isNone(bottomVal) && isNone(leftVal) && isNone(rightVal) && isNone(insideHVal) && isNone(insideVVal)) {
+      borderStyle = 'header';
+    } else if (!isNone(topVal) && !isNone(insideHVal) && !isNone(insideVVal)) {
       borderStyle = 'grid';
+    }
+    if (borderStyle !== undefined && borderStyle !== 'none') {
+      if (rawColor !== undefined && /^[0-9A-F]{6}$/.test(rawColor)) borderColor = rawColor;
+      if (rawSz !== undefined && rawSz > 0) borderSizePt = Math.round((rawSz / 8) * 100) / 100;
+      if (rawKind === 'single' || rawKind === 'double' || rawKind === 'dashed' || rawKind === 'dotted') {
+        borderKind = rawKind;
+      }
     }
   }
 
@@ -1757,17 +1802,22 @@ function parseTable(tblEl: XmlElement, ctx: ReadCtx): Table {
   for (const trEl of children(tblEl, 'tr')) {
     const trPr = child(trEl, 'trPr');
     const heightTwips = numAttr(child(trPr, 'trHeight'), 'val');
+    const isHeader = trPr !== undefined && onOff(child(trPr, 'tblHeader')) ? true : undefined;
+    const cantSplit = trPr !== undefined && onOff(child(trPr, 'cantSplit')) ? true : undefined;
     const cells: TableCell[] = [];
     for (const tcEl of children(trEl, 'tc')) {
       cells.push(parseTableCell(tcEl, ctx));
     }
-    rows.push({ cells, heightTwips });
+    rows.push({ cells, heightTwips, isHeader, cantSplit });
   }
   return {
     type: 'table',
     rows,
     styleId,
     borderStyle,
+    borderColor,
+    borderSizePt,
+    borderKind,
     widthTwips,
     columnWidthsTwips,
   };
