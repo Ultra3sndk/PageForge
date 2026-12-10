@@ -20,6 +20,7 @@ import {
   type NumberingAbstract,
   type NumberingInstance,
   type Paragraph,
+  type RawRelInfo,
   type Revision,
   type Run,
   type Section,
@@ -35,6 +36,7 @@ import {
 } from '@pageforge/model';
 
 import { encodeBase64 } from './base64.js';
+import { stripSectPrFromPPrXml } from './raw-merge.js';
 import { emptyReport, mark, type CompatibilityReport } from './report.js';
 import {
   attr,
@@ -82,10 +84,17 @@ export function isOleCompoundFile(bytes: Uint8Array): boolean {
   );
 }
 
+interface RelEntry {
+  target: string;
+  type: string;
+  targetMode?: string;
+}
+
 interface ReadCtx {
   report: CompatibilityReport;
   entries: ZipEntries;
   rels: Map<string, string>;
+  relEntries: Map<string, RelEntry>;
   media: DocumentModel['media'];
   revisions: Revision[];
   numberingInstances: NumberingInstance[];
@@ -128,15 +137,18 @@ export function readDocument(bytes: Uint8Array): ReadResult {
     return { document: createEmptyDocument(), report };
   }
 
-  const { rels, hyperlinkTargets } = parseRelsTyped(
+  const { rels, hyperlinkTargets, relEntries } = parseRelsTyped(
     readText(entries, 'word/_rels/document.xml.rels'),
     report,
   );
+  const rootRelsParsed = parseRelsTyped(readText(entries, '_rels/.rels'));
+  const contentTypeOverrides = parseContentTypesOverrides(readText(entries, '[Content_Types].xml'));
 
   const ctx: ReadCtx = {
     report,
     entries,
     rels,
+    relEntries,
     media: [],
     revisions: [],
     numberingInstances: [],
@@ -162,42 +174,58 @@ export function readDocument(bytes: Uint8Array): ReadResult {
 
   const { blocks, sections } = parseBodyWithSections(bodyEl, ctx);
 
-  const footnotes = withPartRels(ctx, 'word/_rels/footnotes.xml.rels', () =>
+  const parsedFootnotes = withPartRels(ctx, 'word/_rels/footnotes.xml.rels', () =>
     parseNotes(readText(entries, 'word/footnotes.xml'), 'footnote', ctx),
   );
-  const endnotes = withPartRels(ctx, 'word/_rels/endnotes.xml.rels', () =>
+  const parsedEndnotes = withPartRels(ctx, 'word/_rels/endnotes.xml.rels', () =>
     parseNotes(readText(entries, 'word/endnotes.xml'), 'endnote', ctx),
   );
+  const footnotes = parsedFootnotes.notes;
+  const endnotes = parsedEndnotes.notes;
   const comments = withPartRels(ctx, 'word/_rels/comments.xml.rels', () =>
     parseComments(readText(entries, 'word/comments.xml'), ctx),
   );
   resolveCommentAnchors(comments, blocks);
 
-  // Preserve package parts needed for faithful pagination / Word open.
-  const preserveExact = new Set([
-    'word/styles.xml',
-    'word/numbering.xml',
-    'word/settings.xml',
-    'word/fontTable.xml',
-    'word/webSettings.xml',
-    'word/commentsExtended.xml',
-    'word/commentsIds.xml',
-    'word/people.xml',
-    'word/theme/theme1.xml',
-  ]);
+  // Build reverse lookup for document & root relationships so preserved opaque parts keep exact rels.
+  const docRelByPath = new Map<string, { type: string; id: string }>();
+  for (const [id, r] of relEntries.entries()) {
+    if (r.targetMode === 'External') continue;
+    const p = resolveMediaPath(r.target);
+    if (!docRelByPath.has(p)) docRelByPath.set(p, { type: r.type, id });
+  }
+  const rootRelByPath = new Map<string, { type: string; id: string }>();
+  for (const [id, r] of rootRelsParsed.relEntries.entries()) {
+    if (r.targetMode === 'External') continue;
+    const p = r.target.replace(/^\//, '');
+    if (!rootRelByPath.has(p)) rootRelByPath.set(p, { type: r.type, id });
+  }
+
+  // Preserve all non-regenerated, non-VBA package parts needed for faithful Word/PDF fidelity
+  // (styles, stylesWithEffects, numbering, settings + rels, fontTable + rels + embedded .odttf fonts,
+  // themes, SmartArt diagrams, charts, OLE embeddings, customXml, docProps/custom.xml…).
   for (const path of Object.keys(entries)) {
-    if (
-      path.startsWith('word/charts/') ||
-      path.startsWith('word/embeddings/') ||
-      preserveExact.has(path)
-    ) {
-      const data = entries[path];
-      if (data !== undefined) {
-        ctx.opaqueParts.push({ path, dataBase64: encodeBase64(data) });
-        if (path.startsWith('word/charts/')) mark(report, 'preserved', 'embeddedObjects');
-        else if (path.includes('theme')) mark(report, 'preserved', 'themes');
-        else mark(report, 'preserved', 'styles');
-      }
+    if (isRegeneratedPart(path)) continue;
+    const contentType = contentTypeOverrides.get(`/${path}`);
+    if (isMacroOrVbaPart(path, contentType)) continue;
+    const data = entries[path];
+    if (data === undefined) continue;
+    const docRel = docRelByPath.get(path);
+    const rootRel = rootRelByPath.get(path);
+    ctx.opaqueParts.push({
+      path,
+      dataBase64: encodeBase64(data),
+      contentType,
+      relType: docRel?.type ?? rootRel?.type,
+      relScope: docRel !== undefined ? 'document' : rootRel !== undefined ? 'root' : undefined,
+      origRelId: docRel?.id ?? rootRel?.id,
+    });
+    if (path.startsWith('word/charts/') || path.startsWith('word/embeddings/') || path.startsWith('word/diagrams/')) {
+      mark(report, 'preserved', 'embeddedObjects');
+    } else if (path.includes('theme')) {
+      mark(report, 'preserved', 'themes');
+    } else if (path.startsWith('word/')) {
+      mark(report, 'preserved', 'styles');
     }
   }
 
@@ -217,6 +245,8 @@ export function readDocument(bytes: Uint8Array): ReadResult {
     sections: sections.length > 0 ? sections : [{ pageSetup: cloneJson(DEFAULT_PAGE_SETUP) }],
     footnotes,
     endnotes,
+    footnotesSpecialXml: parsedFootnotes.specialXml,
+    endnotesSpecialXml: parsedEndnotes.specialXml,
     comments,
     revisions: ctx.revisions,
     media: ctx.media,
@@ -228,6 +258,59 @@ export function readDocument(bytes: Uint8Array): ReadResult {
   };
 
   return { document, report };
+}
+
+function isRegeneratedPart(path: string): boolean {
+  if (
+    path === '[Content_Types].xml' ||
+    path === '_rels/.rels' ||
+    path === 'docProps/core.xml' ||
+    path === 'docProps/app.xml' ||
+    path === 'word/document.xml' ||
+    path === 'word/_rels/document.xml.rels' ||
+    path === 'word/footnotes.xml' ||
+    path === 'word/_rels/footnotes.xml.rels' ||
+    path === 'word/endnotes.xml' ||
+    path === 'word/_rels/endnotes.xml.rels' ||
+    path === 'word/comments.xml' ||
+    path === 'word/_rels/comments.xml.rels'
+  ) {
+    return true;
+  }
+  if (path.startsWith('word/media/')) return true;
+  if (/^word\/(?:header|footer)\d*\.xml$/i.test(path)) return true;
+  if (/^word\/_rels\/(?:header|footer)\d*\.xml\.rels$/i.test(path)) return true;
+  return false;
+}
+
+function isMacroOrVbaPart(path: string, contentType: string | undefined): boolean {
+  const lower = path.toLowerCase();
+  if (lower.includes('vbaproject') || lower.includes('vbadata') || lower.includes('activex')) {
+    return true;
+  }
+  const ct = (contentType ?? '').toLowerCase();
+  if (ct.includes('vbaproject') || ct.includes('vbadata') || ct.includes('macroenabled') || ct.includes('activex')) {
+    return true;
+  }
+  return false;
+}
+
+function parseContentTypesOverrides(xml: string | undefined): Map<string, string> {
+  const map = new Map<string, string>();
+  if (xml === undefined) return map;
+  try {
+    const doc = parseXml(xml);
+    for (const ov of descendantsAll(doc, 'Override')) {
+      const partName = attr(ov, 'PartName');
+      const ct = attr(ov, 'ContentType');
+      if (partName !== undefined && ct !== undefined) {
+        map.set(partName, ct);
+      }
+    }
+  } catch {
+    /* ignore malformed content types */
+  }
+  return map;
 }
 
 function descendantsAll(root: XmlDocument | XmlElement, name: string): XmlElement[] {
@@ -247,18 +330,25 @@ function descendantsAll(root: XmlDocument | XmlElement, name: string): XmlElemen
 function parseRelsTyped(
   xml: string | undefined,
   report?: CompatibilityReport,
-): { rels: Map<string, string>; hyperlinkTargets: Map<string, string> } {
+): {
+  rels: Map<string, string>;
+  hyperlinkTargets: Map<string, string>;
+  relEntries: Map<string, RelEntry>;
+} {
   const rels = new Map<string, string>();
   const hyperlinkTargets = new Map<string, string>();
-  if (xml === undefined) return { rels, hyperlinkTargets };
+  const relEntries = new Map<string, RelEntry>();
+  if (xml === undefined) return { rels, hyperlinkTargets, relEntries };
   try {
     const doc = parseXml(xml);
     for (const rel of descendantsAll(doc, 'Relationship')) {
       const id = attr(rel, 'Id');
       const target = attr(rel, 'Target');
       const type = attr(rel, 'Type') ?? '';
+      const targetMode = attr(rel, 'TargetMode');
       if (id === undefined || target === undefined) continue;
       rels.set(id, target);
+      relEntries.set(id, { target, type, targetMode });
       if (
         type.includes('hyperlink') ||
         target.startsWith('http') ||
@@ -271,7 +361,7 @@ function parseRelsTyped(
   } catch {
     if (report !== undefined) mark(report, 'degraded', 'otherParts');
   }
-  return { rels, hyperlinkTargets };
+  return { rels, hyperlinkTargets, relEntries };
 }
 
 function withPartRels<T>(ctx: ReadCtx, relsPath: string, fn: () => T): T {
@@ -280,6 +370,7 @@ function withPartRels<T>(ctx: ReadCtx, relsPath: string, fn: () => T): T {
   const parsed = parseRelsTyped(relsXml, ctx.report);
   const savedRels = ctx.rels;
   const savedLinks = ctx.hyperlinkTargets;
+  const savedEntries = ctx.relEntries;
   if (parsed.rels.size > 0) {
     const mergedRels = new Map(savedRels);
     for (const [id, t] of parsed.rels) mergedRels.set(id, t);
@@ -290,11 +381,17 @@ function withPartRels<T>(ctx: ReadCtx, relsPath: string, fn: () => T): T {
     for (const [id, t] of parsed.hyperlinkTargets) mergedLinks.set(id, t);
     ctx.hyperlinkTargets = mergedLinks;
   }
+  if (parsed.relEntries.size > 0) {
+    const mergedEntries = new Map(savedEntries);
+    for (const [id, e] of parsed.relEntries) mergedEntries.set(id, e);
+    ctx.relEntries = mergedEntries;
+  }
   try {
     return fn();
   } finally {
     ctx.rels = savedRels;
     ctx.hyperlinkTargets = savedLinks;
+    ctx.relEntries = savedEntries;
   }
 }
 
@@ -398,7 +495,21 @@ function buildSection(sectPr: XmlElement, ctx: ReadCtx): Section {
     pageSetup.watermark = watermark;
     mark(ctx.report, 'preserved', 'watermark');
   }
-  const section: Section = { pageSetup, ...partial };
+  const typeVal = attr(child(sectPr, 'type'), 'val');
+  const sectionType: Section['sectionType'] =
+    typeVal === 'nextPage' ||
+    typeVal === 'continuous' ||
+    typeVal === 'evenPage' ||
+    typeVal === 'oddPage' ||
+    typeVal === 'nextColumn'
+      ? typeVal
+      : undefined;
+  const section: Section = {
+    pageSetup,
+    ...partial,
+    sectionType,
+    sectPrRawXml: serializeXml(sectPr),
+  };
   if (child(sectPr, 'titlePg') !== undefined) section.titlePage = true;
   return section;
 }
@@ -558,30 +669,82 @@ function parseBlockChildren(parent: XmlElement, ctx: ReadCtx): Block[] {
   return blocks;
 }
 
-/** Captures relationship targets (`r:id` hyperlinks and `r:embed` images) referenced in raw XML. */
+/** Captures relationship targets (`r:id`, `r:embed`, `r:link`, `r:dm`/`lo`/`qs`/`cs`) referenced in raw XML. */
 function captureRawRels(
   rootEl: XmlElement,
   ctx: ReadCtx,
-): Paragraph['rawRels'] {
-  const rels: NonNullable<Paragraph['rawRels']> = {};
-  for (const linkEl of descendantsAll(rootEl, 'hyperlink')) {
-    const rid = attr(linkEl, 'id');
-    if (rid === undefined) continue;
-    const target = ctx.hyperlinkTargets.get(rid) ?? ctx.rels.get(rid);
-    if (target !== undefined) {
-      rels[rid] = { kind: 'hyperlink', target };
+): Record<string, RawRelInfo> | undefined {
+  const rels: Record<string, RawRelInfo> = {};
+  const recordRel = (rid: string | undefined, preferredKind?: RawRelInfo['kind']): void => {
+    if (rid === undefined || rid === '' || rels[rid] !== undefined) return;
+    const entry = ctx.relEntries.get(rid);
+    const target = entry?.target ?? ctx.hyperlinkTargets.get(rid) ?? ctx.rels.get(rid);
+    if (target === undefined) return;
+    const relType = entry?.type;
+    const targetMode = entry?.targetMode;
+    if (
+      preferredKind === 'hyperlink' ||
+      targetMode === 'External' ||
+      (relType !== undefined && relType.includes('hyperlink'))
+    ) {
+      rels[rid] = { kind: 'hyperlink', target, relType, targetMode: targetMode ?? 'External' };
+      return;
     }
-  }
-  for (const blip of descendantsAll(rootEl, 'blip')) {
-    const rid = attr(blip, 'embed');
-    if (rid === undefined) continue;
-    const target = ctx.rels.get(rid);
-    if (target !== undefined) {
+    if (
+      preferredKind === 'image' ||
+      (relType !== undefined && relType.includes('/image')) ||
+      target.includes('media/')
+    ) {
       const mediaPath = resolveMediaPath(target);
       const data = ctx.entries[mediaPath];
       const mediaId = data !== undefined ? registerMediaFromPath(ctx, mediaPath, data) : undefined;
-      rels[rid] = { kind: 'image', target, mediaId };
+      rels[rid] = { kind: 'image', target, mediaId, relType };
+      return;
     }
+    if (
+      preferredKind === 'oleObject' ||
+      (relType !== undefined && relType.includes('oleObject')) ||
+      target.includes('embeddings/')
+    ) {
+      rels[rid] = { kind: 'oleObject', target, relType };
+      return;
+    }
+    if (
+      preferredKind === 'diagram' ||
+      (relType !== undefined && relType.includes('diagram')) ||
+      target.includes('diagrams/')
+    ) {
+      rels[rid] = { kind: 'diagram', target, relType };
+      return;
+    }
+    rels[rid] = { kind: 'other', target, relType, targetMode };
+  };
+
+  for (const linkEl of descendantsAll(rootEl, 'hyperlink')) {
+    recordRel(attr(linkEl, 'id'), 'hyperlink');
+  }
+  for (const hlink of descendantsAll(rootEl, 'hlinkClick')) {
+    recordRel(attr(hlink, 'id'), 'hyperlink');
+  }
+  for (const blip of descendantsAll(rootEl, 'blip')) {
+    recordRel(attr(blip, 'embed'), 'image');
+    recordRel(attr(blip, 'link'), 'image');
+  }
+  for (const imgData of descendantsAll(rootEl, 'imagedata')) {
+    recordRel(attr(imgData, 'id'), 'image');
+    recordRel(attr(imgData, 'relid'), 'image');
+  }
+  for (const ole of descendantsAll(rootEl, 'OLEObject')) {
+    recordRel(attr(ole, 'id'), 'oleObject');
+  }
+  for (const dgm of descendantsAll(rootEl, 'relIds')) {
+    recordRel(attr(dgm, 'dm'), 'diagram');
+    recordRel(attr(dgm, 'lo'), 'diagram');
+    recordRel(attr(dgm, 'qs'), 'diagram');
+    recordRel(attr(dgm, 'cs'), 'diagram');
+  }
+  for (const ch of descendantsAll(rootEl, 'chart')) {
+    recordRel(attr(ch, 'id'), 'other');
   }
   return Object.keys(rels).length > 0 ? rels : undefined;
 }
@@ -786,12 +949,13 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     }
   }
 
+  const pPrRawXml = pPr !== undefined ? stripSectPrFromPPrXml(serializeXml(pPr)) : undefined;
+
   const runs = parseParagraphContent(pEl, ctx);
   const { bookmark, bookmarks } = extractParagraphBookmarks(runs);
 
   if (paragraphHasFieldMarkup(pEl)) {
     mark(ctx.report, 'preserved', 'fields');
-    const pPrEl = child(pEl, 'pPr');
     const para: Paragraph = {
       type: 'paragraph',
       styleId,
@@ -810,7 +974,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
       pPrChangeXml,
       pPrRPrXml,
       paragraphMarkRevision,
-      pPrRawXml: pPrEl !== undefined ? serializeXml(pPrEl) : undefined,
+      pPrRawXml,
       bodyXml: serializeParagraphBody(pEl),
       rawRels: captureRawRels(pEl, ctx),
       runs: runs.length > 0 ? runs : [{ text: collectText(pEl) }],
@@ -856,6 +1020,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     list === undefined &&
     indent === undefined &&
     spacing === undefined &&
+    pPrRawXml === undefined &&
     pPrChangeXml === undefined &&
     pPrRPrXml === undefined &&
     paragraphMarkRevision === undefined;
@@ -871,11 +1036,24 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     }
   }
 
-  // Promote drawing-only paragraphs to body-level blocks (editor insertImage API).
+  // Promote drawing-only paragraphs to body-level blocks (editor insertImage API),
+  // carrying paragraph pPrRawXml so centering / spacing around images stays intact.
   const drawingRuns = runs.filter((r) => r.drawing !== undefined);
   const textish = runs.filter((r) => r.drawing === undefined && runHasBody(r));
-  if (drawingRuns.length === 1 && textish.length === 0 && drawingRuns[0]?.drawing !== undefined) {
-    return [drawingRuns[0].drawing];
+  if (
+    drawingRuns.length === 1 &&
+    textish.length === 0 &&
+    drawingRuns[0]?.drawing !== undefined &&
+    bookmark === undefined &&
+    pPrChangeXml === undefined &&
+    paragraphMarkRevision === undefined &&
+    form === undefined
+  ) {
+    const promoted = drawingRuns[0].drawing;
+    if (pPrRawXml !== undefined) {
+      return [{ ...promoted, paragraphPPrRawXml: pPrRawXml }];
+    }
+    return [promoted];
   }
 
   const para: Paragraph = {
@@ -895,6 +1073,7 @@ function parseParagraphElement(pEl: XmlElement, ctx: ReadCtx): Block[] {
     bookmarks,
     pPrChangeXml,
     pPrRPrXml,
+    pPrRawXml,
     paragraphMarkRevision,
     formField: form,
     runs: runs.length > 0 ? runs : [{ text: '' }],
@@ -1231,12 +1410,12 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
       const altContent = childElements(el).find((c) => localName(c) === 'AlternateContent');
       if (altContent !== undefined) {
         mark(ctx.report, 'preserved', 'images');
+        const fmt = parseRunFormatting(el, '', link, revisionId);
         runs.push({
+          ...fmt,
           text: '',
           rawXml: serializeXml(altContent),
           rawRels: captureRawRels(altContent, ctx),
-          link,
-          revisionId,
         });
         return;
       }
@@ -1248,11 +1427,22 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
         if (drawn !== undefined) {
           runs.push({ text: '', drawing: drawn, link, revisionId });
           hadDrawing = true;
+        } else {
+          // Unrecognized drawing (e.g. SmartArt diagram <dgm:relIds>): preserve verbatim as opaque run.
+          const fmt = parseRunFormatting(el, '', link, revisionId);
+          runs.push({
+            ...fmt,
+            text: '',
+            rawXml: serializeXml(drawing),
+            rawRels: captureRawRels(drawing, ctx),
+          });
+          mark(ctx.report, 'preserved', 'embeddedObjects');
+          hadDrawing = true;
         }
       }
       if (hadDrawing) {
         // Sibling text only — never harvest w:t from inside DrawingML/txbxContent.
-        runs.push(...parseRunChildren(el, link, revisionId));
+        runs.push(...parseRunChildren(el, ctx, link, revisionId));
         return;
       }
 
@@ -1288,7 +1478,7 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
 
       const top = fieldStack[fieldStack.length - 1];
       if (top !== undefined && !top.collecting) {
-        const fieldRuns = parseRunChildren(el, link, revisionId);
+        const fieldRuns = parseRunChildren(el, ctx, link, revisionId);
         const resultText = fieldRuns.map((r) => r.text).join('');
         if (resultText.length > 0 || fieldRuns.some((r) => r.tab || r.break)) {
           const isFirstResultRun = top.field === undefined;
@@ -1318,7 +1508,7 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
         }
       }
 
-      runs.push(...parseRunChildren(el, link, revisionId));
+      runs.push(...parseRunChildren(el, ctx, link, revisionId));
       return;
     }
 
@@ -1334,10 +1524,11 @@ function parseParagraphContent(pEl: XmlElement, ctx: ReadCtx): Run[] {
 
 function parseRunChildren(
   rEl: XmlElement,
+  ctx: ReadCtx,
   link?: string,
   revisionId?: string,
 ): Run[] {
-  // Split content nodes for the model, but keep identical formatting (incl. rPrChange)
+  // Split content nodes for the model, but keep identical formatting (incl. rPrRawXml / rPrChange)
   // so write-time merge reconstitutes a single w:r — no bold/rPrChange inflation.
   const base = parseRunFormatting(rEl, '', link, revisionId);
   const out: Run[] = [];
@@ -1354,9 +1545,23 @@ function parseRunChildren(
   for (const el of childElements(rEl)) {
     const name = localName(el);
     if (name === 'rPr') continue;
-    if (name === 'drawing' || name === 'object' || name === 'pict') continue;
+    if (name === 'drawing') continue;
     if (name === 'footnoteReference' || name === 'endnoteReference') continue;
     if (name === 'commentReference' || name === 'fldChar' || name === 'instrText') continue;
+    if (name === 'object' || name === 'pict') {
+      flushText();
+      pushPart({
+        rawXml: serializeXml(el),
+        rawRels: captureRawRels(el, ctx),
+      });
+      mark(ctx.report, 'preserved', name === 'object' ? 'embeddedObjects' : 'images');
+      continue;
+    }
+    if (name === 'sym' || name === 'noBreakHyphen' || name === 'softHyphen' || name === 'cr') {
+      flushText();
+      pushPart({ rawXml: serializeXml(el) });
+      continue;
+    }
     if (name === 't' || name === 'delText') {
       pendingText += el.textContent ?? '';
       continue;
@@ -1374,9 +1579,14 @@ function parseRunChildren(
     if (name === 'br') {
       flushText();
       const brType = attr(el, 'type');
+      const brClearRaw = attr(el, 'clear');
+      const breakClear: Run['breakClear'] =
+        brClearRaw === 'left' || brClearRaw === 'right' || brClearRaw === 'all'
+          ? brClearRaw
+          : undefined;
       const br: Run['break'] =
         brType === 'page' ? 'page' : brType === 'column' ? 'column' : 'line';
-      pushPart({ break: br });
+      pushPart({ break: br, breakClear });
       continue;
     }
   }
@@ -1394,6 +1604,7 @@ function parseRunFormatting(
   revisionId?: string,
 ): Run {
   const rPr = child(rEl, 'rPr');
+  const rPrRawXml = rPr !== undefined ? serializeXml(rPr) : undefined;
   const bold = onOff(child(rPr, 'b'));
   const italic = onOff(child(rPr, 'i'));
   const underline = child(rPr, 'u') !== undefined && attr(child(rPr, 'u'), 'val') !== 'none';
@@ -1426,6 +1637,7 @@ function parseRunFormatting(
     smallCaps: smallCaps || undefined,
     vertAlign,
     rPrChangeXml,
+    rPrRawXml,
     highlight,
     font,
     sizePt: sz !== undefined ? sz / 2 : undefined,
@@ -1566,6 +1778,8 @@ function parseDrawing(
   drawing: XmlElement,
   ctx: ReadCtx,
 ): ImageBlock | ShapeBlock | TextBoxBlock | ChartBlock | undefined {
+  const rawDrawingXml = serializeXml(drawing);
+  const rawRels = captureRawRels(drawing, ctx);
   const extent = parseExtent(drawing);
   const wrap = parseWrapMode(drawing);
   const position = parseDrawingPosition(drawing);
@@ -1605,6 +1819,8 @@ function parseDrawing(
       title: name,
       chartPartBase64,
       chartPartPath,
+      rawDrawingXml,
+      rawRels,
     };
     return chartBlock;
   }
@@ -1631,6 +1847,8 @@ function parseDrawing(
         description: descr,
       },
       blocks: inner.length > 0 ? inner : [{ type: 'paragraph', runs: [{ text: '' }] }],
+      rawDrawingXml,
+      rawRels,
     };
     return box;
   }
@@ -1666,6 +1884,8 @@ function parseDrawing(
         name,
         description: descr,
       },
+      rawDrawingXml,
+      rawRels,
     };
     return image;
   }
@@ -1690,11 +1910,13 @@ function parseDrawing(
         name: name ?? 'Shape',
         description: descr,
       },
+      rawDrawingXml,
+      rawRels,
     };
     return shape;
   }
 
-  mark(ctx.report, 'degraded', 'images');
+  // Unrecognized drawing (e.g. SmartArt diagram): caller preserves verbatim as opaque run.
   return undefined;
 }
 
@@ -1808,7 +2030,13 @@ function parseTable(tblEl: XmlElement, ctx: ReadCtx): Table {
     for (const tcEl of children(trEl, 'tc')) {
       cells.push(parseTableCell(tcEl, ctx));
     }
-    rows.push({ cells, heightTwips, isHeader, cantSplit });
+    rows.push({
+      cells,
+      heightTwips,
+      isHeader,
+      cantSplit,
+      trPrRawXml: trPr !== undefined ? serializeXml(trPr) : undefined,
+    });
   }
   return {
     type: 'table',
@@ -1820,6 +2048,8 @@ function parseTable(tblEl: XmlElement, ctx: ReadCtx): Table {
     borderKind,
     widthTwips,
     columnWidthsTwips,
+    tblPrRawXml: tblPr !== undefined ? serializeXml(tblPr) : undefined,
+    tblGridRawXml: grid !== undefined ? serializeXml(grid) : undefined,
   };
 }
 
@@ -1857,6 +2087,7 @@ function parseTableCell(tcEl: XmlElement, ctx: ReadCtx): TableCell {
     vMerge,
     shading: shd !== undefined && shd !== 'auto' ? shd : undefined,
     widthTwips,
+    tcPrRawXml: tcPr !== undefined ? serializeXml(tcPr) : undefined,
   };
 }
 
@@ -1864,14 +2095,16 @@ function parseNotes(
   xml: string | undefined,
   tag: 'footnote' | 'endnote',
   ctx: ReadCtx,
-): DocumentModel['footnotes'] {
-  if (xml === undefined) return [];
+): { notes: DocumentModel['footnotes']; specialXml?: string } {
+  if (xml === undefined) return { notes: [] };
   try {
     const dom = parseXml(xml);
     const notes: DocumentModel['footnotes'] = [];
+    const specialParts: string[] = [];
     for (const noteEl of descendantsAll(dom, tag)) {
       const type = attr(noteEl, 'type');
       if (type === 'separator' || type === 'continuationSeparator' || type === 'continuationNotice') {
+        specialParts.push(serializeXml(noteEl));
         continue;
       }
       const id = attr(noteEl, 'id') ?? String(notes.length + 1);
@@ -1884,10 +2117,13 @@ function parseNotes(
     if (notes.length > 0) {
       mark(ctx.report, 'preserved', tag === 'footnote' ? 'footnotes' : 'endnotes');
     }
-    return notes;
+    return {
+      notes,
+      specialXml: specialParts.length > 0 ? specialParts.join('') : undefined,
+    };
   } catch {
     mark(ctx.report, 'degraded', tag === 'footnote' ? 'footnotes' : 'endnotes');
-    return [];
+    return { notes: [] };
   }
 }
 

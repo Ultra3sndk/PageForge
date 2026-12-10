@@ -1,6 +1,6 @@
 {
   "name": "pageforge",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "private": true,
   "description": "Traitement de texte desktop multi-OS (Windows 11, macOS, Linux) avec import/export .docx fidele",
   "license": "UNLICENSED",

@@ -1,6 +1,6 @@
 # Guide utilisateur PageForge
 
-> Mis à jour le 10/12/2026 — PageForge `1.1.0` (Palier 4 « Word Pro »).
+> Mis à jour le 10/12/2026 — PageForge `1.2.0` (Parité Word sans perte + Palier 4 « Word Pro »).
 
 PageForge est un traitement de texte desktop (Windows 11, macOS, Linux) compatible Microsoft Word pour les documents du quotidien — **sans macros VBA**. Il repose sur un moteur d’édition riche **ProseMirror** relié sans perte au modèle OOXML `.docx`, un **Mode Page WYSIWYG en direct**, un ruban à 6 onglets, une règle graduée en cm, des tableaux avancés, un aperçu multi-pages, un export PDF (LibreOffice prioritaire + **moteur PDF autonome intégré**) et la **mise à jour 1-clic**.
 

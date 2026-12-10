@@ -16,13 +16,13 @@ de test ne dépend d'un préfixe de nom de fichier.
 
 | Élément | Vérification |
 | --- | --- |
-| Texte, gras/italique/souligné/barré/**barré double**/surlignage/**ombrage run**, polices, couleurs | Modèle + DOM OOXML |
-| Exposant / indice (`vertAlign`), petites capitales, tabulations, sauts de page | runs structurés + fusion à l'écriture |
-| Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` + thèmes | `styles.xml` |
-| Alignement, retraits, interligne, espacements, bordures/trame §, `keepNext`/`keepLines`, taquets, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `pBdr`, `shd`, `keepNext`, `keepLines`, `tabs`, `spacing`, `numPr` |
-| Tableaux : `gridSpan`, `vMerge`, `tblHeader`, `cantSplit`, trames, bordures étendues (`grid`/`outer`/`horizontal`/`header`/`none` + trait/couleur), largeurs, **tableaux imbriqués** | `tbl` / `tblBorders` / `trPr` / `tcPr` |
-| Sections multiples : colonnes, paysage, bordures, `pgNumType` | `sectPr` inline, **ordre CT_SectPr** validé |
-| Images DrawingML (corps **et** en-têtes/pieds via `headerN.xml.rels`) | runs + `drawing` |
+| Texte, gras/italique/souligné/barré/**barré double**/surlignage/**ombrage run**, polices, couleurs, styles caractère (`w:rStyle`), crénage/espacement/échelle (`w:spacing`, `w:w`, `w:kern`), U+2028 | Modèle + fusion DOM OOXML (`raw-merge.ts`) |
+| Exposant / indice (`vertAlign`), petites capitales, tabulations, sauts de page et retours sous flottants (`w:br w:type="textWrapping" w:clear`) | runs structurés + fusion à l'écriture |
+| Styles paragraphe/caractère/tableau + `basedOn` + `outlineLvl` + thèmes + `stylesWithEffects.xml` + polices embarquées (`.odttf`) | `styles.xml` + parties opaques |
+| Alignement, retraits, interligne, espacements, bordures/trame § exactes, `keepNext`/`keepLines`, taquets, listes via `numbering.xml` | `pStyle`, `jc`, `ind`, `pBdr`, `shd`, `keepNext`, `keepLines`, `tabs`, `spacing`, `numPr` + fusion DOM `pPrRawXml` |
+| Tableaux : flottants (`tblpPr`), largeurs `%`/`dxa`, `gridSpan`, `vMerge`, `tblHeader`, `cantSplit`, trames (`themeFill`), `vAlign`, `tcBorders`, `tblCellMar`, bordures étendues, **tableaux imbriqués** | `tbl` / `tblPr` / `tblBorders` / `trPr` / `tcPr` (`raw-merge.ts`) |
+| Sections multiples : sauts continus (`w:type="continuous"`), colonnes, paysage, bordures, `pgNumType` | `sectPr` inline, **ordre CT_SectPr** validé |
+| Images DrawingML (recadrages/effets/ancres, corps **et** en-têtes/pieds via `headerN.xml.rels`), VML `<w:pict>`, objets OLE `<w:object>` (`.bin`/`.emf`), SmartArt `<dgm:relIds>` (`word/diagrams/*`) | runs + `drawing` + `rawRels` + remappage DOM `dataModelExt` |
 | Formes / zones de texte (y compris `mc:AlternateContent`) | DrawingML |
 | Hyperliens (anchor + relations externes) | `w:hyperlink` |
 | En-têtes / pieds (défaut, première, pair) | `headerReference` / `footerReference` |

@@ -17,6 +17,15 @@ export type VertAlign = 'baseline' | 'superscript' | 'subscript';
 /** Inline break inside a run (OOXML w:br). */
 export type RunBreak = 'line' | 'page' | 'column';
 
+/** Relationship target captured from raw OOXML fragments for write-time rId remapping. */
+export interface RawRelInfo {
+  kind: 'hyperlink' | 'image' | 'oleObject' | 'diagram' | 'other';
+  target: string;
+  mediaId?: string;
+  relType?: string;
+  targetMode?: string;
+}
+
 /** A run of text with uniform character formatting. */
 export interface Run {
   text: string;
@@ -39,6 +48,8 @@ export interface Run {
   tab?: boolean;
   /** Explicit break (emitted as w:br). */
   break?: RunBreak;
+  /** Text-wrapping break clear side (OOXML w:br w:type="textWrapping" w:clear="left|right|all"). */
+  breakClear?: 'left' | 'right' | 'all';
   /** Highlight color name or hex (e.g. `yellow`). */
   highlight?: string;
   font?: string;
@@ -67,16 +78,18 @@ export interface Run {
   revisionId?: string;
   /** Raw OOXML for format change (w:rPrChange) round-trip. */
   rPrChangeXml?: string;
+  /** Raw serialized w:rPr for lossless round-trip of typography attributes (rStyle, spacing, w, kern, lang, theme colors…). */
+  rPrRawXml?: string;
   /** When set, this run carries a DrawingML object (text may be empty). */
   drawing?: ImageBlock | ShapeBlock | TextBoxBlock | ChartBlock;
-  /** Raw OOXML fragment for fidelity (fldSimple, complex field piece, SDT, etc.). */
+  /** Raw OOXML fragment for fidelity (fldSimple, complex field piece, SDT, w:object, w:pict, w:sym, SmartArt…). */
   rawXml?: string;
   /** When true, `rawXml` is emitted as a paragraph child (e.g. w:sdt), not wrapped in w:r. */
   opaqueBlock?: boolean;
   /** Layout hint: w:lastRenderedPageBreak as first child of w:r. */
   lastRenderedPageBreak?: boolean;
-  /** Relationship targets referenced inside `rawXml` (e.g. mc:AlternateContent blips/hyperlinks). */
-  rawRels?: Record<string, { kind: 'hyperlink' | 'image'; target: string; mediaId?: string }>;
+  /** Relationship targets referenced inside `rawXml` (e.g. mc:AlternateContent, w:object, w:pict, SmartArt). */
+  rawRels?: Record<string, RawRelInfo>;
 }
 
 /** Word-like field codes carried on runs or as dedicated blocks. */
@@ -213,10 +226,10 @@ export interface Paragraph {
   formField?: FormFieldBlock;
   /** Raw OOXML body (children of w:p except w:pPr) for complex / multi-paragraph fields. */
   bodyXml?: string;
-  /** Raw serialized w:pPr when bodyXml is used (preserves tabs, framePr, etc.). */
+  /** Raw serialized w:pPr for lossless round-trip of exact pBdr, shd, spacing, tabs, framePr, autoSpaceDE, etc. */
   pPrRawXml?: string;
   /** Relationship targets captured from raw XML fragments (bodyXml / AlternateContent) for remapping on write. */
-  rawRels?: Record<string, { kind: 'hyperlink' | 'image'; target: string; mediaId?: string }>;
+  rawRels?: Record<string, RawRelInfo>;
 }
 
 /** A table cell. */
@@ -232,6 +245,8 @@ export interface TableCell {
   shading?: string;
   /** Preferred width in twips. */
   widthTwips?: number;
+  /** Raw serialized w:tcPr for lossless round-trip (tcBorders, shd, vAlign, tcMar, noWrap, hideMark, pct width…). */
+  tcPrRawXml?: string;
 }
 
 /** A table row. */
@@ -243,6 +258,8 @@ export interface TableRow {
   isHeader?: boolean;
   /** Prevent row from splitting across page breaks (OOXML w:cantSplit). */
   cantSplit?: boolean;
+  /** Raw serialized w:trPr for lossless round-trip (trHeight hRule, jc, gridAfter, wAfter, cnfStyle…). */
+  trPrRawXml?: string;
 }
 
 /** Table border visual preset. */
@@ -274,6 +291,10 @@ export interface Table {
   widthTwips?: number;
   /** Column widths from tblGrid. */
   columnWidthsTwips?: number[];
+  /** Raw serialized w:tblPr for lossless round-trip (tblpPr, tblBorders, tblCellMar, tblInd, jc, tblLook, tblLayout, shd…). */
+  tblPrRawXml?: string;
+  /** Raw serialized w:tblGrid for lossless round-trip. */
+  tblGridRawXml?: string;
 }
 
 /** An inline or floating image reference (bytes live in `DocumentModel.media`). */
@@ -286,6 +307,12 @@ export interface ImageBlock {
   geometry?: DrawingGeometry;
   /** Caption paragraph index or id. */
   captionId?: string;
+  /** Raw serialized w:drawing for lossless round-trip (crops, borders, effects, exact anchor/wrapPolygon). */
+  rawDrawingXml?: string;
+  /** Relationships referenced inside rawDrawingXml. */
+  rawRels?: Record<string, RawRelInfo>;
+  /** Original paragraph w:pPr when promoted from a drawing-only paragraph (preserves centering, spacing…). */
+  paragraphPPrRawXml?: string;
 }
 
 /** DrawingML auto-shape (rectangle, ellipse, line…). */
@@ -298,6 +325,12 @@ export interface ShapeBlock {
   strokeWidthPt?: number;
   /** Optional text inside the shape. */
   text?: Paragraph[];
+  /** Raw serialized w:drawing for lossless round-trip. */
+  rawDrawingXml?: string;
+  /** Relationships referenced inside rawDrawingXml. */
+  rawRels?: Record<string, RawRelInfo>;
+  /** Original paragraph w:pPr when promoted from a drawing-only paragraph. */
+  paragraphPPrRawXml?: string;
 }
 
 /** Floating text box (wps:wsp / txbxContent). */
@@ -307,6 +340,12 @@ export interface TextBoxBlock {
   blocks: Block[];
   fill?: string;
   stroke?: string;
+  /** Raw serialized w:drawing shell for lossless round-trip. */
+  rawDrawingXml?: string;
+  /** Relationships referenced inside rawDrawingXml. */
+  rawRels?: Record<string, RawRelInfo>;
+  /** Original paragraph w:pPr when promoted from a drawing-only paragraph. */
+  paragraphPPrRawXml?: string;
 }
 
 /** Explicit page break. */
@@ -378,6 +417,12 @@ export interface ChartBlock {
   chartPartBase64?: string;
   /** Relationship / part path hint. */
   chartPartPath?: string;
+  /** Raw serialized w:drawing for lossless round-trip. */
+  rawDrawingXml?: string;
+  /** Relationships referenced inside rawDrawingXml. */
+  rawRels?: Record<string, RawRelInfo>;
+  /** Original paragraph w:pPr when promoted from a drawing-only paragraph. */
+  paragraphPPrRawXml?: string;
 }
 
 export type Block =
@@ -518,6 +563,10 @@ export interface Section {
   titlePage?: boolean;
   /** Different odd/even headers and footers. */
   differentOddEven?: boolean;
+  /** Section break type (OOXML w:sectPr/w:type: nextPage, continuous, evenPage, oddPage, nextColumn). */
+  sectionType?: 'nextPage' | 'continuous' | 'evenPage' | 'oddPage' | 'nextColumn';
+  /** Raw serialized w:sectPr (minus header/footer refs) for lossless round-trip. */
+  sectPrRawXml?: string;
 }
 
 /** Binary media stored beside the body. */
@@ -658,8 +707,19 @@ export interface DocumentModel {
   numberingAbstracts?: NumberingAbstract[];
   /** numbering.xml num instances. */
   numberingInstances?: NumberingInstance[];
-  /** Opaque package parts preserved for round-trip (charts, themes…). */
-  opaqueParts?: Array<{ path: string; dataBase64: string; contentType?: string }>;
+  /** Raw special footnote elements (separator, continuationSeparator, continuationNotice) for round-trip. */
+  footnotesSpecialXml?: string;
+  /** Raw special endnote elements (separator, continuationSeparator, continuationNotice) for round-trip. */
+  endnotesSpecialXml?: string;
+  /** Opaque package parts preserved for round-trip (charts, themes, embedded fonts, diagrams, stylesWithEffects, customXml…). */
+  opaqueParts?: Array<{
+    path: string;
+    dataBase64: string;
+    contentType?: string;
+    relType?: string;
+    relScope?: 'root' | 'document';
+    origRelId?: string;
+  }>;
 }
 
 /** A4 portrait with 2.54 cm margins (1440 twips). */

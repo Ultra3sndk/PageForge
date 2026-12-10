@@ -32,6 +32,7 @@ export type {
   PageSetup,
   Paragraph,
   ParagraphBorder,
+  RawRelInfo,
   Revision,
   Run,
   Section,

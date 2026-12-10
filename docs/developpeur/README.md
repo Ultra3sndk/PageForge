@@ -1,6 +1,6 @@
 # Guide développeur PageForge
 
-> Mis à jour le 10/12/2026 — PageForge `1.1.0` (build `2`, Palier 4 « Word Pro »).
+> Mis à jour le 10/12/2026 — PageForge `1.2.0` (build `3`, Parité OOXML sans perte + Palier 4 « Word Pro »).
 
 ## Monorepo
 
@@ -64,7 +64,7 @@ Word : `PAGEFORGE_VERIFY_WORD=1` (utilise `tools/word/open-check.applescript`).
 
 ## Parseur OOXML & Moteur ProseMirror
 
-- `read.ts` / `write.ts` : hyperliens, sections, styles (`basedOn` + thèmes), numbering, taquets `<w:tabs>`, propriétés paragraphe `<w:spacing>`/`<w:keepNext>`/`<w:keepLines>`/`<w:pBdr>`/`<w:shd>`, tableaux imbriqués + `<w:tblBorders>` (style/trait/couleur/épaisseur) + `<w:gridSpan>` + `<w:vMerge>` + `<w:tblHeader/>` + `<w:cantSplit/>`, drawings (corps + `header/footer` rels), charts `c:chart`, SDT/`w14:checkbox`, `w:ins`/`w:del` (`<w:delText>`)/`rPrChange`, `w:dstrike`, `w:shd` run, notes, commentaires, champs mixtes, OMML, vertAlign, smallCaps, sauts.
+- `read.ts` / `write.ts` / `raw-merge.ts` : fusion DOM intelligente (`@xmldom/xmldom`, ordre ECMA-376) préservant à l’identique chaque propriété non éditée (`pPr`/`pBdr`/`rPr`/`rStyle`/`spacing`/`w`/`tblpPr`/`tcBorders`/`shd`/`vAlign`/`sectPr` `continuous`/en-têtes `first`-`even`/`w:br textWrapping clear`/U+2028/`<w:drawing>`/SmartArt `dataModelExt`/OLE `<w:object>`/VML `<w:pict>`/polices `.odttf`/`stylesWithEffects`/`customXml` tout en rejetant VBA), hyperliens, sections, styles (`basedOn` + thèmes), numbering, taquets `<w:tabs>`, tableaux imbriqués + `<w:tblBorders>` + `<w:gridSpan>` + `<w:vMerge>` + `<w:tblHeader/>` + `<w:cantSplit/>`, drawings (corps + `header/footer` rels), charts `c:chart`, SDT/`w14:checkbox`, `w:ins`/`w:del` (`<w:delText>`)/`rPrChange`, `w:dstrike`, `w:shd` run, notes, commentaires, champs mixtes, OMML, vertAlign, smallCaps, sauts.
 - `packages/editor-ui/src/pm/` : `schema.ts`, `bridge.ts` (y compris conversion bidirectionnelle `<w:vMerge>` ↔ `rowspan`), `plugins.ts` (Mode Page WYSIWYG en direct `createLivePaginationPlugin`, marques de mise en forme `createInvisiblesPlugin`, numérotation hiérarchique `createHeadingNumbersPlugin`, attributs tableaux `.tableWrapper`, collage HTML assaini, listes imbriquées, `prosemirror-tables`, suivi temps réel, décorations orthographiques, pinceau), `ProseMirrorEditor.tsx` (NodeViews React Portal + mesure DOM en direct + SSR fallback).
 
 ## PDF, Auto-Updater, Correcteur & Corpus
@@ -72,4 +72,4 @@ Word : `PAGEFORGE_VERIFY_WORD=1` (utilise `tools/word/open-check.applescript`).
 - **PDF** : `writeDocument` → IPC `exportPdf` → `libreoffice-pdf.ts` (`docxBytesToPdf` : temp + `UserInstallation` isolé + `writer_pdf_Export`) en priorité ; si `soffice` est introuvable et `PAGEFORGE_SOFFICE` non défini, repli automatique sur `fallback-pdf.ts` (`docxBytesToFallbackPdf` : rendu HTML5 multi-pages via `paginateDocument` + fenêtre Electron sandboxée `javascript: false` `printToPDF`).
 - **Auto-updater 1-clic** : `updater.ts` interroge `latest.json` sur GitHub au démarrage puis toutes les 6 h ; sous macOS, vérifie SHA-256, monte le DMG, contrôle `codesign --verify --deep --strict` + `Identifier=com.pageforge.app` + `TeamIdentifier=27UVP5RX47`, remplace `.app` atomiquement et relance.
 - **Correcteur** : dictionnaires Hunspell FR/EN/DE chargés paresseusement dans le main + dictionnaire personnel `<userData>/user-dict.txt`.
-- **Tests & Corpus d’audit** : 30 fichiers Vitest / 292 tests (261 actifs + 31 opt-in) + **20 scénarios E2E Electron** ; `tools/differential/test/corpus-equality.test.ts` — 43 compteurs OOXML égaux + textes paragraphes + 25/25 parités PDF LibreOffice contre le `.docx` original.
+- **Tests & Corpus d’audit** : 31 fichiers Vitest / 295 tests (264 actifs + 31 opt-in, dont `raw-fidelity.test.ts` 3/3) + **20 scénarios E2E Electron** ; `tools/differential/test/corpus-equality.test.ts` — 43 compteurs OOXML égaux + textes paragraphes + 25/25 parités PDF LibreOffice contre le `.docx` original ; benchmark externe 64 documents Word réels à **100,00 %** pixel et encre.
