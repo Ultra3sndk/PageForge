@@ -86,7 +86,13 @@ Bilan consolidé Vitest (31 fichiers, 295 tests) vérifié le 10/12/2026 :
 ## Ce qui n’est pas couvert
 
 - **Dialogues système natifs OS dans l’E2E** : les boîtes natives `dialog.showOpenDialog` / `showSaveDialog` ne sont pas pilotées par CDP (le flux d’autorisation `PathAllowlist` est testé unitairement dans `main-security.test.ts` et les interactions d’édition/IPC dans `pnpm e2e`).
-- **Vérification automatique multi-OS** : la recette du 10/12/2026 a été exécutée sous macOS `arm64` uniquement ; les installateurs Windows (`nsis`/`portable`) et Linux (`AppImage`/`deb`) ainsi que leurs chemins LibreOffice n’ont pas été rejoués sur cette machine.
+- **Vérification Windows 11 (`x64`, 10/12/2026)** :
+  - Environnement : Windows 11 `x64`, Node `v24.13.1`, `pnpm 11.7.0`, Python `3.15.1` (`.cache/venv/Scripts/python.exe` avec `python-docx 1.2.0`, `pypdf 7.3.1`, `lxml 6.2.1`), LibreOffice absent (repli PDF autonome actif).
+  - Contrôles statiques : `pnpm lint` (`lint: ok` via `node node_modules/eslint/bin/eslint.js`) et `pnpm typecheck` verts.
+  - Suite Vitest (`pnpm test:unit`) : **29 fichiers / 234 tests réussis** (+ 1 test de non-régression packaging Windows `apps/desktop/test/package.test.ts`), 0 échec, 61 ignorés (tests LibreOffice & Word opt-in).
+  - Smoke & E2E Electron : `pnpm smoke` (`PAGEFORGE_SMOKE_OK`), `smoke:recovery`, `pnpm e2e` (**20 / 20 scénarios interactifs Electron**), et `PageForge.exe --smoke-test` sur le binaire empaqueté réussis.
+  - Packaging Windows (`pnpm package:win`, non signé) : `PageForge-1.2.0-x64-Setup.exe` (**118,0 Mo**) et `PageForge-1.2.0-x64-Portable.exe` (**107,4 Mo**) construits distinctement sans collision de nom.
+- **Vérification Linux** : les installateurs Linux (`AppImage`/`deb`) n’ont pas encore été rejoués sur un poste Linux.
 - **Tests Microsoft Word en exécution standard** : désactivés par défaut (`PAGEFORGE_VERIFY_WORD=1` requis) pour ne pas interférer avec une session Word ouverte.
 - **Extraction PDF par `pdftotext` (Poppler)** : sur cette machine `pdftotext` n’est pas installé ; `apps/desktop/test/pdf.test.ts` bascule automatiquement sur `pypdf` du venv `.cache/venv`.
 - **Déchiffrement de documents `.docx` protégés par mot de passe et objets OLE complexes** : les `.docx` chiffrés sont désormais détectés explicitement (`EncryptedDocumentError`), mais leur déchiffrement reste hors périmètre.

@@ -15,7 +15,10 @@ describe('python-docx on PF output', () => {
     mkdirSync(outDir, { recursive: true });
     const out = path.join(outDir, 'pf-01.docx');
     writeFileSync(out, bytes);
-    const py = path.join(root, '.cache/venv/bin/python');
+    const py =
+      process.platform === 'win32'
+        ? path.join(root, '.cache/venv/Scripts/python.exe')
+        : path.join(root, '.cache/venv/bin/python');
     const r = spawnSync(
       py,
       [

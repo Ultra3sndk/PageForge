@@ -100,10 +100,15 @@ const files = readdirSync(corpusDir)
   .sort();
 
 function pythonBin(): string {
-  const venv = path.join(root, '.cache/venv/bin/python');
-  const probe = spawnSync(venv, ['-c', 'import docx'], { encoding: 'utf8' });
-  if (probe.status === 0) return venv;
-  return 'python3';
+  const candidates =
+    process.platform === 'win32'
+      ? [path.join(root, '.cache/venv/Scripts/python.exe'), 'python', 'python3']
+      : [path.join(root, '.cache/venv/bin/python'), 'python3'];
+  for (const bin of candidates) {
+    const probe = spawnSync(bin, ['-c', 'import docx'], { encoding: 'utf8' });
+    if (probe.status === 0) return bin;
+  }
+  return process.platform === 'win32' ? 'python' : 'python3';
 }
 
 function loadStats(filePath: string): Record<string, number | string> {

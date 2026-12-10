@@ -13,9 +13,13 @@ const cache = path.join(root, '.cache', 'docx-verify');
 const script = path.join(root, 'tools/docx-verify/python/verify_roundtrip.py');
 
 function pythonBin(): string | undefined {
-  const venv = path.join(root, '.cache/venv/bin/python');
-  if (spawnSync(venv, ['-c', 'import docx'], { encoding: 'utf8' }).status === 0) return venv;
-  if (spawnSync('python3', ['-c', 'import docx'], { encoding: 'utf8' }).status === 0) return 'python3';
+  const candidates =
+    process.platform === 'win32'
+      ? [path.join(root, '.cache/venv/Scripts/python.exe'), 'python', 'python3']
+      : [path.join(root, '.cache/venv/bin/python'), 'python3'];
+  for (const bin of candidates) {
+    if (spawnSync(bin, ['-c', 'import docx'], { encoding: 'utf8' }).status === 0) return bin;
+  }
   return undefined;
 }
 

@@ -47,12 +47,13 @@ if (html.includes('fonts.googleapis.com') || html.includes('fonts.gstatic.com'))
 }
 
 // --- Real ESLint TypeScript ---
-const eslintBin = path.join(root, 'node_modules/.bin/eslint');
-if (!existsSync(eslintBin)) fail('eslint not installed — run pnpm install');
+const eslintJs = path.join(root, 'node_modules/eslint/bin/eslint.js');
+if (!existsSync(eslintJs)) fail('eslint not installed — run pnpm install');
 
 const result = spawnSync(
-  eslintBin,
+  process.execPath,
   [
+    eslintJs,
     'packages',
     'apps',
     'tools',
